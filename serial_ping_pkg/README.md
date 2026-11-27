@@ -171,7 +171,7 @@ ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch robot_name:=relay_lol
 
 # OWTT leader / follower (tuper_owtt, Teensy front-end)
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py robot_name:=stick_3
+ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
 ```
 
 ### No hardware? Run against a fake or simulated modem

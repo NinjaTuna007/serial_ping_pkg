@@ -314,7 +314,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 ### Follower (receiver) — every argument, shown at its default
 
 ```bash
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
+ros2 launch serial_ping_pkg owtt_follower_node.launch \
     owtt_delta_prefix:=#I \
     owtt_offset_us:=0.0 \
     robot_name:=lolo \
@@ -345,8 +345,8 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
 # 0) Always start the driver first (Teensy profile owns the port)
 ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy
 
-# Bare defaults (driver on its teensy profile)
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py
+# Defaults (driver on its teensy profile)
+ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=leader1
 
 # Real bring-up over a non-default port (the config file owns port/baud now;
@@ -364,11 +364,11 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
     robot_name:=sam own_modem_id:=011 listen_for_modem_id:=007
 
 # Follower. Each heard modem publishes owtt/m<modem_id>/latlon and range.
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
-    owtt_offset_us:=12345.0
+ros2 launch serial_ping_pkg owtt_follower_node.launch \
+    robot_name:=stick_3 owtt_offset_us:=12345.0
 
 # "Switch off" the Teensy and talk to the modem transparently (either node)
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py robot_name:=stick_3 mode:=wire
+ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3 mode:=wire
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1 mode:=wire
 ```
 
