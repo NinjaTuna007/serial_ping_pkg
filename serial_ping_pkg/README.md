@@ -61,9 +61,10 @@ So **start the driver first**, picking the profile that matches your hardware â€
 See the [driver README](../succorfish_driver/README.md) for its parameters and
 the two config profiles.
 
-For a quick single-node run, every node launch file accepts `start_driver:=true`,
-which brings up a co-located `succorfish_driver` (right profile/namespace for that
-node) so you don't have to launch it yourself. Leave it `false` (the default) in
+For a quick single-node run, `owtt_leader_node`, `owtt_follower_node`,
+`owtt_beacon_node`, `owtt_surface_unit_node` and the two relay launches accept
+`start_driver:=true`, which brings up a co-located `succorfish_driver` (right
+profile and namespace for that node) so you don't have to launch it yourself. Leave it `false` (the default) in
 multi-node setups and run **one** shared driver separately â€” otherwise each launch
 would spawn its own driver all contending for the one serial port. The
 `driver_profile` and `driver_namespace` args let you override the picked profile
@@ -138,7 +139,7 @@ extension. `setup.py` cannot pip-install libdccl.
 ### Build
 
 ```bash
-colcon build --packages-select succorfish_msgs succorfish_driver serial_ping_pkg
+colcon build --packages-select succorfish_msgs succorfish_driver serial_ping_interfaces serial_ping_pkg
 source install/setup.bash
 ```
 
@@ -170,13 +171,13 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch.py
 ### No hardware? Run against a fake or simulated modem
 
 The driver's `backend` decides where the bytes come from, so the nodes run
-unchanged with no modem attached. Every node launch can also bring up the driver
-(`start_driver:=true`, in the node's `robot_name` namespace) and forward the
-backend choice:
+unchanged with no modem attached. The beacon and surface unit launches can also
+bring up the driver (`start_driver:=true`, in the node's `robot_name` namespace)
+and forward the backend choice:
 
 ```bash
 # In-memory pretend modem (no hardware, deterministic replies)
-ros2 launch serial_ping_pkg owtt_leader_node.launch start_driver:=true driver_backend:=test
+ros2 launch serial_ping_pkg owtt_beacon_node.launch start_driver:=true driver_backend:=test
 
 # Bridge the smarcUnity acoustic transceiver (one-way-travel-time ranging in sim)
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \

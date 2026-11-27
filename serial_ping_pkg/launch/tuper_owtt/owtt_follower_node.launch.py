@@ -15,7 +15,7 @@ not a launch argument.
 import launch
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import (
     IfElseSubstitution,
     LaunchConfiguration,
@@ -42,11 +42,11 @@ def generate_launch_description():
             'driver_namespace', default_value='',
             description='Namespace for the driver (must match this node\'s namespace)'),
         IncludeLaunchDescription(
-            PythonLaunchDescriptionSource([
+            AnyLaunchDescriptionSource([
                 PathJoinSubstitution([
                     FindPackageShare('succorfish_driver'),
                     'launch',
-                    'succorfish_driver.launch.py',
+                    'succorfish_driver.launch',
                 ]),
             ]),
             condition=IfCondition(LaunchConfiguration('start_driver')),
