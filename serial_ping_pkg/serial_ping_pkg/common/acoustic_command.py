@@ -305,7 +305,7 @@ def is_beacon_ok(cmd, envelope_id):
 
 
 class SeqMemory:
-    """Remember the last abort sequence acted on for each sender.
+    """Remember the last command sequence acted on for each sender.
 
     A repeated ``seq`` from the same sender is a modem retry or a replay.
     Frames that do not apply to this vehicle are not recorded, so a command

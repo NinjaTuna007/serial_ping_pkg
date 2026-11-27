@@ -26,6 +26,7 @@ off the air.
 """
 
 import json
+import random
 import threading
 import time
 
@@ -65,6 +66,13 @@ from serial_ping_pkg.common.acoustic_command import (
 )
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+
+
+# What the beacon reads on ACOUSTIC_TELEMETRY.
+TELEMETRY_VERBS = {
+    CODE_START_TELEMETRY: 'START_TELEMETRY',
+    CODE_STOP_TELEMETRY: 'STOP_TELEMETRY',
+}
 
 
 class AcousticCmdNode(Node):
@@ -108,7 +116,11 @@ class AcousticCmdNode(Node):
         self.create_subscription(String, tasks_topic, self._on_executing_tasks, 10)
         self._telemetry_pub = self.create_publisher(String, telem_topic, 10)
         self._seqs = SeqMemory()
-        self._seq = 0
+        # Receivers drop a repeated (sender, seq) as a modem duplicate but
+        # still ack it. Starting every run at 1 made the first command after a
+        # restart look like a duplicate of the last run's first command: acked,
+        # never acted on. A random start makes that collision 1 in 65535.
+        self._seq = random.randint(0, 65534)
         self._lock = threading.Lock()
         self._ack_event = threading.Event()
         self._pending = None
@@ -172,131 +184,98 @@ class AcousticCmdNode(Node):
         if cmd['code'] == CODE_OK:
             self._note_ok(cmd)
             return
-        if cmd['code'] in (CODE_ABORT, CODE_ABORT_ALL):
-            self._receive_abort(cmd)
-            return
-        if cmd['code'] == CODE_ENOUGH:
-            self._receive_enough(cmd)
-            return
-        if cmd['code'] == CODE_ENOUGH_TASK:
-            self._receive_enough_task(cmd)
-            return
-        if cmd['code'] in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY):
-            self._receive_telemetry(cmd)
+        self._accept_from_air(cmd)
 
-    def _receive_abort(self, cmd):
-        if self._own is None:
+    def _applies(self, cmd):
+        """Is this frame addressed to this modem, with the right confirm?"""
+        code = cmd['code']
+        if code in (CODE_ABORT, CODE_ABORT_ALL):
+            return abort_applies(cmd, self._own)
+        if code == CODE_ENOUGH:
+            return enough_applies(cmd, self._own)
+        if code == CODE_ENOUGH_TASK:
+            return enough_task_applies(cmd, self._own)
+        if code in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY):
+            return (self._handle_telemetry
+                    and beacon_verb(cmd, self._own, cmd['sender']) is not None)
+        return False
+
+    def _accept_from_air(self, cmd):
+        """Gate a received command, act on it once, and ack it.
+
+        A repeated (sender, seq) is a modem duplicate of a command already
+        acted on: it is acked again, because the first OK may have been lost,
+        but not acted on twice. ABORT_ALL is a shout and is never acked.
+        """
+        if self._own is None or not self._applies(cmd):
             return
-        if not sender_allowed(cmd['sender'], self._allow):
+        telemetry = cmd['code'] in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY)
+        allow = self._telemetry_allow if telemetry else self._allow
+        if not sender_allowed(cmd['sender'], allow):
             self.get_logger().info(
                 f"Ignoring {CODE_NAMES.get(cmd['code'], cmd['code'])} "
                 f"from {cmd['sender']:03d} (not allowed).",
                 throttle_duration_sec=5.0)
             return
-        if not abort_applies(cmd, self._own):
-            return
         with self._lock:
             fresh = not self._seqs.already_acted(cmd['sender'], cmd['seq'])
             if fresh:
                 self._seqs.remember(cmd['sender'], cmd['seq'])
         if fresh:
-            self._abort_pub.publish(Empty())
-            self.get_logger().warn(
-                f"{CODE_NAMES[cmd['code']]} from {cmd['sender']:03d} "
-                f"seq {cmd['seq']}; published {self._abort_topic}.")
-        if cmd['code'] != CODE_ABORT:
+            self._act(cmd)
+        if cmd['code'] == CODE_ABORT_ALL:
             return
         try:
             self._send_ok(cmd)
         except Exception as exc:
-            self.get_logger().error(f'Failed to ack abort: {exc}')
+            self.get_logger().error(
+                f"Failed to ack {CODE_NAMES[cmd['code']]}: {exc}")
 
-    def _receive_enough(self, cmd):
-        if self._own is None or not enough_applies(cmd, self._own):
-            return
-        if not sender_allowed(cmd['sender'], self._allow):
-            self.get_logger().info(
-                f"Ignoring ENOUGH from {cmd['sender']:03d} (not allowed).",
-                throttle_duration_sec=5.0)
-            return
-        with self._lock:
-            fresh = not self._seqs.already_acted(cmd['sender'], cmd['seq'])
-            if fresh:
-                self._seqs.remember(cmd['sender'], cmd['seq'])
-        if fresh:
+    def _act(self, cmd):
+        """Do what the command asks on this vehicle. No gate and no ack.
+
+        Returns False when there was nothing to do (enough_task with no
+        running task), so a local caller can say so.
+        """
+        code = cmd['code']
+        origin = f"{CODE_NAMES[code]} from {cmd['sender']:03d} seq {cmd['seq']}"
+        if code in (CODE_ABORT, CODE_ABORT_ALL):
+            self._abort_pub.publish(Empty())
+            self.get_logger().warn(f"{origin}; published {self._abort_topic}.")
+            return True
+        if code == CODE_ENOUGH:
             unit = self.get_namespace().strip('/')
             body = enough_tst_body(unit)
             body['com-uuid'] = f"acoustic-enough-{cmd['sender']:03d}-{cmd['seq']}"
             msg = String()
             msg.data = json.dumps(body)
             self._enough_pub.publish(msg)
-            self.get_logger().warn(
-                f"ENOUGH from {cmd['sender']:03d} seq {cmd['seq']}; "
-                f"published {self._enough_topic}.")
-        try:
-            self._send_ok(cmd)
-        except Exception as exc:
-            self.get_logger().error(f'Failed to ack enough: {exc}')
-
-    def _on_executing_tasks(self, msg):
-        task_uuid = current_task_uuid(msg.data)
-        with self._lock:
-            self._current_task_uuid = task_uuid
-
-    def _receive_enough_task(self, cmd):
-        if self._own is None or not enough_task_applies(cmd, self._own):
-            return
-        if not sender_allowed(cmd['sender'], self._allow):
-            self.get_logger().info(
-                f"Ignoring ENOUGH_TASK from {cmd['sender']:03d} (not allowed).",
-                throttle_duration_sec=5.0)
-            return
-        with self._lock:
-            fresh = not self._seqs.already_acted(cmd['sender'], cmd['seq'])
-            if fresh:
-                self._seqs.remember(cmd['sender'], cmd['seq'])
-            task_uuid = self._current_task_uuid
-        if fresh and task_uuid:
+            self.get_logger().warn(f"{origin}; published {self._enough_topic}.")
+            return True
+        if code == CODE_ENOUGH_TASK:
+            with self._lock:
+                task_uuid = self._current_task_uuid
+            if not task_uuid:
+                self.get_logger().warn(f"{origin}; no running task, queue left as it is.")
+                return False
             body = enough_task_exec_body(task_uuid)
             body['com-uuid'] = (
                 f"acoustic-enough-task-{cmd['sender']:03d}-{cmd['seq']}")
             msg = String()
             msg.data = json.dumps(body)
             self._exec_pub.publish(msg)
-            self.get_logger().warn(
-                f"ENOUGH_TASK from {cmd['sender']:03d} seq {cmd['seq']}; "
-                f"task {task_uuid} on {self._exec_topic}.")
-        elif fresh:
-            self.get_logger().warn(
-                f"ENOUGH_TASK from {cmd['sender']:03d} seq {cmd['seq']}; "
-                "no running task, queue left as it is.")
-        try:
-            self._send_ok(cmd)
-        except Exception as exc:
-            self.get_logger().error(f'Failed to ack enough-task: {exc}')
-
-    def _receive_telemetry(self, cmd):
-        if not self._handle_telemetry or self._own is None:
-            return
-        if not sender_allowed(cmd['sender'], self._telemetry_allow):
-            self.get_logger().info(
-                f"Ignoring {CODE_NAMES.get(cmd['code'], cmd['code'])} "
-                f"from {cmd['sender']:03d} (not allowed).",
-                throttle_duration_sec=5.0)
-            return
-        verb = beacon_verb(cmd, self._own, cmd['sender'])
-        if verb is None:
-            return
+            self.get_logger().warn(f"{origin}; task {task_uuid} on {self._exec_topic}.")
+            return True
         msg = String()
-        msg.data = verb
+        msg.data = TELEMETRY_VERBS[code]
         self._telemetry_pub.publish(msg)
-        self.get_logger().info(
-            f"{verb} from {cmd['sender']:03d} seq {cmd['seq']}; "
-            f"published {self._telemetry_pub.topic_name}.")
-        try:
-            self._send_ok(cmd)
-        except Exception as exc:
-            self.get_logger().error(f'Failed to ack {verb}: {exc}')
+        self.get_logger().info(f"{origin}; published {self._telemetry_pub.topic_name}.")
+        return True
+
+    def _on_executing_tasks(self, msg):
+        task_uuid = current_task_uuid(msg.data)
+        with self._lock:
+            self._current_task_uuid = task_uuid
 
     def _note_ok(self, cmd):
         with self._lock:
@@ -351,17 +330,16 @@ class AcousticCmdNode(Node):
         return self._addressed(code, parsed[1], response)
 
     def _addressed(self, code, dest, response):
-        if (dest == self._own and not self._handle_telemetry
-                and code in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY)):
-            response.success = False
-            response.message = 'this modem is not handling telemetry commands'
-            return response
         for attempt in range(1, self._max_attempts + 1):
             seq = self._next_seq()
             cmd = {
                 'code': code, 'dest': dest, 'sender': self._own,
                 'seq': seq, 'confirm': 0,
             }
+            # Addressed to this modem: nobody else acts on it, so do not
+            # spend air time on it.
+            if dest == self._own:
+                return self._apply_locally(code, cmd, response)
             self._arm(seq, dest)
             try:
                 self._send_blob(pack_command(**cmd))
@@ -369,8 +347,6 @@ class AcousticCmdNode(Node):
                 response.success = False
                 response.message = f'not sent: {exc}'
                 return response
-            if dest == self._own:
-                return self._apply_locally(code, cmd, response)
             if self._ack_event.wait(timeout=self._ack_timeout_s):
                 with self._lock:
                     who = self._pending['acked_by'] if self._pending else dest
@@ -387,29 +363,18 @@ class AcousticCmdNode(Node):
         return response
 
     def _apply_locally(self, code, cmd, response):
-        if code == CODE_ABORT:
-            self._receive_abort(cmd)
-            response.success = True
-            response.message = f'aborted this modem {self._own:03d} locally'
-            return response
-        if code == CODE_ENOUGH:
-            self._receive_enough(cmd)
-            response.success = True
-            response.message = f'enough on this modem {self._own:03d} locally'
-            return response
-        if code == CODE_ENOUGH_TASK:
-            self._receive_enough_task(cmd)
-            response.success = True
-            response.message = f'enough-task on this modem {self._own:03d} locally'
-            return response
-        if not self._handle_telemetry:
+        # The operator is on this box: no sender gate, no seq memory, no ack.
+        if (code in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY)
+                and not self._handle_telemetry):
             response.success = False
             response.message = 'this modem is not handling telemetry commands'
             return response
-        self._receive_telemetry(cmd)
+        if not self._act(cmd):
+            response.success = False
+            response.message = f'{CODE_NAMES[code]}: no running task on this modem {self._own:03d}'
+            return response
         response.success = True
-        response.message = (
-            f'{CODE_NAMES[code]} applied on this modem {self._own:03d}')
+        response.message = f'{CODE_NAMES[code]} applied on this modem {self._own:03d}'
         return response
 
     def _panic(self, response):

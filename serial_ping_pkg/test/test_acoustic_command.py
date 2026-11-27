@@ -359,6 +359,37 @@ def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
 
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
+def test_abort_for_own_modem_is_local_and_not_transmitted():
+    """Aborting this modem acts here and puts nothing on air.
+
+    allowed_senders leaves out this modem on purpose: the operator is on this
+    box, so the air-side sender gate does not apply.
+    """
+    from std_msgs.msg import Empty
+    from serial_ping_interfaces.srv import AcousticAbort
+
+    st = _start_cmd(allowed_senders='"100"')
+    aborts = st.probe.collect(Empty, '/smarc/abort')
+    time.sleep(1.0)
+    client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
+    assert wait_until(client.service_is_ready, timeout=8)
+
+    own = AcousticAbort.Request()
+    own.target = '007'
+    fut = client.call_async(own)
+    assert wait_until(lambda: fut.done(), timeout=8)
+    result = fut.result()
+    wait_until(lambda: len(aborts) >= 1, timeout=3)
+    wire = _commands(st)
+    node_out, _ = st.stop()
+
+    assert result is not None and result.success, node_out
+    assert len(aborts) == 1
+    assert wire == [], wire
+
+
+@_skip
+@pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_stop_telemetry_acks_and_service_waits():
     """STOP_TELEMETRY addressed here is acked; the service waits for that OK."""
     from std_msgs.msg import String
