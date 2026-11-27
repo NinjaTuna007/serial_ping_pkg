@@ -6,7 +6,6 @@ string ACOUSTIC_TELEMETRY_TOPIC = 'acoustic_telemetry' # std_msgs/String, acoust
 string WARA_PS_SENSOR_ACOUSTIC_TOPIC = 'waraps/sensor/acoustic' # std_msgs/String, JSON contact document
 string SOUND_VELOCITY_TOPIC = 'smarc/sound_velocity' # std_msgs/Float64, m/s
 string ACOUSTIC_COMMAND_SERVICE = 'acoustic_command' # serial_ping_interfaces/AcousticCommand, acoustic_cmd_node
-string ACOUSTIC_ABORT_SERVICE = 'acoustic_abort' # serial_ping_interfaces/AcousticAbort, acoustic_cmd_node
 
 string OWTT_BEACON_RANGE_TOPIC = 'owtt_beacon/{beacon}/range' # std_msgs/Float32, m, surface unit
 string OWTT_BEACON_TELEMETRY_TOPIC = 'owtt_beacon/{beacon}/telemetry' # std_msgs/String, JSON of the decoded beacon telemetry

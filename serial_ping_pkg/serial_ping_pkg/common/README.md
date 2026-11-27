@@ -50,7 +50,6 @@ Services, in the node's namespace:
 | Service | Type | What it does |
 |---------|------|--------------|
 | `acoustic_command` | `serial_ping_interfaces/AcousticCommand` | Send `abort`, `abort_all`, `enough`, `enough_task`, `start_telemetry` or `stop_telemetry` to a modem and wait for its `OK` (`abort_all` is shouted and not acked). |
-| `acoustic_abort` | `serial_ping_interfaces/AcousticAbort` | Abort one modem, or `all`. |
 
 On receipt, a command addressed to this modem is acted on and acked:
 `ABORT` publishes `smarc/abort`, `ENOUGH` publishes the WARA-PS `signal-unit`

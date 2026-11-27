@@ -12,7 +12,7 @@ along as submodules.
 | Path | What it is |
 |------|------------|
 | [`serial_ping_pkg/`](serial_ping_pkg/README.md) | Acoustic comms and ranging: one-way travel time leader/follower, beacon telemetry and triangulation, acoustic commands, position relay. On-air ASCII digits vs packed DCCL: [`serial_ping_pkg/proto/README.md`](serial_ping_pkg/proto/README.md). |
-| [`serial_ping_interfaces/`](serial_ping_interfaces/) | Services for the acoustic commands (`AcousticCommand`, `AcousticAbort`) and the package's topic names (`Topics`). |
+| [`serial_ping_interfaces/`](serial_ping_interfaces/) | The acoustic command service (`AcousticCommand`) and the package's topic names (`Topics`). |
 | [`succorfish_driver/`](succorfish_driver/README.md) | Serial bridge plus `succorfish_msgs`. Owns the modem port and exposes it over ROS. |
 | [`vendor/succorfish/`](vendor/README.md) | NM3 firmware and Delphis manuals. |
 | [`microcontroller/succor-sketches/`](microcontroller/README.md) | Teensy / Arduino sketches. |

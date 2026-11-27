@@ -6,7 +6,6 @@ find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Topics.msg"
-  "srv/AcousticAbort.srv"
   "srv/AcousticCommand.srv"
 )
 

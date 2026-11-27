@@ -1,8 +1,8 @@
 """Listen for acoustic commands, and transmit them.
 
 Bringup starts this node once, in its own window, beside the driver.
-It advertises ``acoustic_abort`` and ``acoustic_command`` in that
-namespace. Ranging and beacon launches do not start a second copy.
+It advertises the ``acoustic_command`` service in that namespace.
+Ranging and beacon launches do not start a second copy.
 
 Targeted ``ABORT`` publishes ``std_msgs/Empty`` on the SMARC abort topic and
 answers with a DCCL ``OK``. Targeted ``ENOUGH`` publishes the WARAPS
@@ -38,7 +38,7 @@ from rclpy.node import Node
 from std_msgs.msg import Empty, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
-from serial_ping_interfaces.srv import AcousticAbort, AcousticCommand
+from serial_ping_interfaces.srv import AcousticCommand
 from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CODE_ABORT,
@@ -121,8 +121,6 @@ class AcousticCmdNode(Node):
 
         group = ReentrantCallbackGroup()
         self.driver = DriverClient(self, on_frame=self._on_frame, callback_group=group)
-        self.create_service(
-            AcousticAbort, PackageTopics.ACOUSTIC_ABORT_SERVICE, self._on_abort, callback_group=group)
         self.create_service(
             AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, self._on_command, callback_group=group)
 
@@ -286,21 +284,6 @@ class AcousticCmdNode(Node):
         with self._lock:
             self._pending = {'seq': seq, 'expect': expect_sender, 'acked_by': None}
         self._ack_event.clear()
-
-    def _on_abort(self, request, response):
-        if self._own is None:
-            response.success = False
-            response.message = 'own_modem_id is not a modem id 001-255'
-            return response
-        parsed = parse_target(request.target)
-        if parsed is None:
-            response.success = False
-            response.message = "target must be a modem id 001-255 or 'all'"
-            return response
-        kind, dest = parsed
-        if kind == 'all':
-            return self._panic(response)
-        return self._addressed(CODE_ABORT, dest, response)
 
     def _on_command(self, request, response):
         if self._own is None:

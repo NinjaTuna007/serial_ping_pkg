@@ -271,11 +271,12 @@ def test_panic_from_someone_else_aborts_without_ack():
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_service_targeted_succeeds_on_ack_and_retries():
-    from serial_ping_interfaces.srv import AcousticAbort
+    from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd()
     time.sleep(1.0)
-    client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
+    client = st.probe.node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
     assert wait_until(client.service_is_ready, timeout=8)
 
     def watch():
@@ -298,7 +299,8 @@ def test_service_targeted_succeeds_on_ack_and_retries():
     stop_watch = threading.Event()
     thread = threading.Thread(target=watch, daemon=True)
     thread.start()
-    request = AcousticAbort.Request()
+    request = AcousticCommand.Request()
+    request.command = 'abort'
     request.target = '005'
     future = client.call_async(request)
     assert wait_until(lambda: future.done(), timeout=8)
@@ -318,28 +320,31 @@ def test_service_targeted_succeeds_on_ack_and_retries():
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
     from std_msgs.msg import Empty
-    from serial_ping_interfaces.srv import AcousticAbort
+    from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd()
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(1.0)
-    client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
+    client = st.probe.node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
     assert wait_until(client.service_is_ready, timeout=8)
 
-    missed = AcousticAbort.Request()
+    missed = AcousticCommand.Request()
+    missed.command = 'abort'
     missed.target = '005'
     fut = client.call_async(missed)
     assert wait_until(lambda: fut.done(), timeout=8)
     missed_result = fut.result()
 
-    empty = AcousticAbort.Request()
+    empty = AcousticCommand.Request()
+    empty.command = 'abort'
     empty.target = ''
     fut = client.call_async(empty)
     assert wait_until(lambda: fut.done(), timeout=4)
     empty_result = fut.result()
 
-    panic = AcousticAbort.Request()
-    panic.target = 'all'
+    panic = AcousticCommand.Request()
+    panic.command = 'abort_all'
     fut = client.call_async(panic)
     assert wait_until(lambda: fut.done(), timeout=8)
     panic_result = fut.result()
@@ -367,15 +372,17 @@ def test_abort_for_own_modem_is_local_and_not_transmitted():
     box, so the air-side sender gate does not apply.
     """
     from std_msgs.msg import Empty
-    from serial_ping_interfaces.srv import AcousticAbort
+    from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd(allowed_senders='"100"')
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(1.0)
-    client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
+    client = st.probe.node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
     assert wait_until(client.service_is_ready, timeout=8)
 
-    own = AcousticAbort.Request()
+    own = AcousticCommand.Request()
+    own.command = 'abort'
     own.target = '007'
     fut = client.call_async(own)
     assert wait_until(lambda: fut.done(), timeout=8)
