@@ -24,9 +24,26 @@ from full_stack_harness import (
     DRIVER_AVAILABLE,
     Stack,
     exe,
+    inject_until,
     teensy_responder,
     wait_until,
 )
+
+
+# The follower mutes a leader whose position repeats, so each retry moves it.
+LAT_STEP = 1e-5  # degrees, ~1 m
+
+
+def _leader_frames(modem_id, lat, lon, delta_line, prefix=b''):
+    """One leader broadcast (#B with a DCCL pose) and the #I the Teensy adds."""
+    from serial_ping_pkg.common.dccl_codec import pack_pose
+    payload = prefix + pack_pose(lat, lon)
+    return [f'#B{modem_id}{len(payload):02d}'.encode('ascii') + payload, delta_line]
+
+
+def _sent_latitude(latitude, first, attempts=20):
+    """True when ``latitude`` is one of the latitudes inject_until sent."""
+    return any(abs(latitude - (first + n * LAT_STEP)) < 5e-8 for n in range(attempts))
 
 
 # --------------------------------------------------------------------------- #
@@ -275,13 +292,12 @@ def test_owtt_follower_publishes_position_and_range():
                   ['-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
-    data = pack_pose(59.1, 18.8)
-    st.fake.inject(b'#B007' + f'{len(data):02d}'.encode('ascii') + data)
-    st.fake.inject('#I150000')                      # 150000 us * 1e-6 * 1500 = 225 m
-    ok = wait_until(lambda: positions and ranges, timeout=8.0)
+    ok = inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
+                                                        '#I150000'),  # 225 m at 1500 m/s
+                      lambda: positions and ranges, timeout=8.0)
     node_out, _ = st.stop()
     assert ok, f"no position/range published; out:\n{node_out}"
-    assert positions[0].latitude == pytest.approx(59.1, abs=5e-8)
+    assert _sent_latitude(positions[0].latitude, 59.1)
     assert positions[0].longitude == pytest.approx(18.8, abs=5e-8)
     assert ranges[0].data == pytest.approx(225.0, rel=1e-3)
 
@@ -304,23 +320,19 @@ def test_owtt_follower_opens_a_topic_per_modem():
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
 
-    # #I pairs with the broadcast the node has already handled, so each frame
-    # has to land before its range line.
-    data_a = pack_pose(59.1, 18.8)
-    st.fake.inject(b'#B007' + f'{len(data_a):02d}'.encode('ascii') + data_a)
-    assert wait_until(lambda: pos_a, timeout=8.0)
-    st.fake.inject('#I150000')
-    assert wait_until(lambda: rng_a, timeout=8.0)
-    data_b = pack_pose(59.2, 18.1)
-    st.fake.inject(b'#B067' + f'{len(data_b):02d}'.encode('ascii') + data_b)
-    assert wait_until(lambda: pos_b, timeout=8.0)
-    st.fake.inject('#I100000')  # 100000 us * 1e-6 * 1500 = 150 m
-    ok = wait_until(lambda: rng_b, timeout=8.0)
+    # #I pairs with the broadcast the node has already handled; the pty keeps
+    # each #B ahead of the #I written after it.
+    assert inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
+                                                          '#I150000'),
+                        lambda: pos_a and rng_a, timeout=8.0)
+    ok = inject_until(st.fake, lambda n: _leader_frames('067', 59.2 + n * LAT_STEP, 18.1,
+                                                        '#I100000'),  # 150 m
+                      lambda: pos_b and rng_b, timeout=8.0)
     node_out, _ = st.stop()
     assert ok, f"second modem did not get its own topics; out:\n{node_out}"
-    assert pos_a[0].latitude == pytest.approx(59.1, abs=5e-8)
+    assert _sent_latitude(pos_a[0].latitude, 59.1)
     assert rng_a[0].data == pytest.approx(225.0, rel=1e-3)
-    assert pos_b[0].latitude == pytest.approx(59.2, abs=5e-8)
+    assert _sent_latitude(pos_b[0].latitude, 59.2)
     assert pos_b[0].longitude == pytest.approx(18.1, abs=5e-8)
     assert rng_b[0].data == pytest.approx(150.0, rel=1e-3)
 
@@ -340,15 +352,15 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
                   ['-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
-    payload = b'T04|003A|P|' + pack_pose(59.1, 18.8)
-    st.fake.inject(b'#B007' + f'{len(payload):02d}'.encode('ascii') + payload)
-    got_pos = wait_until(lambda: len(positions) > 0, timeout=8.0)
-    st.fake.inject('#I150000')
-    got_rng = wait_until(lambda: len(ranges) > 0, timeout=8.0)
+    inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
+                                                   '#I150000', prefix=b'T04|003A|P|'),
+                 lambda: positions and ranges, timeout=8.0)
+    got_pos = len(positions) > 0
+    got_rng = len(ranges) > 0
     node_out, _ = st.stop()
     assert got_pos, f"no DCCL position published; out:\n{node_out}"
     assert got_rng, f"no range after DCCL pose; out:\n{node_out}"
-    assert positions[0].latitude == pytest.approx(59.1, abs=5e-8)
+    assert _sent_latitude(positions[0].latitude, 59.1)
     assert positions[0].longitude == pytest.approx(18.8, abs=5e-8)
     assert ranges[0].data == pytest.approx(225.0, rel=1e-3)
 

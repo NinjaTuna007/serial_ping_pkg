@@ -78,6 +78,27 @@ def wait_until(predicate, timeout=10.0, period=0.05):
     return bool(predicate())
 
 
+def inject_until(fake, frames_for, predicate, timeout=10.0, period=0.5):
+    """Inject ``frames_for(attempt)`` every ``period`` until ``predicate``.
+
+    A node that opens a publisher on the first frame it sees publishes on it at
+    once, before discovery with the test's subscriber has finished, so that
+    first message can be lost. A real leader repeats its broadcast every
+    period; this does the same instead of betting on one frame. The frames
+    take the attempt number so a test can move the leader each time: the OWTT
+    follower mutes a leader whose position repeats.
+    """
+    end = time.time() + timeout
+    attempt = 0
+    while time.time() < end:
+        for frame in frames_for(attempt):
+            fake.inject(frame)
+        if wait_until(predicate, timeout=period):
+            return True
+        attempt += 1
+    return bool(predicate())
+
+
 # --------------------------------------------------------------------------- #
 # Protocol responders (the fake device's "brain")                            #
 # --------------------------------------------------------------------------- #
