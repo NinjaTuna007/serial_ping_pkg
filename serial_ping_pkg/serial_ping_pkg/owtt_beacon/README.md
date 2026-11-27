@@ -44,7 +44,7 @@ Schema: [`proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto). Why
 `14.2334` as glyphs is not the same as DCCL bits, and how that differs from
 the driver byte pipe:
 [`proto/README.md`](../../proto/README.md). Optional fields are lat/lon, depth
-0–3000 m, svs, speed, and bt. Bounds live in that proto. Relay and TWTT ASCII
+0–3000 m, svs, speed, and bt. Bounds live in that proto. Relay ASCII
 decimals stay in `ascii_on_air.py` (relay padded `DDD.DD` is still 999.99 m).
 
 Decoded fields stay a Python dict. The surface unit does **not** invent a ROS

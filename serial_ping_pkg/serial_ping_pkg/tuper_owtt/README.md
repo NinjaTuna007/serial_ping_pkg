@@ -2,8 +2,7 @@
 
 One-way-travel-time (OWTT) acoustic ranging. Leaders broadcast their position
 and each receiver derives range from the one-way acoustic travel time measured
-by a **Teensy 4.1** front-end. [`tuper_twtt`](../tuper_twtt/README.md) is the
-two-way version: ping, reply, then a broadcast, on a modem with no Teensy.
+by a **Teensy 4.1** front-end.
 
 The ROS nodes never talk to the Succorfish modem directly.
 `succorfish_driver` owns the Teensy link (115200 baud / `/dev/ttyACM*`, its

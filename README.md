@@ -11,7 +11,7 @@ along as submodules.
 
 | Path | What it is |
 |------|------------|
-| [`serial_ping_pkg/`](serial_ping_pkg/README.md) | Acoustic comms and ranging: ping, range-only localization, position relay, one-way and two-way leader/follower. On-air ASCII digits vs packed DCCL: [`serial_ping_pkg/proto/README.md`](serial_ping_pkg/proto/README.md). |
+| [`serial_ping_pkg/`](serial_ping_pkg/README.md) | Acoustic comms and ranging: one-way travel time leader/follower, beacon telemetry and triangulation, acoustic commands, position relay. On-air ASCII digits vs packed DCCL: [`serial_ping_pkg/proto/README.md`](serial_ping_pkg/proto/README.md). |
 | [`succorfish_driver/`](succorfish_driver/README.md) | Serial bridge plus `succorfish_msgs`. Owns the modem port and exposes it over ROS. |
 | [`vendor/succorfish/`](vendor/README.md) | NM3 firmware and Delphis manuals. |
 | [`microcontroller/succor-sketches/`](microcontroller/README.md) | Teensy / Arduino sketches. |
@@ -44,14 +44,6 @@ colcon build --packages-select serial_ping_pkg succorfish_msgs succorfish_driver
 ```
 
 Each package has its own README for running nodes.
-
-USB Delphis / NM3 only (no Teensy): see
-[USB Delphis (no Teensy)](serial_ping_pkg/README.md#usb-delphis-no-teensy)
-in the package README, or:
-
-```bash
-ros2 launch serial_ping_pkg delphis_ping.launch ping_command:=\$P007
-```
 
 ## Maintainer
 

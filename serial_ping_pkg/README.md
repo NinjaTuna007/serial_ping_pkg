@@ -1,8 +1,8 @@
 # serial_ping_pkg
 
 Underwater acoustic communication and ranging with Succorfish Delphis / NM3
-modems (and a Teensy 4.1 front-end for one-way travel time): pinging,
-range-only localization, position relay, and leader/follower.
+modems (and a Teensy 4.1 front-end for one-way travel time): one-way ranging,
+beacon telemetry and triangulation, acoustic commands, and position relay.
 
 Each scenario has its own code, config, launch files, and README, sharing one
 `ament_python` package.
@@ -19,48 +19,14 @@ same front-end is [`owtt_beacon`](serial_ping_pkg/owtt_beacon/README.md).
 
 ---
 
-## USB Delphis (no Teensy)
-
-If you have a Succorfish Delphis / NM3 on USB and just want to ping another
-modem:
-
-1. Plug the dongle in. It usually shows up as `/dev/ttyUSB0` (9600 baud). Your
-   user needs to be in the `dialout` group (`sudo usermod -aG dialout $USER`,
-   then log out and back in).
-2. Build and source the workspace (see [Install & build](#install--build)).
-3. Ping a remote 3-digit modem id:
-
-```bash
-ros2 launch serial_ping_pkg delphis_ping.launch ping_command:=\$P007
-# if the dongle is not ttyUSB0:
-ros2 launch serial_ping_pkg delphis_ping.launch serial_port:=/dev/ttyUSB1 ping_command:=\$P007
-```
-
-That starts `succorfish_driver` (Succorfish profile) and
-`single_target_ping_node` together. Range is published as
-`/<robot_name>/distance` (`std_msgs/Float32`; default robot name `delphis`).
-Echo it with `ros2 topic echo /delphis/distance`.
-
-Desk test with no hardware: add `driver_backend:=test` (in-memory pretend
-modem). Same launch, no Teensy, no PPS.
-
-To relay GPS over the acoustic link, use
-[`acoustic_relay`](serial_ping_pkg/acoustic_relay/README.md). For two-way
-informed ranging without a Teensy, use
-[`tuper_twtt`](serial_ping_pkg/tuper_twtt/README.md).
-
----
-
 ## Sub-packages
 
 | Sub-package | What it does | README |
 |-------------|--------------|--------|
-| `common` | General-purpose nodes: two-leader alternating ping, single-target ping, generic broadcast receiver. | [serial_ping_pkg/common/README.md](serial_ping_pkg/common/README.md) |
+| `common` | Driver client, DCCL codec, and the acoustic command node shared by the stacks below. | [serial_ping_pkg/common/README.md](serial_ping_pkg/common/README.md) |
 | `acoustic_relay` | Relay a robot's position over the modem: one node broadcasts, others receive and republish per robot. | [serial_ping_pkg/acoustic_relay/README.md](serial_ping_pkg/acoustic_relay/README.md) |
-| `ping_estimator_action` | Range-only localization of remote modems via an action server (two-way ranging + LS/EKF). | [serial_ping_pkg/ping_estimator_action/README.md](serial_ping_pkg/ping_estimator_action/README.md) |
 | `tuper_owtt` | One-way travel time with a PPS/OCXO-disciplined Teensy front-end. Position on air is DCCL `Pose`. | [serial_ping_pkg/tuper_owtt/README.md](serial_ping_pkg/tuper_owtt/README.md) |
 | `owtt_beacon` | OWTT beacon telemetry (DCCL) + surface-unit reception + MQTT-fed triangulation. | [serial_ping_pkg/owtt_beacon/README.md](serial_ping_pkg/owtt_beacon/README.md) |
-| `tuper_twtt` | Two-way "informed" leader/follower: the modem carries `lat,lon,distance` as ASCII. | [serial_ping_pkg/tuper_twtt/README.md](serial_ping_pkg/tuper_twtt/README.md) |
 
 Shared config loading lives in `serial_ping_pkg/utils.py`. Nodes talk to the
 modem through `succorfish_driver` via `serial_ping_pkg/common/driver_client.py`
@@ -112,16 +78,13 @@ serial_ping_pkg/
 ├── proto/                     # on-air codecs (ASCII digits vs DCCL bits)
 ├── serial_ping_pkg/           # python source
 │   ├── utils.py               # shared config loader
-│   ├── common/                # general-purpose nodes (+ ping_protocol.py, driver_client.py)
+│   ├── common/                # driver_client.py, dccl_codec.py, acoustic commands
 │   ├── acoustic_relay/        # position broadcast/receive (+ pos_protocol.py)
-│   ├── ping_estimator_action/ # range-only localization action server (+ range_estimators.py)
-│   ├── tuper_twtt/            # TWTT informed leader/follower (+ leader_protocol.py)
 │   ├── tuper_owtt/            # OWTT leader/follower (Teensy front-end)
 │   └── owtt_beacon/           # OWTT beacon telemetry + inference
 ├── config/<subpkg>/
 ├── launch/<subpkg>/
 ├── test/
-├── data/
 └── package.xml  setup.py  setup.cfg
 ```
 
@@ -166,7 +129,7 @@ sudo apt install python3-dccl4 libdccl4
 
 `rosdep -r` will warn that it cannot resolve `python3-dccl4` / `libdccl4`; that
 is expected. Install it when you run OWTT (stick GPS and beacon telemetry).
-Ping, relay, and TWTT are ASCII and run without it.
+The position relay is ASCII and runs without it.
 
 If apt is not an option, extract the GobySoft debs to `~/.local/opt/dccl4` (or
 set `DCCL4_PREFIX`) so `dccl_codec` can find `libdccl.so` and the Python
@@ -195,21 +158,9 @@ points:
 ros2 launch succorfish_driver succorfish_driver.launch                 # 9600 / ttyUSB (Succorfish)
 ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy # 115200 / ttyACM (OWTT stack)
 
-# Two-leader alternating ping (common)
-ros2 launch serial_ping_pkg serial_ping_node.launch
-
 # Relay one robot's position over the modem (acoustic_relay)
 ros2 launch serial_ping_pkg smarc_pos_broadcast_node.launch robot_name:=lolo
 ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch robot_names:=lolo,sam robot_modem_ids:=7,111
-
-# Range-only localization action server (ping_estimator_action)
-ros2 launch serial_ping_pkg ping_estimator_action.launch robot_name:=lolo
-ros2 run    serial_ping_pkg ping_estimator_action_cmd add 7 --depth 12.0 --robot lolo
-ros2 run    serial_ping_pkg ping_estimator_action_cmd ping --robot lolo
-
-# TWTT informed leader / follower (tuper_twtt)
-ros2 launch serial_ping_pkg twtt_leader_node.launch
-ros2 launch serial_ping_pkg twtt_follower_node.launch
 
 # OWTT leader / follower (tuper_owtt, Teensy front-end)
 ros2 launch serial_ping_pkg owtt_leader_node.launch
@@ -241,8 +192,8 @@ for the full `test`/`unity` configuration and limitations.
 
 ## Testing
 
-Pure-logic and lint tests live in `test/` (wire-format encode/decode, range
-estimators, telemetry, plus `flake8`/`pep257`/copyright). The OWTT protocol
+Pure-logic tests live in `test/` (wire-format encode/decode, telemetry,
+acoustic commands). The OWTT protocol
 tests also run *full-stack*: they spin up the real `succorfish_driver` bound to a
 pseudo-terminal and the application node together, and assert the traffic over
 the driver's ROS interface (so the driver must be built/sourced for those):

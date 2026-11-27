@@ -1,8 +1,8 @@
 # Default config for the "tuper_owtt" stack (one-way travel time).
 #
-# Unlike tuper_twtt, this stack does NOT talk to the Succorfish
-# modem directly. It talks to a Teensy 4.1 front-end that does the accurate OWTT
-# timing (PPS + OCXO disciplined) and relays to/from the Succorfish.
+# This stack does NOT talk to the Succorfish modem directly. It talks to a
+# Teensy 4.1 front-end that does the accurate OWTT timing (PPS + OCXO
+# disciplined) and relays to/from the Succorfish.
 #
 # Every value here is just a default; all are overridable as launch arguments.
 #

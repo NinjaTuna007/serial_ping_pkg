@@ -12,11 +12,9 @@ everyone else talks to it over ROS. So a faithful integration test wires up the
   background reader records every command the driver writes (so a test can make
   TX assertions) and, given a ``responder``, writes protocol replies back. Tests
   can also ``inject`` unsolicited lines (a broadcast, an ``#I`` delta, ...).
-* ``ResponderS`` are tiny pure functions mapping an inbound command line to the
-  reply line(s) the fake device should emit -- one models the **Succorfish**
-  modem (``$P`` -> ``#R...T...``), the other the **Teensy** OWTT front-end
-  (``$Y...`` -> ``#A...``). This is the "vanilla USB modem" vs "Teensy mechanics"
-  split the deployment actually has.
+* ``teensy_responder`` is a tiny pure function mapping an inbound command line
+  to the reply line(s) the Teensy OWTT front-end would emit (``$Y...`` ->
+  ``#A...`` then ``#Y,OK,...``).
 * ``RosProbe`` joins the same ROS graph from the test process so a test can
   subscribe to a node's outputs and publish its inputs.
 
@@ -83,18 +81,6 @@ def wait_until(predicate, timeout=10.0, period=0.05):
 # --------------------------------------------------------------------------- #
 # Protocol responders (the fake device's "brain")                            #
 # --------------------------------------------------------------------------- #
-
-def succorfish_modem_responder(line):
-    """Emulate a Succorfish modem: answer a ``$P<id>`` ping with ``#R<id>T<ticks>``.
-
-    32000 ticks * c (1500) * 3.125e-5 == 1500 m, a convenient round range.
-    """
-    line = line.strip()
-    if line.startswith('$P') and len(line) >= 5:
-        modem_id = line[2:5]
-        return [f'#R{modem_id}T32000']
-    return None
-
 
 def teensy_responder(line):
     """Emulate a Teensy: ACK ``$Y<id><mode>`` with modem ``#A`` then ``#Y,OK``.
@@ -375,9 +361,9 @@ class RosProbe:
 # --------------------------------------------------------------------------- #
 
 # Each Stack runs on its own ROS_DOMAIN_ID so concurrent (or back-to-back) tests
-# never share the relative ``/succorfish/*`` topics or the ``/smarc_modem_ping``
-# action -- without this, a lingering driver from one test can swallow the next
-# test's commands. Cycle through a small band of domain ids per process.
+# never share the ``succorfish/*`` topics. Without this, a lingering driver from
+# one test can swallow the next test's commands.
+# Cycle through a small band of domain ids per process.
 _DOMAIN_SEQ = [0]
 _DOMAIN_BASE = 71
 _DOMAIN_SPAN = 25
