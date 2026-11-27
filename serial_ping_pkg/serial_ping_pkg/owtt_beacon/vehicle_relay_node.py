@@ -7,6 +7,7 @@ namespace, and only while that vehicle's heartbeat is stale.
 
 import json
 
+from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.contact_relay import ContactRelay
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
@@ -21,7 +22,7 @@ class VehicleRelay:
         self._qos = qos
 
     def on_message(self, topic, payload):
-        now = self._node.get_clock().now().nanoseconds * 1e-9
+        now = node_seconds(self._node)
         if topic.endswith('/heartbeat'):
             self._relay.note_heartbeat(topic, payload, now)
             return

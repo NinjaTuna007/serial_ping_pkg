@@ -26,7 +26,6 @@ reset to WIRE mode on exit.
 
 import json
 import math
-import time
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
@@ -34,6 +33,7 @@ from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
@@ -285,7 +285,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             'beacon': self.beacon_name,
             'beacon_modem_id': modem_id,
             'request_id': pend['request_id'],
-            'stamp': time.time(),
+            'stamp': node_seconds(self),
         }
         if self.mqtt is not None:
             self.mqtt.publish(self.cmd_ack_topic, json.dumps(ack), qos=1)
@@ -413,7 +413,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self._range_publisher(beacon_label).publish(range_msg)
 
         telem = self._jsonable_telemetry(self.pending['telemetry'])
-        stamp = time.time()
+        # Node clock: the inference node compares this with its own node clock.
+        stamp = node_seconds(self)
         unit_lat = self.unit_position[0] if self.unit_position else None
         unit_lon = self.unit_position[1] if self.unit_position else None
         contact = make_contact(

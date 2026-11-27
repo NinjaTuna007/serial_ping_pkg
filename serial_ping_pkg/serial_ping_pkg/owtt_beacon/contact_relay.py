@@ -69,8 +69,9 @@ class ContactRelay:
             return
         if not isinstance(data, dict):
             return
-        stamp = _float_or_none(data.get('stamp'))
-        self._heartbeat[namespace] = now if stamp is None else stamp
+        # The sender's stamp is another machine's clock; staleness is judged
+        # on ours, so keep the arrival time.
+        self._heartbeat[namespace] = now
 
     def heartbeat_fresh(self, namespace, now):
         stamp = self._heartbeat.get(namespace)

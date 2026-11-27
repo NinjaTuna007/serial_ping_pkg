@@ -83,9 +83,19 @@ class WireSafeSerialNode(Node):
             pass
         if wait_timeout is not None:
             if self.driver.wait_for_driver(timeout_sec=wait_timeout):
-                # Service is up; give pub/sub matching a brief moment to settle
-                # so the first config command is not dropped.
-                time.sleep(0.3)
+                # The service being up does not mean our tx publisher has
+                # matched the driver's subscription yet; the first config
+                # command would be dropped. Wait for the match (the laptop's
+                # clock: this waits for a process on the graph, not the world).
+                deadline = time.monotonic() + wait_timeout
+                # Graph matching happens in the middleware; no spin needed.
+                while (self.driver.tx_pub.get_subscription_count() == 0
+                       and time.monotonic() < deadline):
+                    time.sleep(0.05)
+                if self.driver.tx_pub.get_subscription_count() == 0:
+                    self.get_logger().warn(
+                        "succorfish_driver is up but has not matched our tx "
+                        "publisher; the first config command may be dropped.")
             else:
                 self.get_logger().warn(
                     "succorfish_driver not detected yet; startup commands may be "

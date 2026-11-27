@@ -28,11 +28,11 @@ off the air.
 import json
 import random
 import threading
-import time
 
 import rclpy
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Empty, String
@@ -67,6 +67,7 @@ from serial_ping_pkg.common.acoustic_command import (
     unpack_command,
 )
 from serial_ping_pkg.common.driver_client import DriverClient
+from serial_ping_pkg.common.node_clock import wait_on_node_clock
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 
@@ -324,7 +325,7 @@ class AcousticCmdNode(Node):
                 response.success = False
                 response.message = f'not sent: {exc}'
                 return response
-            if self._ack_event.wait(timeout=self._ack_timeout_s):
+            if wait_on_node_clock(self, self._ack_event, self._ack_timeout_s):
                 with self._lock:
                     who = self._pending['acked_by'] if self._pending else dest
                 response.success = True
@@ -369,7 +370,8 @@ class AcousticCmdNode(Node):
                 return response
             sent += 1
             if shout + 1 < self._panic_shouts and self._panic_gap_s > 0.0:
-                time.sleep(self._panic_gap_s)
+                # Node clock, so the shouts are spaced in the world's time.
+                self.get_clock().sleep_for(Duration(seconds=self._panic_gap_s))
         response.success = True
         response.message = (
             f'shouted ABORT_ALL {sent} times from {self._own:03d}; no ack expected')

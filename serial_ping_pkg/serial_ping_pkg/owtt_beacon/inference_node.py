@@ -55,7 +55,6 @@ import json
 import math
 import re
 import threading
-import time
 import uuid
 
 import numpy as np
@@ -69,6 +68,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
@@ -336,7 +336,7 @@ class InferenceNode(Node):
         if reports is None:
             self.get_logger().warn(f"Bad MQTT payload on {topic}", throttle_duration_sec=5.0)
             return
-        now = time.time()
+        now = node_seconds(self)
         with self._lock:
             for report in reports:
                 unit = report.get('surface_unit') or topic.rsplit('/', 1)[-1]
@@ -412,11 +412,13 @@ class InferenceNode(Node):
             self.get_logger().info(
                 f"Service {command}: request {request_id}, timeout {self.command_timeout_s:.0f}s.")
 
-            deadline = time.time() + self.command_timeout_s
-            while time.time() < deadline:
+            # Node clock, so a sim running faster or slower than the laptop
+            # times the command the way the world sees it.
+            deadline = node_seconds(self) + self.command_timeout_s
+            while node_seconds(self) < deadline:
                 self._publish_cmd(command, request_id)
-                wait = min(self.command_repeat_s, max(0.0, deadline - time.time()))
-                if event.wait(timeout=wait):
+                remaining = deadline - node_seconds(self)
+                if wait_on_node_clock(self, event, min(self.command_repeat_s, remaining)):
                     break
 
             pend = self._pending_cmd
@@ -461,7 +463,7 @@ class InferenceNode(Node):
     def _publish_cmd(self, command, request_id):
         payload = json.dumps({
             'command': command, 'request_id': request_id,
-            'beacon': self.beacon_name, 'ts': time.time(),
+            'beacon': self.beacon_name, 'ts': node_seconds(self),
         })
         if self.mqtt is not None:
             self.mqtt.publish(self.cmd_topic, payload, qos=1)
@@ -471,7 +473,7 @@ class InferenceNode(Node):
     # ------------------------------------------------------------------ ROS timer
 
     def update(self):
-        now = time.time()
+        now = node_seconds(self)
         with self._lock:
             # Reports with a known position (regardless of range): used for the
             # receiver NavSatFix re-publish and the telemetry passthrough.
@@ -732,7 +734,7 @@ class InferenceNode(Node):
         if sm is None:
             return
         lat0, lon0, vE, vN, t = sm
-        dt = time.time() - t
+        dt = node_seconds(self) - t
         if dt < 0.0 or dt > self.freshness_window_s:
             if dt > self.freshness_window_s:
                 return
