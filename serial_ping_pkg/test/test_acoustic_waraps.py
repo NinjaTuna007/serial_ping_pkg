@@ -55,13 +55,11 @@ def test_same_payload_clusters_together_and_a_second_agent_is_filtered():
         'stick_2', 'sam', '005', 10.0, 58.82, 17.63, 12.0, 100.0,
         771600.0, 1480.0, {'depth': 1.0})
     payload = json.dumps({'type': 'AcousticContacts', 'contacts': [contact, other]})
-    reports = expand_mqtt_reports(
-        'tuper/unit/surface/real/user_stick_2/sensor/acoustic', payload, 'lolo')
+    reports = expand_mqtt_reports(payload, 'lolo')
     assert len(reports) == 1
     assert reports[0]['beacon'] == 'lolo'
     assert reports[0]['range_m'] == 40.0
     legacy = expand_mqtt_reports(
-        'tuper/owtt_beacon/lolo/range/stick_2',
         json.dumps({'beacon': 'lolo', 'surface_unit': 'stick_2', 'range_m': 3}),
         'lolo')
     assert legacy[0]['range_m'] == 3

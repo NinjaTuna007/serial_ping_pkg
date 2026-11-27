@@ -1,6 +1,7 @@
 """One stick sensor for every underwater agent that stick can hear.
 
-The document is a ``std_msgs/String`` of JSON on ``waraps/sensor/acoustic``.
+The document is a ``std_msgs/String`` of JSON on
+``Topics.WARA_PS_SENSOR_ACOUSTIC_TOPIC`` (``waraps/sensor/acoustic``).
 The bridge forwards that one topic. Each contact names the agent, so a new
 vehicle is another entry, not another yaml line.
 """
@@ -9,7 +10,6 @@ import hashlib
 import json
 import re
 
-ACOUSTIC_TOPIC = 'waraps/sensor/acoustic'
 DOCUMENT_TYPE = 'AcousticContacts'
 
 _STICK_TOPIC = re.compile(
@@ -64,10 +64,10 @@ def report_from_contact(contact):
     }
 
 
-def expand_mqtt_reports(topic, payload, beacon_name):
+def expand_mqtt_reports(payload, beacon_name):
     """Range reports for ``beacon_name`` inside one MQTT payload.
 
-    A stick ``sensor/acoustic`` document can carry several agents. A legacy
+    A stick ``AcousticContacts`` document can carry several agents. A legacy
     ``tuper/owtt_beacon/.../range/...`` payload is one report. ``None`` means
     the payload was not JSON.
     """
@@ -77,7 +77,7 @@ def expand_mqtt_reports(topic, payload, beacon_name):
         return None
     if not isinstance(data, dict):
         return []
-    if data.get('type') == DOCUMENT_TYPE or topic.endswith('/sensor/acoustic'):
+    if data.get('type') == DOCUMENT_TYPE:
         reports = []
         for contact in data.get('contacts') or []:
             if not isinstance(contact, dict):

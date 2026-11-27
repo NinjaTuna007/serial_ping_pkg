@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 from full_stack_harness import (
@@ -268,8 +269,8 @@ def test_owtt_follower_publishes_position_and_range():
 
     st = Stack(responder=teensy_responder, profile='teensy').start_driver()
     st.start_probe()
-    positions = st.probe.collect(GeoPoint, '/owtt/m007/smarc/latlon')
-    ranges = st.probe.collect(Float32, '/owtt/m007/distance')
+    positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
+    ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
@@ -287,17 +288,17 @@ def test_owtt_follower_publishes_position_and_range():
 
 @_skip_owtt
 def test_owtt_follower_opens_a_topic_per_modem():
-    """A second modem id opens its own latlon and distance topics."""
+    """A second modem id opens its own latlon and range topics."""
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.dccl_codec import pack_pose
 
     st = Stack(responder=teensy_responder, profile='teensy').start_driver()
     st.start_probe()
-    pos_a = st.probe.collect(GeoPoint, '/owtt/m007/smarc/latlon')
-    rng_a = st.probe.collect(Float32, '/owtt/m007/distance')
-    pos_b = st.probe.collect(GeoPoint, '/owtt/m067/smarc/latlon')
-    rng_b = st.probe.collect(Float32, '/owtt/m067/distance')
+    pos_a = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
+    rng_a = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
+    pos_b = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='067'))
+    rng_b = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='067'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
@@ -333,8 +334,8 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
 
     st = Stack(responder=teensy_responder, profile='teensy').start_driver()
     st.start_probe()
-    positions = st.probe.collect(GeoPoint, '/owtt/m007/smarc/latlon')
-    ranges = st.probe.collect(Float32, '/owtt/m007/distance')
+    positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
+    ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)

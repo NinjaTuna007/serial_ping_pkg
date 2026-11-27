@@ -18,19 +18,19 @@
         "/floatsam_usv_1/core/gps_right",
         "/floatsam_usv_1/core/rtk_position",
         "/floatsam_usv_0/ublox_gps_node/fix",
-        "/owtt_beacon/lolo/estimate_alt"
+        "/control_center/owtt_beacon/lolo/estimate_alt"
       ],
-      "followTopic": "/owtt_beacon/lolo/estimate",
+      "followTopic": "/control_center/owtt_beacon/lolo/estimate",
       "followFrame": "",
       "layer": "satellite",
       "topicColors": {
         "/origin_gps": "#799ad9",
-        "/owtt_beacon/lolo/receiver/buoy_1": "#f7df71",
-        "/owtt_beacon/lolo/receiver/buoy_2": "#f7df71",
-        "/owtt_beacon/lolo/reported": "#85f772",
-        "/owtt_beacon/lolo/estimate": "#4da3ff",
-        "/owtt_beacon/lolo/receiver/stick_2": "#f7df71",
-        "/owtt_beacon/lolo/receiver/stick_3": "#f7a14a"
+        "/control_center/owtt_beacon/lolo/receiver/buoy_1": "#f7df71",
+        "/control_center/owtt_beacon/lolo/receiver/buoy_2": "#f7df71",
+        "/control_center/owtt_beacon/lolo/reported": "#85f772",
+        "/control_center/owtt_beacon/lolo/estimate": "#4da3ff",
+        "/control_center/owtt_beacon/lolo/receiver/stick_2": "#f7df71",
+        "/control_center/owtt_beacon/lolo/receiver/stick_3": "#f7a14a"
       },
       "maxNativeZoom": 18,
       "topicConfig": {
@@ -39,17 +39,17 @@
           "pointSize": 6,
           "pointDisplayMode": "dot"
         },
-        "/owtt_beacon/lolo/receiver/buoy_1": {
+        "/control_center/owtt_beacon/lolo/receiver/buoy_1": {
           "historyMode": "none",
           "pointSize": 15,
           "pointDisplayMode": "pin"
         },
-        "/owtt_beacon/lolo/receiver/buoy_2": {
+        "/control_center/owtt_beacon/lolo/receiver/buoy_2": {
           "historyMode": "none",
           "pointSize": 15,
           "pointDisplayMode": "pin"
         },
-        "/owtt_beacon/lolo/reported": {
+        "/control_center/owtt_beacon/lolo/reported": {
           "historyMode": "previous",
           "pointSize": 15,
           "pointDisplayMode": "cross",
@@ -171,11 +171,11 @@
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/lolo/estimate": {
+        "/control_center/owtt_beacon/lolo/estimate": {
           "historyMode": "previous",
           "pointSize": 20
         },
-        "/owtt_beacon/lolo/estimate_alt": {
+        "/control_center/owtt_beacon/lolo/estimate_alt": {
           "historyMode": "none",
           "pointSize": 30
         },
@@ -183,23 +183,23 @@
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/floatsam_usv_0/estimate_alt": {
+        "/control_center/owtt_beacon/floatsam_usv_0/estimate_alt": {
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/floatsam_usv_0/estimate": {
+        "/control_center/owtt_beacon/floatsam_usv_0/estimate": {
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/floatsam_usv_0/reported": {
+        "/control_center/owtt_beacon/floatsam_usv_0/reported": {
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/lolo/receiver/floatsam_usv_1": {
+        "/control_center/owtt_beacon/lolo/receiver/floatsam_usv_1": {
           "historyMode": "none",
           "pointSize": 6
         },
-        "/owtt_beacon/lolo/receiver/floatsam_usv_0": {
+        "/control_center/owtt_beacon/lolo/receiver/floatsam_usv_0": {
           "historyMode": "none",
           "pointSize": 6
         }
@@ -209,7 +209,7 @@
     },
     "RawMessages!24cnfzd": {
       "defaultExpanded": false,
-      "topicPath": "/owtt_beacon/lolo/telemetry",
+      "topicPath": "/control_center/owtt_beacon/lolo/telemetry",
       "foxglovePanelTitle": "lolo telemetry"
     },
     "CallService!7s60tt": {
@@ -217,7 +217,7 @@
       "layout": "vertical",
       "timeoutSeconds": 15,
       "foxglovePanelTitle": "START TELEMETRY",
-      "serviceName": "/owtt_beacon/lolo/start",
+      "serviceName": "/control_center/owtt_beacon/lolo/start",
       "editingMode": false
     },
     "CallService!hnxnfm": {
@@ -225,23 +225,23 @@
       "layout": "vertical",
       "timeoutSeconds": 15,
       "foxglovePanelTitle": "STOP TELEMETRY",
-      "serviceName": "/owtt_beacon/lolo/stop",
+      "serviceName": "/control_center/owtt_beacon/lolo/stop",
       "editingMode": false
     },
     "CallService!abort01": {
-      "requestPayload": "{}",
+      "requestPayload": "{\"command\": \"abort\", \"target\": \"101\"}",
       "layout": "vertical",
       "timeoutSeconds": 15,
-      "foxglovePanelTitle": "ABORT",
-      "serviceName": "/owtt_beacon/lolo/abort",
+      "foxglovePanelTitle": "ABORT (via stick_2)",
+      "serviceName": "/stick_2/acoustic_command",
       "editingMode": false
     },
     "CallService!enough1": {
-      "requestPayload": "{}",
+      "requestPayload": "{\"command\": \"enough\", \"target\": \"101\"}",
       "layout": "vertical",
       "timeoutSeconds": 15,
-      "foxglovePanelTitle": "ENOUGH",
-      "serviceName": "/owtt_beacon/lolo/enough",
+      "foxglovePanelTitle": "ENOUGH (via stick_2)",
+      "serviceName": "/stick_2/acoustic_command",
       "editingMode": false
     }
   },

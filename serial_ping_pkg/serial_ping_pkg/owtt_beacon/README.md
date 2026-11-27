@@ -32,7 +32,7 @@ beacon, publishing a `sensor_msgs/NavSatFix` for visualisation (e.g. Foxglove).
 3. **Inference node** does **not** subscribe to the surface ROS telemetry
    String. It `json.loads` the MQTT range reports and reads the embedded
    `telemetry` object (depth, optional GPS seed, svs already applied on the
-   surface). It republishes a JSON String on `/owtt_beacon/<beacon>/telemetry`
+   surface). It republishes a JSON String on `owtt_beacon/<beacon>/telemetry`
    for Foxglove.
 
 ## Telemetry frame
@@ -92,13 +92,15 @@ nodes anymore. The MQTT/inference nodes (`owtt_inference_node`,
 
 ### `owtt_beacon_node` (beacon / transmitter)
 
-Subscribes (under `beacon.name`'s namespace):
+Subscribes, relative to the `robot_name` namespace the launch puts it in:
 
-- `…/smarc/latlon` (`geographic_msgs/GeoPoint`) — if `position` enabled
-- `…/smarc/depth` (`std_msgs/Float32`, m +down) — if `depth` enabled
-- `…/sensors/svs` (`svs_interfaces/msg/SVS`) — if `svs` enabled (sound velocity)
-- `…/smarc/speed` (`std_msgs/Float32`) — if `speed` enabled
-- `…/waraps/sensor/bt` (`std_msgs/String` JSON, field `tip`) — if `bt` enabled
+- `smarc/latlon` (`geographic_msgs/GeoPoint`) — if `position` enabled
+- `smarc/depth` (`std_msgs/Float32`, m +down) — if `depth` enabled
+- `smarc/sound_velocity` (`std_msgs/Float64`, m/s) — if `svs` enabled
+- `smarc/speed` (`std_msgs/Float32`) — if `speed` enabled
+- `waraps/sensor/bt` (`std_msgs/String` JSON, field `tip`) — if `bt` enabled
+- `acoustic_telemetry` (`std_msgs/String`) — `START_TELEMETRY` / `STOP_TELEMETRY`
+  from `acoustic_cmd_node`
 
 Sends `$Y…T…` (transmitter config) then periodic `$K<payload>` once the modem
 confirms with `#A<own_id>`. Outbound commands go via `DriverClient.write` to
@@ -135,18 +137,18 @@ broadcasts may still go out before it falls silent.
 
 ### `owtt_surface_unit_node` (surface unit / receiver)
 
-Subscribes: `/<unit_name>/smarc/latlon` (own GPS), optional local SVS sound
-velocity. For the travel-time → range conversion it prefers the **beacon's
-broadcast `svs`** (from telemetry) and only falls back to its local SVS topic /
-`owtt.default_sound_velocity` when the beacon doesn't send one.
-Publishes:
+Subscribes, relative to its `robot_name` namespace: `smarc/latlon` (own GPS)
+and `smarc/sound_velocity` (`std_msgs/Float64`). For the travel-time → range
+conversion it prefers the **beacon's broadcast `svs`** (from telemetry) and only
+falls back to its own `smarc/sound_velocity` / `owtt.default_sound_velocity`
+when the beacon doesn't send one.
+Publishes, relative to the same namespace:
 
-- `/<unit_name>/owtt_beacon/<beacon>/range` (`std_msgs/Float32`)
-- `/<unit_name>/owtt_beacon/<beacon>/telemetry` (`std_msgs/String` JSON of the
+- `owtt_beacon/<beacon>/range` (`std_msgs/Float32`)
+- `owtt_beacon/<beacon>/telemetry` (`std_msgs/String` JSON of the
   decoded dict — **viz / `ros2 topic echo` only**; inference does not subscribe)
-- `/<unit_name>/owtt_beacon/range_report` (`std_msgs/String` JSON of the full
-  report, including `telemetry`)
-- MQTT `→ <topic_prefix>/<beacon>/range/<unit_name>` (same JSON as `range_report`;
+- `waraps/sensor/acoustic` (`std_msgs/String` JSON contact document, see *MQTT*)
+- MQTT `→ <topic_prefix>/<beacon>/range/<unit_name>` (JSON range report;
   **this** is what inference `json.loads`)
 
 It also takes part in the **command channel** (see *Command orchestration*):
@@ -157,20 +159,30 @@ transmits the acoustic `START`/`STOP` keyword. Whichever unit hears the beacon's
 ### `owtt_inference_node` (laptop)
 
 Subscribes MQTT `<topic_prefix>/<beacon>/range/+` (range reports) and
-`<topic_prefix>/<beacon>/cmd_ack` (command acks). Publishes:
+`<topic_prefix>/<beacon>/cmd_ack` (command acks). Publishes, relative to its
+namespace (`robot_name`, empty by default so the names sit at the root where
+the Foxglove layout reads them):
 
-- `/owtt_beacon/<beacon>/estimate` (`sensor_msgs/NavSatFix`) — triangulated fix (or single-receiver EKF fix)
-- `/owtt_beacon/<beacon>/estimate_alt` (`NavSatFix`) — mirror fix (2-receiver case, if `publish_both`)
-- `/owtt_beacon/<beacon>/reported` (`NavSatFix`) — beacon's self-reported pos (if telemetry carries position)
-- `/owtt_beacon/<beacon>/receiver/<unit>` (`NavSatFix`) — each surface receiver's own GPS, read from MQTT and re-published (one per reporting unit, independent of whether a usable range exists)
-- `/owtt_beacon/<beacon>/telemetry` (`std_msgs/String` JSON republished from the
+- `owtt_beacon/<beacon>/estimate` (`sensor_msgs/NavSatFix`) — triangulated fix (or single-receiver EKF fix)
+- `owtt_beacon/<beacon>/estimate_alt` (`NavSatFix`) — mirror fix (2-receiver case, if `publish_both`)
+- `owtt_beacon/<beacon>/reported` (`NavSatFix`) — beacon's self-reported pos (if telemetry carries position)
+- `owtt_beacon/<beacon>/receiver/<unit>` (`NavSatFix`) — each surface receiver's own GPS, read from MQTT and re-published (one per reporting unit, independent of whether a usable range exists)
+- `owtt_beacon/<beacon>/telemetry` (`std_msgs/String` JSON republished from the
   latest MQTT report's `telemetry` object — not a subscribe of the surface topic)
 - MQTT `→ <topic_prefix>/<beacon>/cmd` (START/STOP requests)
 
 Services (call from Foxglove / CLI):
 
-- `/owtt_beacon/<beacon>/start` (`std_srvs/Trigger`)
-- `/owtt_beacon/<beacon>/stop` (`std_srvs/Trigger`)
+- `owtt_beacon/<beacon>/start` (`std_srvs/Trigger`)
+- `owtt_beacon/<beacon>/stop` (`std_srvs/Trigger`)
+
+Abort and enough are not services here; they go through `acoustic_action_node`
+(`acoustic_abort`, `acoustic_enough`, ...).
+
+The ROS names in this package are constants in
+`serial_ping_interfaces/msg/Topics` (`OWTT_BEACON_*_TOPIC`,
+`OWTT_BEACON_START_SERVICE`, `WARA_PS_SENSOR_ACOUSTIC_TOPIC`, ...) and
+`smarc_msgs/msg/Topics`.
 
 ## MQTT
 
@@ -253,26 +265,24 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
 
 # Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
-    unit_name:=floatsam_usv_0 own_modem_id:=067 \
+    robot_name:=floatsam_usv_0 unit_name:=floatsam_usv_0 own_modem_id:=067 \
     beacon_name:=lolo beacon_modem_id:=007 commander:=false \
     mqtt_host:=20.240.40.232 mqtt_port:=1884
 
 # Surface unit 2 — a listener (commander defaults to false)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
-    unit_name:=floatsam_usv_1 own_modem_id:=069 \
+    robot_name:=floatsam_usv_1 unit_name:=floatsam_usv_1 own_modem_id:=069 \
     beacon_name:=lolo beacon_modem_id:=007 commander:=true \
     mqtt_host:=20.240.40.232 mqtt_port:=1884
 
 # Inference (laptop) — hosts the /start /stop services
 ros2 launch serial_ping_pkg owtt_inference_node.launch \
-    beacon_name:=lolo mqtt_host:=20.240.40.232 mqtt_port:=1884 command_repeat_s:=4.0
+    robot_name:=control_center beacon_name:=lolo mqtt_host:=20.240.40.232 mqtt_port:=1884 command_repeat_s:=4.0
 
 # From Foxglove (service-call panels) or the laptop. Each waits for the
 # beacon's acoustic OK, relayed by a surface unit.
-ros2 service call /owtt_beacon/lolo/start  std_srvs/srv/Trigger
-ros2 service call /owtt_beacon/lolo/stop   std_srvs/srv/Trigger
-ros2 service call /owtt_beacon/lolo/abort  std_srvs/srv/Trigger
-ros2 service call /owtt_beacon/lolo/enough std_srvs/srv/Trigger
+ros2 service call /control_center/owtt_beacon/lolo/start  std_srvs/srv/Trigger
+ros2 service call /control_center/owtt_beacon/lolo/stop   std_srvs/srv/Trigger
 ```
 
 ### In simulation (smarcUnity)
@@ -290,7 +300,7 @@ ros2 launch serial_ping_pkg acoustic_cmd.launch \
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
     robot_name:=sam start_driver:=true driver_backend:=unity \
     own_modem_id:=101 unity_own_modem_id:=101 autostart:=true \
-    telemetry_fields:="['depth']" depth_topic:=/sam/smarc/depth
+    telemetry_fields:="['depth']"
 
 # Surface unit on 'lolo' tracking sam — sim ToF is geometric, so offset 0 and
 # no auto-calibrate; MQTT on so the inference node can read the reports.
@@ -302,8 +312,8 @@ ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
 ```
 
 Notes:
-- The beacon only transmits when it has telemetry, so point it at a source the
-  sim actually publishes (e.g. `/<robot>/smarc/depth`).
+- The beacon only transmits when it has telemetry, so enable a field the sim
+  actually publishes under `robot_name` (e.g. `smarc/depth`).
 - The inference node ingests range reports over MQTT only, so a single receiver
   needs a seed (`inference.initial_lat/lon`, a seeded beacon GPS, or a second
   receiver for a multilateration fix) before it can start its range-only filter.
@@ -322,12 +332,10 @@ overridable as a launch argument.
 | `listen_for_modem_id`                            | `000`                                                  | modem id to wait for before TX; `000` = go first                     |
 | `broadcast_interval_s`                           | `5`                                                    | Teensy on-air cadence in PPS epochs (firmware accepts 1..3600)       |
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
-| `beacon_name`                                    | `lolo`                                                 | telemetry-source namespace                                           |
+| `beacon_name`                                    | `lolo`                                                 | beacon name in logs and the agent table (sources are under `robot_name`) |
 | `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`, `bt`              | subset of those five; position stays in every packet                 |
 | `codec`                                          | `dccl`                                                 | `dccl` (DCCL+CRC-8) or `ascii` (tagged `P…`); must match the surface unit |
-| `latlon_topic` / `depth_topic` / `speed_topic`   | derived                                                | override telemetry source topics                                     |
-| `svs_topic` / `svs_msg_type` / `svs_field`       | `/lolo/sensors/svs` / `svs_interfaces/msg/SVS` / `svs` | sound-velocity source                                                |
-| `bt_topic` / `bt_json_field`                     | derived / `tip`                                        | bt source + JSON field                                               |
+| `bt_json_field`                                  | `tip`                                                  | field pulled from the `waraps/sensor/bt` JSON                        |
 | `bt_name_only`                                   | `true`                                                 | keep only the action-client name, drop `(Status.RUNNING)`            |
 | `bt_basename`                                    | `true`                                                 | keep only the last path segment (`/lolo/move_to`→`move_to`)          |
 | `bt_strip_prefix`                                | `A_`                                                   | strip this leading prefix from the bt name (`A_Chilling`→`Chilling`) |
@@ -358,10 +366,8 @@ overridable as a launch argument.
 | `min_range_m` / `max_range_m`                    | `0.0` / `0.0`                                          | drop ranges outside this band (neg = bad offset/sync; `max 0` = no cap)       |
 | `auto_calibrate`                                 | `true`                                                 | learn `offset_us` per modem pair from the beacon's seeded GPS                 |
 | `calib_min_samples` / `calib_window`             | `5` / `20`                                             | seeded samples to lock the offset / rolling-median window                     |
-| `default_sound_velocity`                         | `1500.0`                                               | fallback c if no beacon/local SVS                                             |
-| `sound_velocity_topic` / `_msg_type` / `_field`  | `/lolo/sensors/svs` / `svs_interfaces/msg/SVS` / `svs` | local SVS fallback source                                                     |
-| `unit_name`                                      | `surface_unit`                                         | this unit's name (own-GPS namespace + report id)                              |
-| `unit_latlon_topic`                              | derived                                                | override own-position topic                                                   |
+| `default_sound_velocity`                         | `1500.0`                                               | fallback c if neither the beacon nor `smarc/sound_velocity` gives one         |
+| `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
 | `codec`                                          | `dccl`                                                 | `dccl` or `ascii`; **must match the beacon**                                  |
@@ -374,7 +380,7 @@ overridable as a launch argument.
 
 
 > Sound velocity priority at the surface unit: **beacon's broadcast `svs`** →
-> local SVS topic → `default_sound_velocity`. Enable `svs` on the beacon to use
+> own `smarc/sound_velocity` → `default_sound_velocity`. Enable `svs` on the beacon to use
 > the in-situ value.
 
 > **Auto-calibrated offset (per modem pair).** Rather than trusting a fixed
@@ -394,7 +400,8 @@ overridable as a launch argument.
 
 | arg                 | default | meaning                                                |
 | ------------------- | ------- | ------------------------------------------------------ |
-| `command_timeout_s` | `10.0`  | `/start` `/stop` give up if no beacon `OK` within this |
+| `robot_name`        | (required) | node namespace, `control_center` on the laptop     |
+| `command_timeout_s` | `10.0`  | `start` `stop` give up if no beacon `OK` within this   |
 | `command_repeat_s`  | `1.5`   | re-publish the MQTT command this often until acked     |
 
 
@@ -464,8 +471,8 @@ is periodic (each lap starts/ends at the same point).
 # --autostart streams immediately; drop it to drive via the /start /stop services.
 ros2 run serial_ping_pkg owtt_fake_mqtt --autostart
 # Terminal 2 — the real inference node, same broker/beacon
-ros2 launch serial_ping_pkg owtt_inference_node.launch beacon_name:=lolo
-# then watch /owtt_beacon/lolo/estimate (+ estimate_alt, reported) in Foxglove
+ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo
+# then watch /control_center/owtt_beacon/lolo/estimate (+ estimate_alt, reported) in Foxglove
 ```
 
 It also **models the command lifecycle**, so the `/start` `/stop` services drive
@@ -479,10 +486,10 @@ returns success. So the self-contained test is:
 # Terminal 1 — fake beacon + buoys (silent until /start)
 ros2 run serial_ping_pkg owtt_fake_mqtt
 # Terminal 2 — inference node (hosts the services)
-ros2 launch serial_ping_pkg owtt_inference_node.launch beacon_name:=lolo
+ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo
 # Terminal 3 — drive it (or use a Foxglove Call Service panel)
-ros2 service call /owtt_beacon/lolo/start std_srvs/srv/Trigger   # ranges start flowing
-ros2 service call /owtt_beacon/lolo/stop  std_srvs/srv/Trigger   # ranges cease
+ros2 service call /control_center/owtt_beacon/lolo/start std_srvs/srv/Trigger   # ranges start flowing
+ros2 service call /control_center/owtt_beacon/lolo/stop  std_srvs/srv/Trigger   # ranges cease
 ```
 
 Command-channel flags:

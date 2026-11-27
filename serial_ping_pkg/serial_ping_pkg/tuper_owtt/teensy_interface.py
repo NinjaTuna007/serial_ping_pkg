@@ -346,21 +346,3 @@ def parse_broadcast_position(line, prefix="#B"):
     lat, lon = pose
     return modem_id, lat, lon
 
-
-def import_message_type(type_str):
-    """Import a ROS message class from a string like ``svs_interfaces/msg/SVS``.
-
-    Also accepts the two-field form ``pkg/Type``. Raises on failure so callers
-    can decide how to degrade.
-    """
-    import importlib
-
-    parts = [p for p in type_str.strip('/').split('/') if p]
-    if len(parts) == 3:
-        pkg, _, name = parts
-    elif len(parts) == 2:
-        pkg, name = parts
-    else:
-        raise ValueError(f"Unrecognised message type string: {type_str!r}")
-    module = importlib.import_module(f"{pkg}.msg")
-    return getattr(module, name)

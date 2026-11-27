@@ -1,5 +1,8 @@
 <?xml version="1.0"?>
 <launch>
+    <!-- Names are relative to robot_name. On the laptop that is control_center,
+         which the Foxglove layout (tuper_dashboard.json) reads. -->
+    <arg name="robot_name" description="Namespace for the node, e.g. control_center"/>
     <arg name="beacon_name" default="lolo" description="Beacon being triangulated; empty = any"/>
 
     <!-- MQTT downlink (subscribe to surface-unit range reports) -->
@@ -42,7 +45,8 @@
     <node pkg="serial_ping_pkg"
           exec="owtt_inference_node"
           name="owtt_inference_node"
-          output="screen">
+          output="screen"
+          namespace="$(var robot_name)">
         <param name="beacon.name" type="str" value="$(var beacon_name)"/>
         <param name="mqtt.host" type="str" value="$(var mqtt_host)"/>
         <param name="mqtt.port" value="$(var mqtt_port)"/>

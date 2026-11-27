@@ -12,6 +12,7 @@
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
+  <depend>smarc_msgs</depend>
   <depend>succorfish_msgs</depend>
   <depend>serial_ping_interfaces</depend>
   <exec_depend>succorfish_driver</exec_depend>
@@ -23,7 +24,6 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>launch_xml</exec_depend>
-  <exec_depend>svs_interfaces</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

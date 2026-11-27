@@ -25,15 +25,15 @@ leader modem geographic position (``owtt_leader_node`` applies
 same lever arm to its own antenna fix via tf2 before the geodesic, so auto-cal
 matches the acoustic path rather than antenna-to-modem.
 
-``sound_velocity`` defaults to 1500 m/s but is sourced live from a configurable
-topic/msg type (default ``/lolo/sensors/svs`` of type ``svs_interfaces/msg/SVS``,
-field ``svs``) when available. The first broadcast from a modem opens publishers
-under this node's namespace (so two followers on one computer do not collide)::
+``sound_velocity`` is ``owtt.default_sound_velocity`` (1500 m/s) until a
+``std_msgs/Float64`` arrives on ``smarc/sound_velocity``. The first broadcast
+from a modem opens publishers under this node's namespace (so two followers on
+one computer do not collide)::
 
-    owtt/m<modem_id>/smarc/latlon
-    owtt/m<modem_id>/distance
+    owtt/m<modem_id>/latlon
+    owtt/m<modem_id>/range
 
-e.g. modem ``067`` in namespace ``lolo`` becomes ``/lolo/owtt/m067/distance``.
+e.g. modem ``067`` in namespace ``lolo`` becomes ``/lolo/owtt/m067/range``.
 The ``m`` keeps the token from starting with a digit, which ROS rejects.
 A modem that has not been heard yet has no topics.
 """
@@ -43,12 +43,14 @@ import math
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from sensor_msgs.msg import NavSatFix
-from std_msgs.msg import Float32
+from smarc_msgs.msg import Topics
+from std_msgs.msg import Float32, Float64
 
 import tf2_ros
 from rclpy.time import Time
 from rclpy.duration import Duration
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
@@ -77,9 +79,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.declare_parameter('owtt.delta_prefix', owtt_cfg.get('delta_prefix', '#I'))
         self.declare_parameter('owtt.offset_us', owtt_cfg.get('offset_us', 0.0))
         self.declare_parameter('owtt.default_sound_velocity', owtt_cfg.get('default_sound_velocity', 1500.0))
-        self.declare_parameter('owtt.sound_velocity_topic', owtt_cfg.get('sound_velocity_topic', '/lolo/sensors/svs'))
-        self.declare_parameter('owtt.sound_velocity_msg_type', owtt_cfg.get('sound_velocity_msg_type', 'svs_interfaces/msg/SVS'))
-        self.declare_parameter('owtt.sound_velocity_field', owtt_cfg.get('sound_velocity_field', 'svs'))
         # Physical validity gate: acoustic ranges are strictly positive and
         # bounded by modem reach. Anything outside is a timing transient or
         # an RxS/decode mispair on the Teensy — drop it. Default matches the
@@ -98,10 +97,6 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         # --- Follower parameters ---
         self.declare_parameter('follower.leader_gps_msg_type', follower_cfg.get('leader_gps_msg_type', 'GeoPoint'))
-        # Own GPS for auto-cal (relative -> /<namespace>/smarc/latlon).
-        self.declare_parameter(
-            'follower.latlon_topic',
-            follower_cfg.get('latlon_topic', 'smarc/latlon'))
         # Antenna (base) → modem lever, same discovery pattern as owtt_leader_node.
         self.declare_parameter('follower.base_frame', follower_cfg.get('base_frame', ''))
         self.declare_parameter('follower.modem_frame', follower_cfg.get('modem_frame', ''))
@@ -133,11 +128,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         self._configured_offset_us = self.offset_us
         self._calib = {}  # modem_id -> {samples, offset, locked}
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
-        self.sound_velocity_topic = self.get_parameter('owtt.sound_velocity_topic').get_parameter_value().string_value
-        self.sound_velocity_msg_type = self.get_parameter('owtt.sound_velocity_msg_type').get_parameter_value().string_value
-        self.sound_velocity_field = self.get_parameter('owtt.sound_velocity_field').get_parameter_value().string_value
         self.leader_gps_msg_type = self.get_parameter('follower.leader_gps_msg_type').get_parameter_value().string_value
-        self.latlon_topic = self.get_parameter('follower.latlon_topic').get_parameter_value().string_value
         self.base_frame = self.get_parameter('follower.base_frame').get_parameter_value().string_value
         self.modem_frame = self.get_parameter('follower.modem_frame').get_parameter_value().string_value
         self.base_link_suffix = self.get_parameter(
@@ -151,7 +142,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
         self.ignore_pps_after_s = self.get_parameter('teensy.ignore_pps_after_s').get_parameter_value().integer_value
 
-        # Latest sound velocity (falls back to default until an SVS msg arrives).
+        # Latest sound velocity (falls back to default until a sample arrives).
         self.sound_velocity = self.default_sound_velocity
         self.own_position = None  # antenna (lat, lon) from smarc/latlon
         self.tf_buffer = tf2_ros.Buffer(cache_time=Duration(seconds=30.0))
@@ -195,9 +186,15 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Pairing state: the delta line refers to the most recent broadcast.
         self.pending_modem_id = None
 
-        # Optional live sound-velocity subscription.
-        self._setup_sound_velocity_subscription()
-        self._setup_own_position_subscription()
+        sound_velocity_sub = self.create_subscription(
+            Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
+        self.get_logger().info(
+            f"Subscribed to sound velocity on {sound_velocity_sub.topic_name}.")
+        if self.auto_calibrate:
+            latlon_sub = self.create_subscription(
+                GeoPoint, Topics.POS_LATLON_TOPIC, self._own_latlon_callback, 10)
+            self.get_logger().info(
+                f"Auto-cal: subscribed to own position on {latlon_sub.topic_name}")
 
         self._ready = True
         cal_msg = (
@@ -217,28 +214,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         if name == 'NavSatFix':
             return NavSatFix
         raise ValueError(f"Unsupported leader_gps_msg_type: {name}")
-
-    def _setup_sound_velocity_subscription(self):
-        if not self.sound_velocity_topic:
-            return
-        try:
-            svs_type = ti.import_message_type(self.sound_velocity_msg_type)
-        except Exception as e:
-            self.get_logger().warn(
-                f"Sound-velocity msg type '{self.sound_velocity_msg_type}' unavailable "
-                f"({e}); using default {self.default_sound_velocity} m/s.")
-            return
-        self.create_subscription(svs_type, self.sound_velocity_topic, self.sound_velocity_callback, 10)
-        self.get_logger().info(
-            f"Subscribed to sound velocity on {self.sound_velocity_topic} "
-            f"(field '{self.sound_velocity_field}').")
-
-    def _setup_own_position_subscription(self):
-        if not self.auto_calibrate or not self.latlon_topic:
-            return
-        self.create_subscription(GeoPoint, self.latlon_topic, self._own_latlon_callback, 10)
-        self.get_logger().info(
-            f"Auto-cal: subscribed to own position on {self.latlon_topic}")
 
     def _own_latlon_callback(self, msg):
         self.own_position = (float(msg.latitude), float(msg.longitude))
@@ -530,22 +505,26 @@ class OwttFollowerNode(WireSafeSerialNode):
             return robot
         # Relative topics inherit the launch namespace, so two followers on
         # one computer do not share a graph.
-        # 'm' prefix: a ROS topic token cannot start with a digit.
-        pos_topic = f"owtt/m{modem_id}/smarc/latlon"
-        dist_topic = f"owtt/m{modem_id}/distance"
+        # 'm' prefix in the template: a ROS topic token cannot start with a digit.
         robot = {
             'name': modem_id,
-            'pos_pub': self.create_publisher(self.LeaderMsgType, pos_topic, 10),
-            'dist_pub': self.create_publisher(Float32, dist_topic, 10),
+            'pos_pub': self.create_publisher(
+                self.LeaderMsgType,
+                PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id),
+                10),
+            'dist_pub': self.create_publisher(
+                Float32,
+                PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id),
+                10),
             'last_pos': None,
             'identical_count': 0,
             'stale': False,
             'stale_warned': False,
         }
         self.robots[modem_id] = robot
-        ns = self.get_namespace().rstrip('/')
         self.get_logger().info(
-            f"Leader {modem_id} heard -> {ns}/{pos_topic}, {ns}/{dist_topic}")
+            f"Leader {modem_id} heard -> {robot['pos_pub'].topic_name}, "
+            f"{robot['dist_pub'].topic_name}")
         return robot
 
     def publish_position(self, modem_id, lat, lon):
@@ -611,11 +590,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             f"({offset_src}), c={self.sound_velocity} m/s -> range={rng:.3f} m")
 
     def sound_velocity_callback(self, msg):
-        try:
-            self.sound_velocity = float(getattr(msg, self.sound_velocity_field))
-        except (AttributeError, TypeError, ValueError) as e:
-            self.get_logger().warn(f"Could not read sound velocity field "
-                                   f"'{self.sound_velocity_field}': {e}")
+        self.sound_velocity = float(msg.data)
 
 
 def main(args=None):

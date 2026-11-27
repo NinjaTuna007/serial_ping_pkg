@@ -4,20 +4,20 @@ The serial link to the Teensy is owned by the succorfish_driver node (use its
 "teensy" profile); launch it separately or set start_driver:=true here for a
 single-node run.
 
-robot_name selects the sound-velocity mapping: 'lolo' keeps the legacy
-svs_interfaces/msg/SVS feed (/lolo/sensors/svs); any other name uses the stick
-convention (std_msgs/msg/Float64 on /<robot_name>/smarc/sound_velocity).
-Explicit sound_velocity_* arguments always win. Outputs are relative under
-``owtt/m<modem_id>/...`` so they land in this launch's namespace, e.g.
-``/lolo/owtt/m067/distance``. The modem id is taken from the broadcast; it is
-not a launch argument.
+The node runs in the robot_name namespace. It reads smarc/latlon and
+smarc/sound_velocity there, and its outputs ``owtt/m<modem_id>/latlon`` and
+``owtt/m<modem_id>/range`` land there too, e.g. ``/lolo/owtt/m067/range``.
+The modem id is taken from the broadcast; it is not a launch argument.
+
+A follower without its own sound-velocity sensor reads another robot's:
+``sound_velocity_robot:=stick_3`` remaps its smarc/sound_velocity onto
+/stick_3/smarc/sound_velocity.
 """
 import launch
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import (
-    IfElseSubstitution,
     LaunchConfiguration,
     PathJoinSubstitution,
     PythonExpression,
@@ -26,12 +26,23 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
+
 
 def generate_launch_description():
     robot_name = LaunchConfiguration('robot_name')
-    is_lolo = PythonExpression(["'", robot_name, "' == 'lolo'"])
+    sound_velocity_robot = LaunchConfiguration('sound_velocity_robot')
+    # Empty: this robot's own topic. Otherwise that robot's, absolute.
+    sound_velocity_source = PythonExpression([
+        "'", PackageTopics.SOUND_VELOCITY_TOPIC, "' if '", sound_velocity_robot,
+        "' == '' else '/' + '", sound_velocity_robot, "' + '/",
+        PackageTopics.SOUND_VELOCITY_TOPIC, "'",
+    ])
 
     return launch.LaunchDescription([
+        DeclareLaunchArgument(
+            'robot_name', default_value='lolo',
+            description='Vehicle name; namespace of the node and its topics'),
         DeclareLaunchArgument(
             'start_driver', default_value='false',
             description='Also launch succorfish_driver in the same namespace'),
@@ -39,8 +50,8 @@ def generate_launch_description():
             'driver_profile', default_value='teensy',
             description='Driver profile: teensy (115200/ttyACM) or succorfish (9600/ttyUSB)'),
         DeclareLaunchArgument(
-            'driver_namespace', default_value='',
-            description='Namespace for the driver (must match this node\'s namespace)'),
+            'driver_namespace', default_value=robot_name,
+            description='Namespace for the driver (defaults to robot_name, matching the node)'),
         IncludeLaunchDescription(
             AnyLaunchDescriptionSource([
                 PathJoinSubstitution([
@@ -71,28 +82,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'calib_window', default_value='20',
             description='Max samples kept in the auto-cal running median'),
-        DeclareLaunchArgument('default_sound_velocity', default_value='1500.0',
-                              description='Fallback sound speed (m/s)'),
-
-        # Sound-velocity source mapping (see module docstring)
         DeclareLaunchArgument(
-            'robot_name', default_value='lolo',
-            description='Vehicle name for the sound-velocity topic mapping'),
+            'default_sound_velocity', default_value='1500.0',
+            description='Sound speed (m/s) until smarc/sound_velocity publishes one'),
         DeclareLaunchArgument(
-            'sound_velocity_topic',
-            default_value=IfElseSubstitution(
-                is_lolo, '/lolo/sensors/svs',
-                ['/', robot_name, '/smarc/sound_velocity']),
-            description='Live sound-velocity topic'),
-        DeclareLaunchArgument(
-            'sound_velocity_msg_type',
-            default_value=IfElseSubstitution(
-                is_lolo, 'svs_interfaces/msg/SVS', 'std_msgs/msg/Float64'),
-            description='Sound-velocity msg type'),
-        DeclareLaunchArgument(
-            'sound_velocity_field',
-            default_value=IfElseSubstitution(is_lolo, 'svs', 'data'),
-            description='Field on the msg holding m/s'),
+            'sound_velocity_robot', default_value='',
+            description='Robot whose smarc/sound_velocity to use; empty = this one'),
         DeclareLaunchArgument('leader_gps_msg_type', default_value='GeoPoint',
                               description='GeoPoint | NavSatFix'),
 
@@ -111,19 +106,13 @@ def generate_launch_description():
             description='Holdover experiment: seconds since Teensy boot after which it '
                         'ignores PPS and free-runs on the OCXO (0 = never; '
                         'normal sticks keep 0)'),
-        # Defaults to robot_name so two sticks on one computer isolate
-        # /succorfish/* without a second bringup arg. Override only when graph
-        # placement must differ from vehicle identity.
-        DeclareLaunchArgument(
-            'namespace', default_value=robot_name,
-            description='ROS namespace shared with succorfish_driver (default: robot_name)'),
-
         Node(
             package='serial_ping_pkg',
             executable='owtt_follower_node',
             name='owtt_follower_node',
-            namespace=LaunchConfiguration('namespace'),
+            namespace=robot_name,
             output='screen',
+            remappings=[(PackageTopics.SOUND_VELOCITY_TOPIC, sound_velocity_source)],
             parameters=[{
                 # Explicit str: '#I' would otherwise parse as a YAML comment
                 # (None) and '001' as int 1 during launch's type inference.
@@ -135,12 +124,6 @@ def generate_launch_description():
                 'owtt.calib_min_samples': LaunchConfiguration('calib_min_samples'),
                 'owtt.calib_window': LaunchConfiguration('calib_window'),
                 'owtt.default_sound_velocity': LaunchConfiguration('default_sound_velocity'),
-                'owtt.sound_velocity_topic': ParameterValue(
-                    LaunchConfiguration('sound_velocity_topic'), value_type=str),
-                'owtt.sound_velocity_msg_type': ParameterValue(
-                    LaunchConfiguration('sound_velocity_msg_type'), value_type=str),
-                'owtt.sound_velocity_field': ParameterValue(
-                    LaunchConfiguration('sound_velocity_field'), value_type=str),
                 'follower.leader_gps_msg_type': ParameterValue(
                     LaunchConfiguration('leader_gps_msg_type'), value_type=str),
                 'teensy.own_modem_id': ParameterValue(

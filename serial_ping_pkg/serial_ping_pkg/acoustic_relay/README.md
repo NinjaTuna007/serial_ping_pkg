@@ -2,8 +2,9 @@
 
 Relay a robot's navigation state to other robots over the acoustic modem. One
 vehicle **broadcasts** its position (lat/lon/depth/heading) as a compact `$B`
-frame; any number of **receivers** decode those frames and republish each
-sender's position (and depth/heading) onto per-robot ROS topics.
+frame; one **receiver** per relayed vehicle decodes that vehicle's frames and
+republishes its position (and depth/heading) on the smarc topics of its relay
+namespace (`/relay_lolo/smarc/latlon`).
 
 This is a thin, transparent relay over a raw Succorfish modem (9600 baud) — it
 does no ranging itself; it just moves SMARC nav data across the acoustic link.
@@ -15,7 +16,7 @@ does no ranging itself; it just moves SMARC nav data across the acoustic link.
 | Executable | Source | Role |
 |------------|--------|------|
 | `smarc_pos_broadcast_node` | `smarc_pos_broadcast_node.py` | Subscribes to one robot's SMARC nav topics and broadcasts a `$B` position frame on each fresh fix. |
-| `smarc_pos_receiver_node` | `smarc_pos_receiver_node.py` | Reads `#B` frames, decodes them, and republishes each sender's position per modem id. |
+| `smarc_pos_receiver_node` | `smarc_pos_receiver_node.py` | Reads `#B` frames from one modem id and republishes that vehicle's position in its namespace. |
 
 Pure wire-format logic lives in `pos_protocol.py` (`build_pos_broadcast`,
 `parse_pos_broadcast`) and is unit-tested in `test/test_acoustic_relay.py`.
@@ -46,32 +47,36 @@ This path stays **ASCII digits** (not DCCL); see
 > vs 115200-baud `/dev/ttyACM*` Teensy) is chosen by which driver config you
 > launch, not by these nodes.
 
-### Broadcaster — every parameter is overridable
+### Broadcaster
 
 ```bash
 ros2 launch serial_ping_pkg smarc_pos_broadcast_node.launch \
   robot_name:=lolo
 ```
 
-Subscribes to `/<robot_name>/smarc/latlon`, `/<robot_name>/smarc/depth`, and
-`/<robot_name>/smarc/heading`; broadcasts over the modem (rate-limited to ~once
-every 3 s). Bare run: `ros2 run serial_ping_pkg smarc_pos_broadcast_node`.
+Runs in the `robot_name` namespace and subscribes to `smarc/latlon`,
+`smarc/depth`, and `smarc/heading` there (`/lolo/smarc/latlon` and so on);
+broadcasts over the modem (rate-limited to ~once every 3 s). The driver goes in
+the same namespace (`driver_namespace` defaults to `robot_name`).
 
-### Receiver — robot table as index-aligned lists
+### Receiver — one per relayed vehicle
+
+Each receiver runs in its relay agent's namespace and republishes the frames
+from one modem. Several receivers share one modem, so one driver: the first
+receiver starts it, and every receiver names its namespace.
 
 ```bash
 ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch \
-  use_sim_time:=false \
-  robot_names:=lolo,sam \
-  robot_modem_ids:=7,111 \
-  robot_topics:=/relay_lolo/smarc/latlon,/relay_sam/smarc/latlon
+  robot_name:=relay_lolo modem_id:=007 \
+  start_driver:=true serial_port:=/dev/ttyUSB0 driver_namespace:=acoustic_relay
+ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch \
+  robot_name:=relay_sam modem_id:=111 driver_namespace:=acoustic_relay
 ```
 
-`robot_names`, `robot_modem_ids`, and `robot_topics` are comma-separated and
-index-aligned (`names[i]` <-> `modem_ids[i]` <-> `topics[i]`). Modem ids are
-integers, zero-padded to three digits on use; a blank topic entry falls back to
-`/relay_<name>/smarc/latlon`. Bare run:
-`ros2 run serial_ping_pkg smarc_pos_receiver_node`.
+`modem_id` is zero-padded to three digits on use. A frame from another modem
+is left to that vehicle's receiver. Bare run:
+`ros2 run serial_ping_pkg smarc_pos_receiver_node --ros-args -r __ns:=/relay_lolo -p modem_id:=7`
+(driver in the same namespace).
 
 ---
 
@@ -84,32 +89,33 @@ bare-`ros2 run` fallback).
 
 ### `smarc_pos_broadcast_node`
 
-| Parameter | Launch arg | Default | Notes |
-|-----------|-----------|---------|-------|
-| `robot_name` | `robot_name` | `lolo` | builds the subscribed topic names |
+No parameters. The launch arg `robot_name` is the node's namespace.
 
 ### `smarc_pos_receiver_node`
 
 | Parameter | Launch arg | Default | Notes |
 |-----------|-----------|---------|-------|
-| `robots.names` | `robot_names` | `lolo,sam` | comma-separated robot names |
-| `robots.modem_ids` | `robot_modem_ids` | `7,111` | comma-separated modem ids (int) |
-| `robots.topics` | `robot_topics` | `/relay_lolo/smarc/latlon,/relay_sam/smarc/latlon` | comma-separated output topics (blank -> default) |
+| `modem_id` | `modem_id` | `007` | modem whose frames this receiver relays |
 | `use_sim_time` | `use_sim_time` | `false` | standard ROS sim-time flag |
+
+Launch-only args: `robot_name` (namespace, default `relay_lolo`),
+`driver_namespace` (where the shared driver runs, default `robot_name`),
+`start_driver`, `driver_profile`, `serial_port`.
 
 ---
 
 ## Topics
 
+All names are relative to the node's namespace.
+
 `smarc_pos_broadcast_node`
-- Subscribes: `/<robot_name>/smarc/latlon` (`geographic_msgs/GeoPoint`),
-  `/<robot_name>/smarc/depth` and `/<robot_name>/smarc/heading` (`std_msgs/Float32`).
+- Subscribes: `smarc/latlon` (`geographic_msgs/GeoPoint`),
+  `smarc/depth` and `smarc/heading` (`std_msgs/Float32`).
 - Publishes: none (each `$B` frame is sent to the driver via `DriverClient.write`
   onto `succorfish/tx`).
 
 `smarc_pos_receiver_node`
-- Subscribes: `succorfish/rx` (`succorfish_msgs/SerialLine`) via `DriverClient` —
-  each inbound line arrives in the subscription callback (no serial read timer/buffer).
-- Publishes (per configured robot): `<topics[i]>` (`geographic_msgs/GeoPoint`),
-  and `/relay_<name>/smarc/depth` / `/relay_<name>/smarc/heading`
-  (`std_msgs/Float32`) when the frame carries them.
+- Subscribes: `succorfish/rx` (`succorfish_msgs/SerialLine`) via `DriverClient`,
+  remapped by the launch into `driver_namespace`.
+- Publishes: `smarc/latlon` (`geographic_msgs/GeoPoint`), and `smarc/depth` /
+  `smarc/heading` (`std_msgs/Float32`) when the frame carries them.

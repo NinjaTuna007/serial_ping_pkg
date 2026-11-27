@@ -9,20 +9,20 @@ side by ``smarc_pos_receiver_node``.
 The modem link is owned by the ``succorfish_driver`` node; this node never opens
 a serial port -- it publishes each frame to the driver's ``TX`` topic.
 
-Key parameters:
-- ``robot_name`` -- builds the subscribed topic names (default ``lolo``).
+The launch puts the node in the robot's namespace; topics are relative to it.
 
 Published topics: none on ROS (frames go out over the driver's ``TX`` topic).
 
 Subscribed topics:
-- ``/<robot_name>/smarc/latlon`` (``geographic_msgs/GeoPoint``) -- triggers a broadcast.
-- ``/<robot_name>/smarc/depth`` (``std_msgs/Float32``) -- latest depth, cached.
-- ``/<robot_name>/smarc/heading`` (``std_msgs/Float32``) -- latest heading, cached.
+- ``smarc/latlon`` (``geographic_msgs/GeoPoint``) -- triggers a broadcast.
+- ``smarc/depth`` (``std_msgs/Float32``) -- latest depth, cached.
+- ``smarc/heading`` (``std_msgs/Float32``) -- latest heading, cached.
 """
 from rclpy.node import Node
 
 from serial_ping_pkg.common.spin import run_simple_node
 from geographic_msgs.msg import GeoPoint
+from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.acoustic_relay.pos_protocol import build_pos_broadcast
@@ -31,44 +31,35 @@ class SmarcPosBroadcastNode(Node):
     def __init__(self):
         super().__init__('smarc_pos_broadcast_node')
 
-        self.declare_parameter('robot_name', 'lolo')
-        self.robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
-
         # Broadcast frames through the succorfish_driver (no direct serial).
         self.driver = DriverClient(self)
 
-        # Build topic dynamically based on robot name
-        input_topic = f"/{self.robot_name}/smarc/latlon"
-        self.get_logger().info(f"Subscribing to {input_topic}")
         self.last_msg_time = self.get_clock().now()
         self.subscription = self.create_subscription(
             GeoPoint,
-            input_topic,
+            Topics.POS_LATLON_TOPIC,
             self.latlon_callback,
             10
         )
+        self.get_logger().info(f"Subscribing to {self.subscription.topic_name}")
 
-        # Subscribe to depth topic
-        depth_topic = f"/{self.robot_name}/smarc/depth"
         self.latest_depth = 0.0
-        self.create_subscription(
+        depth_sub = self.create_subscription(
             Float32,
-            depth_topic,
+            Topics.DEPTH_TOPIC,
             self.depth_callback,
             10
         )
-        self.get_logger().info(f"Subscribing to {depth_topic} for depth")
+        self.get_logger().info(f"Subscribing to {depth_sub.topic_name} for depth")
 
-        # Subscribe to heading topic
-        heading_topic = f"/{self.robot_name}/smarc/heading"
         self.latest_heading = 0  # integer degrees
-        self.create_subscription(
+        heading_sub = self.create_subscription(
             Float32,
-            heading_topic,
+            Topics.HEADING_TOPIC,
             self.heading_callback,
             10
         )
-        self.get_logger().info(f"Subscribing to {heading_topic} for heading")
+        self.get_logger().info(f"Subscribing to {heading_sub.topic_name} for heading")
 
     def depth_callback(self, msg):
         self.latest_depth = msg.data

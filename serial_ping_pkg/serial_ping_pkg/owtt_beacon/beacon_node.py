@@ -10,12 +10,12 @@ with ``beacon.codec`` (``dccl``: ``BeaconTelemetry`` id 124 plus CRC-8),
 then pushes ``$K<nn><payload>`` to the Teensy. The Teensy stores those bytes
 as-is and broadcasts on its PPS/OCXO schedule.
 
-Telemetry sources (all under the beacon's namespace, smarc2 conventions):
-    position  /<name>/smarc/latlon          geographic_msgs/GeoPoint
-    depth     /<name>/smarc/depth           std_msgs/Float32 (metres, +down)
-    svs       /<name>/sensors/svs           svs_interfaces/msg/SVS (sound velocity)
-    speed     /<name>/smarc/speed           std_msgs/Float32
-    bt        /<name>/waraps/sensor/bt      std_msgs/String (JSON, field 'tip')
+Telemetry sources, relative to the robot namespace the launch pushes:
+    position  smarc/latlon          geographic_msgs/GeoPoint
+    depth     smarc/depth           std_msgs/Float32 (metres, +down)
+    svs       smarc/sound_velocity  std_msgs/Float64 (m/s)
+    speed     smarc/speed           std_msgs/Float32
+    bt        waraps/sensor/bt      std_msgs/String (JSON, field 'tip')
 
 Broadcasting svs lets the surface units convert travel time to range with the
 beacon's in-situ sound velocity instead of a frozen default.
@@ -36,8 +36,10 @@ import json
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
-from std_msgs.msg import Float32, String
+from smarc_msgs.msg import Topics
+from std_msgs.msg import Float32, Float64, String
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
@@ -52,7 +54,6 @@ class BeaconNode(WireSafeSerialNode):
         config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
         teensy_cfg = config.get('teensy', {})
         beacon_cfg = config.get('beacon', {})
-        owtt_cfg = config.get('owtt', {})
 
         # --- Teensy transmitter config ---
         id_desc = ParameterDescriptor(dynamic_typing=True)
@@ -67,14 +68,6 @@ class BeaconNode(WireSafeSerialNode):
         # Subset of {position, speed, bt}; default broadcasts ONLY bt info.
         self.declare_parameter('beacon.telemetry_fields', beacon_cfg.get('telemetry_fields', ['bt']))
         self.declare_parameter('beacon.codec', beacon_cfg.get('codec', bt_codec.DEFAULT_CODEC))
-        self.declare_parameter('beacon.latlon_topic', beacon_cfg.get('latlon_topic', ''))
-        self.declare_parameter('beacon.depth_topic', beacon_cfg.get('depth_topic', ''))
-        self.declare_parameter('beacon.speed_topic', beacon_cfg.get('speed_topic', ''))
-        # Sound velocity source (broadcast so surface units don't use a frozen value).
-        self.declare_parameter('owtt.sound_velocity_topic', owtt_cfg.get('sound_velocity_topic', '/lolo/sensors/svs'))
-        self.declare_parameter('owtt.sound_velocity_msg_type', owtt_cfg.get('sound_velocity_msg_type', 'svs_interfaces/msg/SVS'))
-        self.declare_parameter('owtt.sound_velocity_field', owtt_cfg.get('sound_velocity_field', 'svs'))
-        self.declare_parameter('beacon.bt_topic', beacon_cfg.get('bt_topic', ''))
         self.declare_parameter('beacon.bt_json_field', beacon_cfg.get('bt_json_field', 'tip'))
         # Keep only the action-client name from the bt tip, dropping the trailing
         # status, e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling" (saves bytes).
@@ -117,13 +110,6 @@ class BeaconNode(WireSafeSerialNode):
         self.telemetry_fields = list(self.get_parameter('beacon.telemetry_fields').get_parameter_value().string_array_value)
         self.telemetry_codec = bt_codec.require_codec_runtime(
             self.get_parameter('beacon.codec').get_parameter_value().string_value)
-        self.latlon_topic = self.get_parameter('beacon.latlon_topic').get_parameter_value().string_value
-        self.depth_topic = self.get_parameter('beacon.depth_topic').get_parameter_value().string_value
-        self.speed_topic = self.get_parameter('beacon.speed_topic').get_parameter_value().string_value
-        self.svs_topic = self.get_parameter('owtt.sound_velocity_topic').get_parameter_value().string_value
-        self.svs_msg_type = self.get_parameter('owtt.sound_velocity_msg_type').get_parameter_value().string_value
-        self.svs_field = self.get_parameter('owtt.sound_velocity_field').get_parameter_value().string_value
-        self.bt_topic = self.get_parameter('beacon.bt_topic').get_parameter_value().string_value
         self.bt_json_field = self.get_parameter('beacon.bt_json_field').get_parameter_value().string_value
         self.bt_name_only = self.get_parameter('beacon.bt_name_only').get_parameter_value().bool_value
         self.bt_basename = self.get_parameter('beacon.bt_basename').get_parameter_value().bool_value
@@ -148,16 +134,6 @@ class BeaconNode(WireSafeSerialNode):
 
         # Telemetry is gated by START/STOP commands (unless autostart is set).
         self.broadcasting = self.autostart
-
-        # Default telemetry topics derived from the beacon name.
-        if not self.latlon_topic:
-            self.latlon_topic = f"/{self.name}/smarc/latlon"
-        if not self.depth_topic:
-            self.depth_topic = f"/{self.name}/smarc/depth"
-        if not self.speed_topic:
-            self.speed_topic = f"/{self.name}/smarc/speed"
-        if not self.bt_topic:
-            self.bt_topic = f"/{self.name}/waraps/sensor/bt"
 
         # Latest telemetry values.
         self._telemetry_sent = 0      # count of telemetry broadcasts pushed
@@ -191,7 +167,7 @@ class BeaconNode(WireSafeSerialNode):
         ))
 
         self.create_subscription(
-            String, 'acoustic_telemetry', self._on_telemetry_command, 10)
+            String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC, self._on_telemetry_command, 10)
         self._setup_subscriptions()
 
         self.send_timer = self.create_timer(self.send_period_s, self.push_telemetry)
@@ -201,7 +177,8 @@ class BeaconNode(WireSafeSerialNode):
             f"OWTT beacon '{self.name}' initialised (transmitter mode); fields="
             f"{self.telemetry_fields}, every {self.send_period_s}s. "
             f"Telemetry is {'ON (autostart)' if self.broadcasting else 'OFF'}; "
-            f"waiting for START_TELEMETRY/STOP_TELEMETRY on acoustic_telemetry "
+            f"waiting for START_TELEMETRY/STOP_TELEMETRY on "
+            f"{PackageTopics.ACOUSTIC_TELEMETRY_TOPIC} "
             f"(air address {self.own_modem_id}, from {cmd_src}).")
 
     # ------------------------------------------------------------------ setup
@@ -210,32 +187,23 @@ class BeaconNode(WireSafeSerialNode):
         fields = set(self.telemetry_fields)
         # Subscribe to position if it is a permanent field OR we are seeding it.
         if 'position' in fields or self.position_seed_count > 0:
-            self.create_subscription(GeoPoint, self.latlon_topic, self._latlon_cb, 10)
-            self.get_logger().info(f"Telemetry[position] <- {self.latlon_topic}")
+            sub = self.create_subscription(
+                GeoPoint, Topics.POS_LATLON_TOPIC, self._latlon_cb, 10)
+            self.get_logger().info(f"Telemetry[position] <- {sub.topic_name}")
         if 'depth' in fields:
-            self.create_subscription(Float32, self.depth_topic, self._depth_cb, 10)
-            self.get_logger().info(f"Telemetry[depth] <- {self.depth_topic}")
+            sub = self.create_subscription(Float32, Topics.DEPTH_TOPIC, self._depth_cb, 10)
+            self.get_logger().info(f"Telemetry[depth] <- {sub.topic_name}")
         if 'svs' in fields:
-            self._setup_svs_subscription()
+            sub = self.create_subscription(
+                Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self._svs_cb, 10)
+            self.get_logger().info(f"Telemetry[svs] <- {sub.topic_name}")
         if 'speed' in fields:
-            self.create_subscription(Float32, self.speed_topic, self._speed_cb, 10)
-            self.get_logger().info(f"Telemetry[speed] <- {self.speed_topic}")
+            sub = self.create_subscription(Float32, Topics.SPEED_TOPIC, self._speed_cb, 10)
+            self.get_logger().info(f"Telemetry[speed] <- {sub.topic_name}")
         if 'bt' in fields:
-            self.create_subscription(String, self.bt_topic, self._bt_cb, 10)
-            self.get_logger().info(f"Telemetry[bt] <- {self.bt_topic}")
-
-    def _setup_svs_subscription(self):
-        if not self.svs_topic:
-            return
-        try:
-            svs_type = ti.import_message_type(self.svs_msg_type)
-        except Exception as e:
-            self.get_logger().warn(
-                f"SVS msg type '{self.svs_msg_type}' unavailable ({e}); "
-                "sound velocity will not be broadcast.")
-            return
-        self.create_subscription(svs_type, self.svs_topic, self._svs_cb, 10)
-        self.get_logger().info(f"Telemetry[svs] <- {self.svs_topic} (field '{self.svs_field}')")
+            sub = self.create_subscription(
+                String, Topics.WARA_PS_SENSOR_BT_TOPIC, self._bt_cb, 10)
+            self.get_logger().info(f"Telemetry[bt] <- {sub.topic_name}")
 
     # ------------------------------------------------------------------ callbacks
 
@@ -246,11 +214,7 @@ class BeaconNode(WireSafeSerialNode):
         self.latest_depth = float(msg.data)
 
     def _svs_cb(self, msg):
-        try:
-            self.latest_svs = float(getattr(msg, self.svs_field))
-        except (AttributeError, TypeError, ValueError) as e:
-            self.get_logger().warn(f"Could not read SVS field '{self.svs_field}': {e}",
-                                   throttle_duration_sec=5.0)
+        self.latest_svs = float(msg.data)
 
     def _speed_cb(self, msg):
         self.latest_speed = float(msg.data)

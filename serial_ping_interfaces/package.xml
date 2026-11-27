@@ -3,7 +3,7 @@
 <package format="3">
   <name>serial_ping_interfaces</name>
   <version>0.0.0</version>
-  <description>Services for acoustic commands in serial_ping_pkg.</description>
+  <description>Services for acoustic commands and the topic names of serial_ping_pkg.</description>
   <maintainer email="sdup@kth.se">Shekhar Devm Upadhyay</maintainer>
   <license>MIT</license>
 

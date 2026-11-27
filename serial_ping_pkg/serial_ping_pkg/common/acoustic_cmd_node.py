@@ -37,7 +37,9 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import Empty, String
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticAbort, AcousticCommand
+from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CODE_ABORT,
     CODE_ABORT_ALL,
@@ -80,24 +82,15 @@ class AcousticCmdNode(Node):
         super().__init__('acoustic_cmd_node')
         id_desc = ParameterDescriptor(dynamic_typing=True)
         self.declare_parameter('own_modem_id', '', id_desc)
-        self.declare_parameter('abort_topic', 'smarc/abort')
-        self.declare_parameter('enough_topic', 'waraps/tst/command')
-        self.declare_parameter('exec_topic', 'waraps/exec/command')
-        self.declare_parameter('executing_tasks_topic', 'waraps/sensor/executing_tasks')
         self.declare_parameter('allowed_senders', '')
         self.declare_parameter('handle_telemetry', False)
         self.declare_parameter('telemetry_senders', '')
-        self.declare_parameter('telemetry_topic', 'acoustic_telemetry')
         self.declare_parameter('ack_timeout_s', 3.0)
         self.declare_parameter('max_attempts', 3)
         self.declare_parameter('panic_shouts', 3)
         self.declare_parameter('panic_gap_s', 2.0)
 
         self._own = modem_int(self.get_parameter('own_modem_id').value)
-        self._abort_topic = self.get_parameter('abort_topic').get_parameter_value().string_value
-        self._enough_topic = self.get_parameter('enough_topic').get_parameter_value().string_value
-        self._exec_topic = self.get_parameter('exec_topic').get_parameter_value().string_value
-        tasks_topic = self.get_parameter('executing_tasks_topic').get_parameter_value().string_value
         self._ack_timeout_s = self.get_parameter('ack_timeout_s').get_parameter_value().double_value
         self._max_attempts = max(1, self.get_parameter('max_attempts').get_parameter_value().integer_value)
         self._panic_shouts = max(1, self.get_parameter('panic_shouts').get_parameter_value().integer_value)
@@ -107,14 +100,15 @@ class AcousticCmdNode(Node):
         self._handle_telemetry = self.get_parameter('handle_telemetry').get_parameter_value().bool_value
         telem_text = self.get_parameter('telemetry_senders').get_parameter_value().string_value
         self._telemetry_allow = self._id_list(telem_text)
-        telem_topic = self.get_parameter('telemetry_topic').get_parameter_value().string_value
 
-        self._abort_pub = self.create_publisher(Empty, self._abort_topic, 10)
-        self._enough_pub = self.create_publisher(String, self._enough_topic, 10)
-        self._exec_pub = self.create_publisher(String, self._exec_topic, 10)
+        self._abort_pub = self.create_publisher(Empty, Topics.ABORT_TOPIC, 10)
+        self._enough_pub = self.create_publisher(String, Topics.WARA_PS_TST_COMMAND_TOPIC, 10)
+        self._exec_pub = self.create_publisher(String, Topics.WARA_PS_EXEC_COMMAND_TOPIC, 10)
         self._current_task_uuid = None
-        self.create_subscription(String, tasks_topic, self._on_executing_tasks, 10)
-        self._telemetry_pub = self.create_publisher(String, telem_topic, 10)
+        self.create_subscription(
+            String, Topics.WARA_PS_SENSOR_EXECUTING_TASKS_TOPIC, self._on_executing_tasks, 10)
+        self._telemetry_pub = self.create_publisher(
+            String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC, 10)
         self._seqs = SeqMemory()
         # Receivers drop a repeated (sender, seq) as a modem duplicate but
         # still ack it. Starting every run at 1 made the first command after a
@@ -128,9 +122,9 @@ class AcousticCmdNode(Node):
         group = ReentrantCallbackGroup()
         self.driver = DriverClient(self, on_frame=self._on_frame, callback_group=group)
         self.create_service(
-            AcousticAbort, 'acoustic_abort', self._on_abort, callback_group=group)
+            AcousticAbort, PackageTopics.ACOUSTIC_ABORT_SERVICE, self._on_abort, callback_group=group)
         self.create_service(
-            AcousticCommand, 'acoustic_command', self._on_command, callback_group=group)
+            AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, self._on_command, callback_group=group)
 
         if self._own is None:
             self.get_logger().error(
@@ -139,9 +133,9 @@ class AcousticCmdNode(Node):
             allow = ', '.join(f'{n:03d}' for n in self._allow) or 'anyone'
             self.get_logger().info(
                 f'Acoustic commands for modem {self._own:03d}. '
-                f'Abort topic {self._abort_topic}. '
-                f'Enough topic {self._enough_topic}. '
-                f'Task enough topic {self._exec_topic}. Senders: {allow}. '
+                f'Abort topic {self._abort_pub.topic_name}. '
+                f'Enough topic {self._enough_pub.topic_name}. '
+                f'Task enough topic {self._exec_pub.topic_name}. Senders: {allow}. '
                 f'Targeted abort waits {self._ack_timeout_s:.1f}s, '
                 f'{self._max_attempts} attempts. '
                 f'Panic shouts {self._panic_shouts} times, {self._panic_gap_s:.1f}s apart, no ack. '
@@ -241,7 +235,7 @@ class AcousticCmdNode(Node):
         origin = f"{CODE_NAMES[code]} from {cmd['sender']:03d} seq {cmd['seq']}"
         if code in (CODE_ABORT, CODE_ABORT_ALL):
             self._abort_pub.publish(Empty())
-            self.get_logger().warn(f"{origin}; published {self._abort_topic}.")
+            self.get_logger().warn(f"{origin}; published {self._abort_pub.topic_name}.")
             return True
         if code == CODE_ENOUGH:
             unit = self.get_namespace().strip('/')
@@ -250,7 +244,7 @@ class AcousticCmdNode(Node):
             msg = String()
             msg.data = json.dumps(body)
             self._enough_pub.publish(msg)
-            self.get_logger().warn(f"{origin}; published {self._enough_topic}.")
+            self.get_logger().warn(f"{origin}; published {self._enough_pub.topic_name}.")
             return True
         if code == CODE_ENOUGH_TASK:
             with self._lock:
@@ -264,7 +258,7 @@ class AcousticCmdNode(Node):
             msg = String()
             msg.data = json.dumps(body)
             self._exec_pub.publish(msg)
-            self.get_logger().warn(f"{origin}; task {task_uuid} on {self._exec_topic}.")
+            self.get_logger().warn(f"{origin}; task {task_uuid} on {self._exec_pub.topic_name}.")
             return True
         msg = String()
         msg.data = TELEMETRY_VERBS[code]

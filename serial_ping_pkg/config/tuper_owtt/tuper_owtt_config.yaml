@@ -38,26 +38,18 @@ owtt:
   auto_calibrate: true
   calib_min_samples: 5
   calib_window: 20
-  # Fallback sound speed (m/s) used when no live SVS data is available.
+  # Sound speed (m/s) until a std_msgs/Float64 arrives on smarc/sound_velocity.
   default_sound_velocity: 1500.0
-  # Optional live sound-velocity source (subscribed if available).
-  sound_velocity_topic: "/lolo/sensors/svs"
-  sound_velocity_msg_type: "svs_interfaces/msg/SVS"
-  sound_velocity_field: "svs"   # field on svs_interfaces/msg/SVS holding m/s
 
 # Follower / receiver settings. (The follower runs on 'lolo'; the leaders do not.)
 follower:
   leader_gps_msg_type: "GeoPoint"     # GeoPoint | NavSatFix
   # Leaders are not configured. The first broadcast from a modem opens
-  # owtt/m<modem_id>/smarc/latlon and owtt/m<modem_id>/distance.
+  # owtt/m<modem_id>/latlon and owtt/m<modem_id>/range.
 
 # Leader / transmitter settings. Leaders are vehicle-specific and never 'lolo'.
 leader:
-  # Which vehicle this leader runs on. Used to build the subscribed position
-  # topic (/<robot_name>/smarc/latlon). Leave empty to derive it from the
-  # auto-discovered base frame's namespace, or set leader.latlon_topic directly.
-  robot_name: ""
-  latlon_topic: ""
+  # Position comes from smarc/latlon under the launch's robot_name namespace.
   # tf frames for the base_link -> modem_link transform. Leave EMPTY to
   # auto-discover them from the tf tree (the single *base_link / *modem_link
   # frames); set explicitly only to override.

@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
     CODEC_DCCL,
     decode_telemetry,
@@ -345,8 +346,8 @@ def test_owtt_surface_unit_publishes_range():
 
     st = Stack(responder=teensy_responder, profile='teensy').start_driver()
     st.start_probe()
-    ranges = st.probe.collect(Float32, '/surface_unit/owtt_beacon/lolo/range')
-    telems = st.probe.collect(String, '/surface_unit/owtt_beacon/lolo/telemetry')
+    ranges = st.probe.collect(Float32, PackageTopics.OWTT_BEACON_RANGE_TOPIC.format(beacon='lolo'))
+    telems = st.probe.collect(String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon='lolo'))
     st.start_node(
         exe('owtt_surface_unit_node'),
         ['-p', 'mqtt.enabled:=false',

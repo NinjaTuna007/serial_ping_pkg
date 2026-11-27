@@ -5,6 +5,8 @@ import time
 
 import pytest
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
+from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CODE_ABORT,
     CODE_ABORT_ALL,
@@ -188,7 +190,6 @@ _skip = pytest.mark.skipif(
 def _start_cmd(**params):
     args = [
         '-p', 'own_modem_id:=007',
-        '-p', 'abort_topic:=smarc/abort',
         '-p', 'ack_timeout_s:=0.6',
         '-p', 'max_attempts:=3',
         '-p', 'panic_shouts:=3',
@@ -213,7 +214,7 @@ def test_targeted_abort_acks_and_publishes():
     from std_msgs.msg import Empty
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, '/smarc/abort')
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
     blob = pack_command(CODE_ABORT, dest=7, sender=67, seq=9)
     ok = pack_command(CODE_OK, dest=67, sender=7, seq=9)
@@ -244,7 +245,7 @@ def test_panic_from_someone_else_aborts_without_ack():
     from std_msgs.msg import Empty
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, '/smarc/abort')
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
     blob = pack_command(
         CODE_ABORT_ALL, dest=67, sender=67, seq=2, confirm=CONFIRM_ALL)
@@ -320,7 +321,7 @@ def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
     from serial_ping_interfaces.srv import AcousticAbort
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, '/smarc/abort')
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(1.0)
     client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
     assert wait_until(client.service_is_ready, timeout=8)
@@ -369,7 +370,7 @@ def test_abort_for_own_modem_is_local_and_not_transmitted():
     from serial_ping_interfaces.srv import AcousticAbort
 
     st = _start_cmd(allowed_senders='"100"')
-    aborts = st.probe.collect(Empty, '/smarc/abort')
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(1.0)
     client = st.probe.node.create_client(AcousticAbort, '/acoustic_abort')
     assert wait_until(client.service_is_ready, timeout=8)
@@ -396,7 +397,7 @@ def test_stop_telemetry_acks_and_service_waits():
     from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd(handle_telemetry='true')
-    verbs = st.probe.collect(String, '/acoustic_telemetry')
+    verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
     time.sleep(0.5)
     blob = pack_command(CODE_STOP_TELEMETRY, dest=7, sender=67, seq=11)
     ok = pack_command(CODE_OK, dest=67, sender=7, seq=11)
@@ -472,8 +473,8 @@ def test_enough_publishes_tst_signal_and_acks():
     wasp = pytest.importorskip('wasp_bt.waraps.waraps_task_handler')
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, '/smarc/abort')
-    enoughs = st.probe.collect(String, '/waraps/tst/command')
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
+    enoughs = st.probe.collect(String, Topics.WARA_PS_TST_COMMAND_TOPIC)
     handler = wasp.WaraPSTaskHandler(st.probe.node, {
         'name': 'lolo',
         'levels': [],
@@ -528,8 +529,8 @@ def test_enough_task_signals_only_the_running_task():
     wasp = pytest.importorskip('wasp_bt.waraps.waraps_task_handler')
 
     st = _start_cmd()
-    signals = st.probe.collect(String, '/waraps/exec/command')
-    pub = st.probe.node.create_publisher(String, '/waraps/sensor/executing_tasks', 10)
+    signals = st.probe.collect(String, Topics.WARA_PS_EXEC_COMMAND_TOPIC)
+    pub = st.probe.node.create_publisher(String, Topics.WARA_PS_SENSOR_EXECUTING_TASKS_TOPIC, 10)
     listed = String()
     listed.data = json.dumps([
         {'task-uuid': 'one', 'status': 'running'},

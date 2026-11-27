@@ -4,7 +4,7 @@ Talks to a Teensy 4.1 (not the Succorfish directly). The Teensy is put into
 "transmitter" mode and broadcasts the leader's position on a PPS/OCXO-disciplined
 schedule. This node's job on the ROS side is:
 
-  1. Subscribe to the vehicle's latlon topic and cache the latest fix.
+  1. Subscribe to ``smarc/latlon`` under the robot namespace and cache the latest fix.
   2. On a timer, transform that position from the base frame to the modem frame
      (the modem's geographic position, accounting for the lever arm and the
      vehicle's current orientation via tf2), pack it as DCCL ``Pose``, and
@@ -31,6 +31,7 @@ import math
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
+from smarc_msgs.msg import Topics
 
 import tf2_ros
 from rclpy.time import Time
@@ -65,11 +66,8 @@ class OwttLeaderNode(WireSafeSerialNode):
 
         # --- Leader parameters ---
         # Leaders are vehicle-specific and are NOT named 'lolo' (that's the follower).
-        # robot_name / latlon_topic identify the position topic to subscribe to.
         # base_frame / modem_frame are auto-discovered from the tf tree when left
         # empty (there is only one base_link and one modem_link in the tree).
-        self.declare_parameter('leader.robot_name', leader_cfg.get('robot_name', ''))
-        self.declare_parameter('leader.latlon_topic', leader_cfg.get('latlon_topic', ''))
         self.declare_parameter('leader.base_frame', leader_cfg.get('base_frame', ''))
         self.declare_parameter('leader.modem_frame', leader_cfg.get('modem_frame', ''))
         self.declare_parameter('leader.base_link_suffix', leader_cfg.get('base_link_suffix', 'base_link'))
@@ -90,8 +88,6 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.broadcast_interval_s = self.get_parameter('teensy.broadcast_interval_s').get_parameter_value().integer_value
         self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
-        self.robot_name = self.get_parameter('leader.robot_name').get_parameter_value().string_value
-        self.latlon_topic = self.get_parameter('leader.latlon_topic').get_parameter_value().string_value
         self.base_frame = self.get_parameter('leader.base_frame').get_parameter_value().string_value
         self.modem_frame = self.get_parameter('leader.modem_frame').get_parameter_value().string_value
         self.base_link_suffix = self.get_parameter('leader.base_link_suffix').get_parameter_value().string_value
@@ -102,9 +98,6 @@ class OwttLeaderNode(WireSafeSerialNode):
             'leader.max_position_age_s').get_parameter_value().double_value
         self.payload_ttl_epochs = int(self.get_parameter(
             'teensy.payload_ttl_epochs').get_parameter_value().integer_value)
-
-        if not self.latlon_topic and self.robot_name:
-            self.latlon_topic = f"/{self.robot_name}/smarc/latlon"
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
@@ -130,16 +123,17 @@ class OwttLeaderNode(WireSafeSerialNode):
         self._last_position_stamp = None
         self._position_stale = False
         self._payload_ttl_sent = False
-        self.subscription = None
+        self.subscription = self.create_subscription(
+            GeoPoint, Topics.POS_LATLON_TOPIC, self.latlon_callback, 10)
+        self.get_logger().info(f"Subscribing to {self.subscription.topic_name}")
 
         # tf2 for the base_link -> modem_link lever arm (rotated into world).
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
-        # Frames / subscription may not be resolvable yet (tf tree not populated);
-        # they are retried each cycle in the timer.
+        # Frames may not be resolvable yet (tf tree not populated); they are
+        # retried each cycle in the timer.
         self._resolve_frames()
-        self._ensure_subscription()
 
         self.timer = self.create_timer(self.send_period_s, self.push_gps_to_teensy)
         self.get_logger().info(
@@ -155,7 +149,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         if self._position_stale:
             self._position_stale = False
             self.get_logger().warn(
-                f"Position topic {self.latlon_topic!r} resumed; "
+                f"Position topic {self.subscription.topic_name!r} resumed; "
                 "resuming $K pose pushes to Teensy.")
 
     def _tf_frame_ids(self):
@@ -197,26 +191,6 @@ class OwttLeaderNode(WireSafeSerialNode):
             if self.modem_frame:
                 self.get_logger().info(f"Auto-discovered modem frame: {self.modem_frame}")
         return bool(self.base_frame and self.modem_frame)
-
-    def _ensure_subscription(self):
-        """Create the latlon subscription once we know which topic to use."""
-        if self.subscription is not None:
-            return
-        topic = self.latlon_topic
-        if not topic and self.base_frame and '/' in self.base_frame:
-            # Derive the vehicle namespace from the discovered base frame prefix.
-            prefix = self.base_frame.rsplit('/', 1)[0]
-            topic = f"/{prefix}/smarc/latlon"
-        if not topic:
-            self.get_logger().warn(
-                "No latlon topic resolved yet (set leader.robot_name or "
-                "leader.latlon_topic, or wait for tf); not subscribed.",
-                throttle_duration_sec=5.0)
-            return
-        self.latlon_topic = topic
-        self.subscription = self.create_subscription(
-            GeoPoint, topic, self.latlon_callback, 10)
-        self.get_logger().info(f"Subscribing to {topic}")
 
     def _lever_arm_offset_enu(self):
         """Return (dE, dN) metres of the modem relative to base, in the world frame.
@@ -273,9 +247,8 @@ class OwttLeaderNode(WireSafeSerialNode):
 
     def push_gps_to_teensy(self):
         # Inbound #Y,OK config confirmation arrives via _on_serial_line.
-        # Retry frame discovery / subscription until the tf tree + topic are ready.
+        # Retry frame discovery until the tf tree is ready.
         self._resolve_frames()
-        self._ensure_subscription()
         if not self.config_confirmed:
             self.get_logger().info(
                 f"Waiting for Teensy config confirmation ({self._expected_ok_prefix}…) "
@@ -291,7 +264,7 @@ class OwttLeaderNode(WireSafeSerialNode):
             if not self._position_stale:
                 self._position_stale = True
                 self.get_logger().warn(
-                    f"Position topic {self.latlon_topic!r} silent for {age_s:.1f}s "
+                    f"Position topic {self.subscription.topic_name!r} silent for {age_s:.1f}s "
                     f"(limit {self.max_position_age_s:.1f}s); stopping $K pose pushes to Teensy.")
             return
         lat = self.latest_position.latitude

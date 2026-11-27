@@ -55,6 +55,12 @@ including a payload that contains `0x0A`). How a float is written *inside* the
 acoustic blob — glyphs `14.2334` vs packed DCCL bits — is
 [`proto/README.md`](proto/README.md).
 
+The package's own topic names are constants in `serial_ping_interfaces/msg/Topics`
+and the vehicle topics come from `smarc_msgs/Topics`. All are relative: each
+launch puts its node in the `robot_name` namespace, so `smarc/latlon` is
+`/<robot_name>/smarc/latlon`. Templates such as `owtt/m{modem_id}/range` are
+filled at the call site. No node takes a topic name as a parameter.
+
 So **start the driver first**, picking the profile that matches your hardware —
 `profile:=succorfish` (9600-baud `/dev/ttyUSB*`) or `profile:=teensy`
 (115200-baud `/dev/ttyACM*`) — and keep node + driver in the same namespace.
@@ -161,11 +167,11 @@ ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy # 115200 
 
 # Relay one robot's position over the modem (acoustic_relay)
 ros2 launch serial_ping_pkg smarc_pos_broadcast_node.launch robot_name:=lolo
-ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch robot_names:=lolo,sam robot_modem_ids:=7,111
+ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch robot_name:=relay_lolo modem_id:=007
 
 # OWTT leader / follower (tuper_owtt, Teensy front-end)
-ros2 launch serial_ping_pkg owtt_leader_node.launch
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py
+ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1
+ros2 launch serial_ping_pkg owtt_follower_node.launch.py robot_name:=stick_3
 ```
 
 ### No hardware? Run against a fake or simulated modem
@@ -183,7 +189,7 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch start_driver:=true driver_ba
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
     robot_name:=sam start_driver:=true driver_backend:=unity \
     own_modem_id:=101 unity_own_modem_id:=101 autostart:=true \
-    telemetry_fields:="['depth']" depth_topic:=/sam/smarc/depth
+    telemetry_fields:="['depth']"
 ```
 
 See the [driver README](../succorfish_driver/README.md#backends-where-the-bytes-come-from)

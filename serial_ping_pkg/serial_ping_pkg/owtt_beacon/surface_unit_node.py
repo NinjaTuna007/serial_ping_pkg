@@ -13,7 +13,8 @@ broadcasts. For each telemetry frame it:
      true range (own GPS vs. beacon GPS) and solves ``offset_us = delta_us -
      true_slant / c * 1e6``, then locks it and uses it after seeding stops.
 
-  3. publishes the range locally on ROS, and
+  3. publishes the range locally on ROS, plus the stick's acoustic contact
+     document on ``waraps/sensor/acoustic``, and
   4. publishes a JSON "range report" (its own GPS position + the measured range
      + the decoded beacon telemetry) straight to an MQTT broker, mirroring the
      smarc2 ``str_json_mqtt_bridge`` JSON-string convention.
@@ -29,17 +30,15 @@ import time
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
-from std_msgs.msg import Float32, String
+from smarc_msgs.msg import Topics
+from std_msgs.msg import Float32, Float64, String
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
-    ACOUSTIC_TOPIC,
-    acoustic_document,
-    make_contact,
-)
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document, make_contact
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.common.acoustic_command import (
@@ -79,9 +78,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.declare_parameter('owtt.calib_min_samples', owtt_cfg.get('calib_min_samples', 5))
         self.declare_parameter('owtt.calib_window', owtt_cfg.get('calib_window', 20))
         self.declare_parameter('owtt.default_sound_velocity', owtt_cfg.get('default_sound_velocity', 1500.0))
-        self.declare_parameter('owtt.sound_velocity_topic', owtt_cfg.get('sound_velocity_topic', '/lolo/sensors/svs'))
-        self.declare_parameter('owtt.sound_velocity_msg_type', owtt_cfg.get('sound_velocity_msg_type', 'svs_interfaces/msg/SVS'))
-        self.declare_parameter('owtt.sound_velocity_field', owtt_cfg.get('sound_velocity_field', 'svs'))
 
         # --- Teensy receiver config ---
         self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '067'), id_desc)
@@ -90,7 +86,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         # --- This surface unit + the beacon it tracks ---
         self.declare_parameter('surface_unit.name', unit_cfg.get('name', 'surface_unit'))
-        self.declare_parameter('surface_unit.latlon_topic', unit_cfg.get('latlon_topic', ''))
         # Exactly ONE surface unit should be the commander: only it transmits the
         # acoustic START/STOP (so the modems never transmit on top of each other).
         # Every unit still listens for the beacon's OK and relays it to MQTT.
@@ -123,15 +118,11 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self._configured_offset_us = self.offset_us
         self._calib = {}              # modem_id -> {'samples': [..], 'offset': float, 'locked': bool}
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
-        self.sound_velocity_topic = self.get_parameter('owtt.sound_velocity_topic').get_parameter_value().string_value
-        self.sound_velocity_msg_type = self.get_parameter('owtt.sound_velocity_msg_type').get_parameter_value().string_value
-        self.sound_velocity_field = self.get_parameter('owtt.sound_velocity_field').get_parameter_value().string_value
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
         self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
 
         self.unit_name = self.get_parameter('surface_unit.name').get_parameter_value().string_value
-        self.unit_latlon_topic = self.get_parameter('surface_unit.latlon_topic').get_parameter_value().string_value
         self.is_commander = self.get_parameter('surface_unit.commander').get_parameter_value().bool_value
         self.beacon_name = self.get_parameter('beacon.name').get_parameter_value().string_value
         self.telemetry_codec = bt_codec.require_codec_runtime(
@@ -153,9 +144,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.mqtt_password = self.get_parameter('mqtt.password').get_parameter_value().string_value
         self.mqtt_topic_prefix = self.get_parameter('mqtt.topic_prefix').get_parameter_value().string_value
         self.mqtt_qos = self.get_parameter('mqtt.qos').get_parameter_value().integer_value
-
-        if not self.unit_latlon_topic:
-            self.unit_latlon_topic = f"/{self.unit_name}/smarc/latlon"
 
         self.sound_velocity = self.default_sound_velocity
         self.unit_position = None     # (lat, lon) of this surface unit
@@ -187,23 +175,24 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         # --- ROS publishers ---
         self.range_pub = self.create_publisher(
-            Float32, f"/{self.unit_name}/owtt_beacon/{self.beacon_name}/range", 10)
+            Float32, PackageTopics.OWTT_BEACON_RANGE_TOPIC.format(beacon=self.beacon_name), 10)
         self.telemetry_pub = self.create_publisher(
-            String, f"/{self.unit_name}/owtt_beacon/{self.beacon_name}/telemetry", 10)
-        # JSON range report (includes decoded telemetry). Same payload goes to
-        # MQTT; that is what the inference node json.loads. The ROS copy is for
-        # bags / Foxglove on the surface vehicle.
-        self.report_pub = self.create_publisher(
-            String, f"/{self.unit_name}/owtt_beacon/range_report", 10)
-        # Relative, so it lands on /<robot>/waraps/sensor/acoustic next to the
-        # bridge. One document lists every agent this stick has heard.
-        self.acoustic_pub = self.create_publisher(String, ACOUSTIC_TOPIC, 10)
+            String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon=self.beacon_name), 10)
+        # One document lists every agent this stick has heard; the bridge
+        # forwards it from /<robot>/waraps/sensor/acoustic.
+        self.acoustic_pub = self.create_publisher(
+            String, PackageTopics.WARA_PS_SENSOR_ACOUSTIC_TOPIC, 10)
         self._range_pubs = {self.beacon_name: self.range_pub}
 
         # --- subscriptions ---
-        self.create_subscription(GeoPoint, self.unit_latlon_topic, self._unit_latlon_cb, 10)
-        self.get_logger().info(f"Own position <- {self.unit_latlon_topic}")
-        self._setup_sound_velocity_subscription()
+        self.latlon_sub = self.create_subscription(
+            GeoPoint, Topics.POS_LATLON_TOPIC, self._unit_latlon_cb, 10)
+        self.get_logger().info(f"Own position <- {self.latlon_sub.topic_name}")
+        sound_velocity_sub = self.create_subscription(
+            Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self._sound_velocity_cb, 10)
+        self.get_logger().info(
+            f"Sound velocity <- {sound_velocity_sub.topic_name}; "
+            f"{self.default_sound_velocity} m/s until a sample arrives.")
 
         # --- MQTT uplink + command channel ---
         self.mqtt = None
@@ -229,33 +218,13 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"tracking beacon '{self.beacon_name}'"
             + (f" (modem {self.beacon_modem_id})." if self.beacon_modem_id else " (any modem)."))
 
-    # ------------------------------------------------------------------ setup
-
-    def _setup_sound_velocity_subscription(self):
-        if not self.sound_velocity_topic:
-            return
-        try:
-            svs_type = ti.import_message_type(self.sound_velocity_msg_type)
-        except Exception as e:
-            self.get_logger().warn(
-                f"Sound-velocity msg type '{self.sound_velocity_msg_type}' unavailable "
-                f"({e}); using default {self.default_sound_velocity} m/s.")
-            return
-        self.create_subscription(svs_type, self.sound_velocity_topic, self._sound_velocity_cb, 10)
-        self.get_logger().info(
-            f"Sound velocity <- {self.sound_velocity_topic} (field '{self.sound_velocity_field}').")
-
     # ------------------------------------------------------------------ callbacks
 
     def _unit_latlon_cb(self, msg):
         self.unit_position = (msg.latitude, msg.longitude)
 
     def _sound_velocity_cb(self, msg):
-        try:
-            self.sound_velocity = float(getattr(msg, self.sound_velocity_field))
-        except (AttributeError, TypeError, ValueError) as e:
-            self.get_logger().warn(f"Could not read sound velocity field "
-                                   f"'{self.sound_velocity_field}': {e}")
+        self.sound_velocity = float(msg.data)
 
     # ---------------------------------------------------- command channel (MQTT)
 
@@ -406,7 +375,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         modem_id = self.pending['modem_id']
         telemetry = self.pending['telemetry']
         # Prefer the beacon's broadcast in-situ sound velocity over our own
-        # SVS topic / frozen default.
+        # sound velocity topic / frozen default.
         c, c_src = self.sound_velocity, 'local'
         telem_svs = telemetry.get('svs')
         if telem_svs is not None:
@@ -474,17 +443,13 @@ class SurfaceUnitNode(WireSafeSerialNode):
         }
         report_json = json.dumps(report)
 
-        report_msg = String()
-        report_msg.data = report_json
-        self.report_pub.publish(report_msg)
-
         if self.mqtt is not None:
             topic = f"{self.mqtt_topic_prefix}/{beacon_label}/range/{self.unit_name}"
             self.mqtt.publish(topic, report_json, qos=self.mqtt_qos)
 
         if self.unit_position is None:
             self.get_logger().warn(
-                f"range={rng:.2f} m but own position unknown ({self.unit_latlon_topic} "
+                f"range={rng:.2f} m but own position unknown ({self.latlon_sub.topic_name} "
                 "not received yet); report has null position.", throttle_duration_sec=5.0)
         self.get_logger().info(
             f"[{self.unit_name}] beacon '{beacon_label}' delta={delta_us} us, "
@@ -511,7 +476,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         pub = pubs.get(beacon_label)
         if pub is None:
             pub = self.create_publisher(
-                Float32, f"/{self.unit_name}/owtt_beacon/{beacon_label}/range", 10)
+                Float32, PackageTopics.OWTT_BEACON_RANGE_TOPIC.format(beacon=beacon_label), 10)
             pubs[beacon_label] = pub
         return pub
 

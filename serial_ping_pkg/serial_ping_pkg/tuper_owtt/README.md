@@ -42,8 +42,8 @@ interface (from `succorfish_msgs/Topics`):
 ```
             ROS (leader)                              ROS (follower / receiver)
  ┌───────────────────────────────┐            ┌────────────────────────────────────┐
- │ /<robot>/smarc/latlon         │            │  owtt/<leader>/smarc/latlon (pos)  │
- │            │ (tf base→modem)  │            │  owtt/<leader>/distance  (range)   │
+ │ smarc/latlon                  │            │  owtt/m<modem_id>/latlon (pos)     │
+ │            │ (tf base→modem)  │            │  owtt/m<modem_id>/range  (range)   │
  │            ▼                  │            │            ▲          ▲            │
  │     owtt_leader_node          │            │      owtt_follower_node            │
  └────────────┬──────────────────┘            └────────────┬───────────────────────┘
@@ -126,7 +126,7 @@ stays protocol-agnostic — it just replays the opaque string the node registere
 
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
-| Subscribe | `leader.latlon_topic` (default `/<robot_name>/smarc/latlon`) | `geographic_msgs/GeoPoint` | leader's own GPS |
+| Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`, in the `robot_name` namespace) | `geographic_msgs/GeoPoint` | leader's own GPS |
 | Driver out | `$K<nn><dccl pose>` on `succorfish/tx_bytes` | `succorfish_msgs/SerialFrame` | modem position after lever-arm transform, packed as DCCL Pose + CRC-8 ([proto/README.md](../../proto/README.md)) |
 
 On startup it sends `$Y<own_id>T…` and then **waits for `#Y,OK,<own_id>`**
@@ -141,9 +141,13 @@ is unavailable.
 
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
-| Subscribe | `owtt.sound_velocity_topic` (default `/lolo/sensors/svs`) | `svs_interfaces/msg/SVS` | optional live sound speed (field `svs`); gated, defaults to 1500 m/s |
-| Publish | `owtt/<leader>/smarc/latlon` | `GeoPoint` / `NavSatFix` | reconstructed leader position (under follower namespace) |
-| Publish | `owtt/<leader>/distance` | `std_msgs/Float32` | OWTT-derived range in metres (under follower namespace) |
+| Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
+| Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`) | `geographic_msgs/GeoPoint` | own GPS for auto-calibration (when `owtt.auto_calibrate`) |
+| Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` / `NavSatFix` | reconstructed leader position |
+| Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
+
+All names are relative to the `robot_name` namespace the launch puts the node
+in. The `owtt/...` templates are in `serial_ping_interfaces/msg/Topics`.
 
 Each `#I` delta is paired with the immediately preceding `#B` broadcast to know
 which leader it belongs to.
@@ -172,8 +176,6 @@ a launch argument.
 |-----------|---------|-------------|
 | `teensy.listen_for_modem_id` | `000` | modem id to wait for before broadcasting (`000` = go first) |
 | `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `leader.robot_name` | `` (empty) | vehicle name; builds `/<robot_name>/smarc/latlon`. Empty → derived from the auto-discovered base frame namespace. Leaders are never `lolo`. |
-| `leader.latlon_topic` | `` (→ `/<robot_name>/smarc/latlon`) | subscribed GPS topic |
 | `leader.base_frame` | `` (auto) | source tf frame; empty → auto-discover the single `*base_link` frame |
 | `leader.modem_frame` | `` (auto) | modem tf frame; empty → auto-discover the single `*modem_link` frame |
 | `leader.base_link_suffix` | `base_link` | frame-name suffix searched for the base frame |
@@ -191,23 +193,19 @@ a launch argument.
 |-----------|---------|-------------|
 | `owtt.delta_prefix` | `#I` | Teensy OWTT delta line prefix |
 | `owtt.offset_us` | `0.0` | constant offset subtracted from the delta (µs) |
-| `owtt.default_sound_velocity` | `1500.0` | fallback sound speed (m/s) |
-| `owtt.sound_velocity_topic` | `/lolo/sensors/svs` | live sound-velocity topic (empty to disable) |
-| `owtt.sound_velocity_msg_type` | `svs_interfaces/msg/SVS` | sound-velocity msg type |
-| `owtt.sound_velocity_field` | `svs` | field on the msg holding m/s |
+| `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `follower.leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` |
 
-The follower does not take a leader list. The first broadcast from a modem opens `owtt/m<modem_id>/smarc/latlon` and `owtt/m<modem_id>/distance` (for example `/lolo/owtt/m067/...`). A later modem does the same. The id is the three-digit address on the `#B` frame. The `m` is there because a ROS topic name cannot start with a digit.
+The follower does not take a leader list. The first broadcast from a modem opens `owtt/m<modem_id>/latlon` and `owtt/m<modem_id>/range` (for example `/lolo/owtt/m067/range`). A later modem does the same. The id is the three-digit address on the `#B` frame. The `m` is there because a ROS topic name cannot start with a digit.
 
 ---
 
 ## Dependencies
 
 - ROS 2 (rclpy), `geographic_msgs`, `sensor_msgs`, `std_msgs`, `tf2_ros`
+- `smarc_msgs` (vehicle topic names) and `serial_ping_interfaces` (this package's topic names)
 - `succorfish_driver` / `succorfish_msgs` — the serial bridge these nodes talk to
   (run the driver's `teensy` profile)
-- `svs_interfaces` (optional at runtime; the follower gates the SVS subscription
-  and defaults to 1500 m/s when absent)
 - Python: `pyyaml`
 - A Teensy 4.1 front-end on the serial port (owned by the driver), bridging to a
   Succorfish modem.
@@ -271,8 +269,8 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 ## Launch
 
 > Launch **argument** names differ from the internal parameter names (e.g. the
-> launch arg `robot_name` maps to the param `leader.robot_name`, `own_modem_id`
-> → `teensy.own_modem_id`). Use the launch-argument names below on the command
+> launch arg `own_modem_id` → `teensy.own_modem_id`; `robot_name` is the node's
+> namespace, not a parameter). Use the launch-argument names below on the command
 > line. Anything you set on the launch file **overrides** the YAML config, so
 > these args are the effective source of truth for a launched run.
 
@@ -280,11 +278,11 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 
 ```bash
 ros2 launch serial_ping_pkg owtt_leader_node.launch \
+    robot_name:=lolo \
     own_modem_id:=007 \
     listen_for_modem_id:=000 \
     broadcast_interval_s:=1 \
     robot_name:='' \
-    latlon_topic:='' \
     base_frame:='' \
     modem_frame:='' \
     base_link_suffix:=base_link \
@@ -303,8 +301,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `own_modem_id` | `007` | this leader's modem address → `$Y007T…` |
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
 | `broadcast_interval_s` | `1` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `robot_name` | `''` | empty → derive topic from the auto-discovered base frame; leaders are never `lolo` |
-| `latlon_topic` | `''` | empty → `/<robot_name>/smarc/latlon` |
+| `robot_name` | `''` | node and driver namespace; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
 | `base_frame` | `''` | empty → auto-discover the single `*base_link` frame |
 | `modem_frame` | `''` | empty → auto-discover the single `*modem_link` frame |
 | `base_link_suffix` | `base_link` | suffix used for base-frame auto-discovery |
@@ -320,10 +317,8 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
     owtt_delta_prefix:=#I \
     owtt_offset_us:=0.0 \
+    robot_name:=lolo \
     default_sound_velocity:=1500.0 \
-    sound_velocity_topic:=/lolo/sensors/svs \
-    sound_velocity_msg_type:=svs_interfaces/msg/SVS \
-    sound_velocity_field:=svs \
     leader_gps_msg_type:=GeoPoint \
     own_modem_id:=101 \
     mode:=receiver \
@@ -337,10 +332,8 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
 |-----|---------|-------|
 | `owtt_delta_prefix` | `#I` | Teensy OWTT delta line prefix |
 | `owtt_offset_us` | `0.0` | constant offset subtracted from the delta (µs) |
-| `default_sound_velocity` | `1500.0` | fallback sound speed (m/s) |
-| `sound_velocity_topic` | `/lolo/sensors/svs` | live SVS topic; empty `''` disables the subscription |
-| `sound_velocity_msg_type` | `svs_interfaces/msg/SVS` | SVS message type |
-| `sound_velocity_field` | `svs` | field on the SVS msg holding m/s |
+| `robot_name` | `lolo` | node and driver namespace; reads `smarc/latlon` and `smarc/sound_velocity` there |
+| `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` for published leader position |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
 | `mode` | `receiver` | `receiver` or `wire` (passive passthrough) |
@@ -370,16 +363,13 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 ros2 launch serial_ping_pkg owtt_leader_node.launch \
     robot_name:=sam own_modem_id:=011 listen_for_modem_id:=007
 
-# Follower. Each heard modem publishes owtt/m<modem_id>/smarc/latlon and distance.
+# Follower. Each heard modem publishes owtt/m<modem_id>/latlon and range.
 ros2 launch serial_ping_pkg owtt_follower_node.launch.py \
     owtt_offset_us:=12345.0
 
-# Follower without a live SVS feed (force the 1500 m/s default)
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py sound_velocity_topic:=''
-
 # "Switch off" the Teensy and talk to the modem transparently (either node)
-ros2 launch serial_ping_pkg owtt_follower_node.launch.py mode:=wire
-ros2 launch serial_ping_pkg owtt_leader_node.launch mode:=wire
+ros2 launch serial_ping_pkg owtt_follower_node.launch.py robot_name:=stick_3 mode:=wire
+ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1 mode:=wire
 ```
 
 > To stop either node, press **Ctrl-C** — this always resets the Teensy back to

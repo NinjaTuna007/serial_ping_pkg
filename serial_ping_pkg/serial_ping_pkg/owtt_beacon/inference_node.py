@@ -68,6 +68,7 @@ from sensor_msgs.msg import NavSatFix
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
@@ -273,13 +274,13 @@ class InferenceNode(Node):
         self._smooth = None
 
         self.fix_pub = self.create_publisher(
-            NavSatFix, f"/owtt_beacon/{self.beacon_name}/estimate", 10)
+            NavSatFix, PackageTopics.OWTT_BEACON_ESTIMATE_TOPIC.format(beacon=self.beacon_name), 10)
         self.fix_alt_pub = self.create_publisher(
-            NavSatFix, f"/owtt_beacon/{self.beacon_name}/estimate_alt", 10)
+            NavSatFix, PackageTopics.OWTT_BEACON_ESTIMATE_ALT_TOPIC.format(beacon=self.beacon_name), 10)
         self.reported_pub = self.create_publisher(
-            NavSatFix, f"/owtt_beacon/{self.beacon_name}/reported", 10)
+            NavSatFix, PackageTopics.OWTT_BEACON_REPORTED_TOPIC.format(beacon=self.beacon_name), 10)
         self.telemetry_pub = self.create_publisher(
-            String, f"/owtt_beacon/{self.beacon_name}/telemetry", 10)
+            String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon=self.beacon_name), 10)
 
         # START/STOP command orchestration state.
         beacon_sel = self.beacon_name if self.beacon_name else '+'
@@ -303,17 +304,15 @@ class InferenceNode(Node):
         # blocking wait does not stall the estimation timer (MultiThreadedExecutor).
         self._srv_group = ReentrantCallbackGroup()
         self.start_srv = self.create_service(
-            Trigger, f"/owtt_beacon/{self.beacon_name}/start",
-            self._on_start_service, callback_group=self._srv_group)
-        self.abort_srv = self.create_service(
-            Trigger, f"/owtt_beacon/{self.beacon_name}/abort",
-            self._on_abort_service, callback_group=self._srv_group)
-        self.enough_srv = self.create_service(
-            Trigger, f"/owtt_beacon/{self.beacon_name}/enough",
-            self._on_enough_service, callback_group=self._srv_group)
+            Trigger,
+            PackageTopics.OWTT_BEACON_START_SERVICE.format(beacon=self.beacon_name),
+            self._on_start_service,
+            callback_group=self._srv_group)
         self.stop_srv = self.create_service(
-            Trigger, f"/owtt_beacon/{self.beacon_name}/stop",
-            self._on_stop_service, callback_group=self._srv_group)
+            Trigger,
+            PackageTopics.OWTT_BEACON_STOP_SERVICE.format(beacon=self.beacon_name),
+            self._on_stop_service,
+            callback_group=self._srv_group)
 
         self.timer = self.create_timer(self.update_period_s, self.update)
         # Fast publish timer: dead-reckons the latest fix along its velocity so the
@@ -324,7 +323,8 @@ class InferenceNode(Node):
         self.get_logger().info(
             f"OWTT inference node up: MQTT {self.mqtt_host}:{self.mqtt_port} "
             f"sub '{self.sub_topic}', publishing beacon '{self.beacon_name}' estimate. "
-            f"Services: /owtt_beacon/{self.beacon_name}/start|stop|abort|enough.")
+            f"Services: {self.resolve_service_name(self.start_srv.srv_name)}, "
+            f"{self.resolve_service_name(self.stop_srv.srv_name)}.")
 
     # ------------------------------------------------------------------ MQTT thread
 
@@ -332,7 +332,7 @@ class InferenceNode(Node):
         if topic.endswith('/cmd_ack'):
             self._on_cmd_ack(payload)
             return
-        reports = expand_mqtt_reports(topic, payload, self.beacon_name)
+        reports = expand_mqtt_reports(payload, self.beacon_name)
         if reports is None:
             self.get_logger().warn(f"Bad MQTT payload on {topic}", throttle_duration_sec=5.0)
             return
@@ -396,12 +396,6 @@ class InferenceNode(Node):
 
     def _on_stop_service(self, request, response):
         return self._run_command('STOP', response)
-
-    def _on_abort_service(self, request, response):
-        return self._run_command('ABORT', response)
-
-    def _on_enough_service(self, request, response):
-        return self._run_command('ENOUGH', response)
 
     def _run_command(self, command, response):
         """Publish the command to MQTT, re-sending until a surface unit relays
@@ -910,17 +904,21 @@ class InferenceNode(Node):
 
     def _publish_receivers(self, fresh):
         """Re-publish each surface unit's own GPS as a NavSatFix on
-        ``/owtt_beacon/<beacon>/receiver/<unit>`` (publishers created lazily)."""
+        ``owtt_beacon/<beacon>/receiver/<unit>`` (publishers created lazily)."""
         for r in fresh:
             unit = r.get('surface_unit')
             if not unit:
                 continue
             pub = self._receiver_pubs.get(unit)
             if pub is None:
-                topic = f"/owtt_beacon/{self.beacon_name}/receiver/{self._safe_token(unit)}"
-                pub = self.create_publisher(NavSatFix, topic, 10)
+                pub = self.create_publisher(
+                    NavSatFix,
+                    PackageTopics.OWTT_BEACON_RECEIVER_TOPIC.format(
+                        beacon=self.beacon_name, unit=self._safe_token(unit)),
+                    10)
                 self._receiver_pubs[unit] = pub
-                self.get_logger().info(f"Publishing receiver '{unit}' position on {topic}")
+                self.get_logger().info(
+                    f"Publishing receiver '{unit}' position on {pub.topic_name}")
             self._publish_fix(pub, float(r['unit_lat']), float(r['unit_lon']))
 
     @staticmethod

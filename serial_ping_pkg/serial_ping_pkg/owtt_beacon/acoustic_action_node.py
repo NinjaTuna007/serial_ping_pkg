@@ -7,8 +7,10 @@ vehicle-health READY, which the behavior tree requires before it will run
 a task. The modem work stays in ``acoustic_cmd_node``.
 """
 
+from smarc_msgs.msg import Topics
 from std_msgs.msg import Int8
 
+from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
 from serial_ping_pkg.owtt_beacon.agent_map import (
     build_agent_tables,
@@ -24,9 +26,6 @@ VERBS = (
     ('acoustic_enough', 'enough'),
     ('acoustic_enough_task', 'enough_task'),
 )
-
-HEALTH_READY = 0
-
 
 class AcousticVerb:
     def __init__(self, node, action_name, command, agents_by_name, client, server_cls):
@@ -112,27 +111,24 @@ def main(args=None):
     beacon_cfg = config.get('beacon', {})
     node.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
     node.declare_parameter('beacon.modem_id', beacon_cfg.get('modem_id', ''), id_desc)
-    node.declare_parameter('health_topic', 'smarc/vehicle_health')
-    node.declare_parameter('command_service', 'acoustic_command')
 
     beacon_name = node.get_parameter('beacon.name').get_parameter_value().string_value
     beacon_modem = node.get_parameter('beacon.modem_id').value
     agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
-    health_topic = node.get_parameter('health_topic').get_parameter_value().string_value
-    service_name = node.get_parameter('command_service').get_parameter_value().string_value
 
-    health_pub = node.create_publisher(Int8, health_topic, 10)
+    health_pub = node.create_publisher(Int8, Topics.VEHICLE_HEALTH_TOPIC, 10)
 
     def _pulse_health():
         msg = Int8()
-        msg.data = HEALTH_READY
+        msg.data = Topics.VEHICLE_HEALTH_READY
         health_pub.publish(msg)
 
     node.create_timer(1.0, _pulse_health)
     _pulse_health()
 
     group = ReentrantCallbackGroup()
-    client = node.create_client(AcousticCommand, service_name, callback_group=group)
+    client = node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, callback_group=group)
     verbs = [
         AcousticVerb(node, action_name, command, agents_by_name, client, GentlerActionServer)
         for action_name, command in VERBS
@@ -140,8 +136,8 @@ def main(args=None):
     del verbs
     names = ', '.join(agent.name for agent in agents_by_name.values()) or 'none'
     node.get_logger().info(
-        f'Acoustic actions up for {names}. Health on {health_topic}. '
-        f'Service {service_name}.')
+        f'Acoustic actions up for {names}. Health on {health_pub.topic_name}. '
+        f'Service {PackageTopics.ACOUSTIC_COMMAND_SERVICE}.')
 
     executor = MultiThreadedExecutor()
     executor.add_node(node)

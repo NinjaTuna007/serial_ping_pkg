@@ -33,16 +33,9 @@
     <arg name="command_terminator" default="&#13;&#10;" description="Terminator appended to Teensy commands"/>
 
     <!-- Beacon telemetry -->
-    <arg name="beacon_name" default="lolo" description="Beacon vehicle name (telemetry source namespace)"/>
+    <arg name="beacon_name" default="lolo" description="Beacon name in logs and the agent table. Telemetry sources are relative to robot_name."/>
     <arg name="telemetry_fields" default="['position','depth','svs','speed','bt']" description="Subset of position/depth/svs/speed/bt. Position stays on every broadcast."/>
     <arg name="codec" default="dccl" description="Telemetry codec: dccl (BeaconTelemetry + CRC-8)"/>
-    <arg name="latlon_topic" default="" description="Override beacon position topic"/>
-    <arg name="depth_topic" default="" description="Override beacon depth topic (Float32, m +down)"/>
-    <arg name="speed_topic" default="" description="Override beacon speed topic"/>
-    <arg name="svs_topic" default="/lolo/sensors/svs" description="Beacon sound-velocity sensor topic"/>
-    <arg name="svs_msg_type" default="svs_interfaces/msg/SVS" description="SVS message type (pkg/msg/Type)"/>
-    <arg name="svs_field" default="svs" description="Field on the SVS message holding sound velocity"/>
-    <arg name="bt_topic" default="" description="Override beacon bt topic"/>
     <arg name="bt_json_field" default="tip" description="Field pulled from the bt JSON"/>
     <arg name="bt_name_only" default="true" description="Keep only the action-client name, drop the status"/>
     <arg name="bt_basename" default="true" description="Keep only the last path segment of the bt name"/>
@@ -70,13 +63,6 @@
         <param name="beacon.name" type="str" value="$(var beacon_name)"/>
         <param name="beacon.telemetry_fields" value="$(var telemetry_fields)"/>
         <param name="beacon.codec" type="str" value="$(var codec)"/>
-        <param name="beacon.latlon_topic" type="str" value="$(var latlon_topic)"/>
-        <param name="beacon.depth_topic" type="str" value="$(var depth_topic)"/>
-        <param name="beacon.speed_topic" type="str" value="$(var speed_topic)"/>
-        <param name="owtt.sound_velocity_topic" type="str" value="$(var svs_topic)"/>
-        <param name="owtt.sound_velocity_msg_type" type="str" value="$(var svs_msg_type)"/>
-        <param name="owtt.sound_velocity_field" type="str" value="$(var svs_field)"/>
-        <param name="beacon.bt_topic" type="str" value="$(var bt_topic)"/>
         <param name="beacon.bt_json_field" type="str" value="$(var bt_json_field)"/>
         <param name="beacon.bt_name_only" value="$(var bt_name_only)"/>
         <param name="beacon.bt_basename" value="$(var bt_basename)"/>

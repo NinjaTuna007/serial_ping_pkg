@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from smarc_msgs.msg import Topics
 from serial_ping_pkg.acoustic_relay.pos_protocol import (
     build_pos_broadcast,
     parse_pos_broadcast,
@@ -134,7 +135,7 @@ def test_smarc_pos_broadcast_node_emits_frame():
 
     st = Stack(profile='succorfish').start_driver()
     st.start_probe()
-    pub = st.probe.publisher(GeoPoint, '/lolo/smarc/latlon')
+    pub = st.probe.publisher(GeoPoint, Topics.POS_LATLON_TOPIC)
     st.start_node(exe('smarc_pos_broadcast_node'))
     time.sleep(1.5)  # let the latlon subscription match
 
@@ -156,19 +157,29 @@ def test_smarc_pos_broadcast_node_emits_frame():
 @_skip
 @pytest.mark.skipif(exe('smarc_pos_receiver_node') is None, reason="node not built")
 def test_smarc_pos_receiver_node_publishes_position():
-    """An inbound ``#B`` position frame is decoded onto the robot's latlon topic."""
+    """A ``#B`` frame from this receiver's modem lands on smarc/latlon, depth, heading.
+
+    A frame from another modem is left to that vehicle's receiver.
+    """
     from geographic_msgs.msg import GeoPoint
+    from std_msgs.msg import Float32
 
     st = Stack(profile='succorfish').start_driver()
     st.start_probe()
-    # Default robot table maps modem id 7 -> 'lolo' -> /relay_lolo/smarc/latlon.
-    got = st.probe.collect(GeoPoint, '/relay_lolo/smarc/latlon')
-    st.start_node(exe('smarc_pos_receiver_node'))
+    got = st.probe.collect(GeoPoint, Topics.POS_LATLON_TOPIC)
+    depths = st.probe.collect(Float32, Topics.DEPTH_TOPIC)
+    headings = st.probe.collect(Float32, Topics.HEADING_TOPIC)
+    st.start_node(exe('smarc_pos_receiver_node'), ['-p', 'modem_id:=7'])
     time.sleep(1.5)
+    other = '58.0000000,17.0000000'
+    st.fake.inject(f'#B111{len(other):02d}{other}')
     data = '59.1000000,18.8000000,012.30,270'
     st.fake.inject(f'#B007{len(data):02d}{data}')
-    ok = wait_until(lambda: len(got) > 0, timeout=8)
+    ok = wait_until(lambda: got and depths and headings, timeout=8)
     node_out, _ = st.stop()
     assert ok, f"position not republished; out:\n{node_out}"
+    assert len(got) == 1
     assert got[0].latitude == pytest.approx(59.1)
     assert got[0].longitude == pytest.approx(18.8)
+    assert depths[0].data == pytest.approx(12.3)
+    assert headings[0].data == pytest.approx(270.0)
