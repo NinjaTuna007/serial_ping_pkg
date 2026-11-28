@@ -29,6 +29,7 @@ Shared, hardware-free wire-format helpers:
 | [`dccl_acoustic_pb2.py`](dccl_acoustic_pb2.py) | generated stubs, do not edit |
 | [`../../proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto) | DCCL schema |
 | [`acoustic_command.py`](acoustic_command.py) | DCCL `Command` frame and its accept rules |
+| [`geo.py`](geo.py) | `geodesic_m`, `offset_latlon` and its inverse `enu_from_latlon` on WGS84 (GeographicLib) |
 
 See [`proto/README.md`](../../proto/README.md) for the codec map (ASCII digits
 vs packed DCCL bits). The driver `tx` vs `tx_bytes` table is the UART pipe,

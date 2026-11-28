@@ -27,7 +27,6 @@ difference is the lever arm already rotated into the world ENU frame, which we
 then convert into a small lat/lon delta (flat-earth approximation).
 """
 
-import math
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
@@ -39,11 +38,9 @@ from rclpy.duration import Duration
 
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.common.dccl_codec import pack_pose
+from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
-
-# WGS84 semi-major axis (m); good enough for short lever-arm offsets.
-_EARTH_RADIUS_M = 6378137.0
 
 
 class OwttLeaderNode(WireSafeSerialNode):
@@ -224,9 +221,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         if offset is None:
             return lat, lon
         dE, dN = offset
-        dlat = math.degrees(dN / _EARTH_RADIUS_M)
-        dlon = math.degrees(dE / (_EARTH_RADIUS_M * math.cos(math.radians(lat))))
-        return lat + dlat, lon + dlon
+        return offset_latlon(lat, lon, dE, dN)
 
     # ------------------------------------------------------------------ runtime
 

@@ -68,26 +68,11 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
-
-_EARTH_RADIUS_M = 6378137.0
-
-
-def geodetic_to_enu(lat, lon, lat0, lon0):
-    """Flat-earth local ENU (metres) of (lat, lon) about reference (lat0, lon0)."""
-    dN = math.radians(lat - lat0) * _EARTH_RADIUS_M
-    dE = math.radians(lon - lon0) * _EARTH_RADIUS_M * math.cos(math.radians(lat0))
-    return dE, dN
-
-
-def enu_to_geodetic(dE, dN, lat0, lon0):
-    lat = lat0 + math.degrees(dN / _EARTH_RADIUS_M)
-    lon = lon0 + math.degrees(dE / (_EARTH_RADIUS_M * math.cos(math.radians(lat0))))
-    return lat, lon
-
 
 def circle_intersections(p1, r1, p2, r2):
     """Return up to two intersection points of two circles in the plane.
@@ -548,7 +533,7 @@ class InferenceNode(Node):
         """
         lat0 = sum(r['unit_lat'] for r in fresh) / len(fresh)
         lon0 = sum(r['unit_lon'] for r in fresh) / len(fresh)
-        anchors = [geodetic_to_enu(r['unit_lat'], r['unit_lon'], lat0, lon0) for r in fresh]
+        anchors = [enu_from_latlon(lat0, lon0, r['unit_lat'], r['unit_lon']) for r in fresh]
         ranges = [self._horizontal_range(float(r['range_m']), fresh) for r in fresh]
 
         geos = self._pair_solutions(anchors, ranges, lat0, lon0)
@@ -672,7 +657,7 @@ class InferenceNode(Node):
         P = F @ self._sr_cov @ F.T + Q
 
         # Update: range to the receiver (nonlinear; linearise about the prediction).
-        rE, rN = geodetic_to_enu(rlat, rlon, *self._sr_origin)
+        rE, rN = enu_from_latlon(*self._sr_origin, rlat, rlon)
         dx, dy = x[0] - rE, x[1] - rN
         pred = max(1e-3, math.hypot(dx, dy))
         H = np.array([dx / pred, dy / pred, 0.0, 0.0])
@@ -688,7 +673,7 @@ class InferenceNode(Node):
             x[2], x[3] = x[2] * scale, x[3] * scale
 
         self._sr_state, self._sr_cov, self._sr_t = x, P, now
-        lat, lon = enu_to_geodetic(x[0], x[1], *self._sr_origin)
+        lat, lon = offset_latlon(*self._sr_origin, x[0], x[1])
         return lat, lon, float(x[2]), float(x[3])
 
     def _seed_single_filter(self, latlon, now):
@@ -707,7 +692,7 @@ class InferenceNode(Node):
             v = self.single_init_vel_std_mps ** 2
             self._sr_cov = np.diag([p, p, v, v]).astype(float)
         else:
-            e, n = geodetic_to_enu(latlon[0], latlon[1], *self._sr_origin)
+            e, n = enu_from_latlon(*self._sr_origin, *latlon)
             self._sr_state[0], self._sr_state[1] = e, n
         self._sr_t = now
 
@@ -743,7 +728,7 @@ class InferenceNode(Node):
         if sp > self.max_speed_mps and sp > 0.0:
             scale = self.max_speed_mps / sp
             vE, vN = vE * scale, vN * scale
-        lat, lon = enu_to_geodetic(vE * dt, vN * dt, lat0, lon0)
+        lat, lon = offset_latlon(lat0, lon0, vE * dt, vN * dt)
         self._publish_fix(self.fix_pub, lat, lon)
 
     # ------------------------------------------------------------ estimation
@@ -757,7 +742,7 @@ class InferenceNode(Node):
         """
         if not self.motion_model:
             if reported is not None and len(sols) > 1:
-                primary = min(sols, key=lambda s: self._dist_m(s, reported))
+                primary = min(sols, key=lambda s: geodesic_m(*s, *reported))
             else:
                 primary = self._pick_solution(sols)
             mirror = next((s for s in sols if s is not primary), None) if len(sols) > 1 else None
@@ -779,13 +764,13 @@ class InferenceNode(Node):
             # If we only had one hypothesis but now see two branches, spawn the
             # second so both are tracked from here on.
             if len(self._hyps) == 1 and len(sols) == 2:
-                far = max(sols, key=lambda s: self._dist_m(s, (self._hyps[0]['lat'], self._hyps[0]['lon'])))
+                far = max(sols, key=lambda s: geodesic_m(*s, self._hyps[0]['lat'], self._hyps[0]['lon']))
                 seed = self._new_hyp(far, now)
                 seed['cost'] = self._hyps[0]['cost'] + 1.0
                 self._hyps.append(seed)
 
         if reported is not None:
-            best = min(self._hyps, key=lambda h: self._dist_m((h['lat'], h['lon']), reported))
+            best = min(self._hyps, key=lambda h: geodesic_m(h['lat'], h['lon'], *reported))
             for h in self._hyps:
                 if h is not best:
                     h['cost'] += self._seed_penalty
@@ -793,8 +778,10 @@ class InferenceNode(Node):
         # Collapse near-duplicate hypotheses (e.g. once >=3 receivers make the
         # fix unique, or the branches converge).
         if len(self._hyps) == 2 and \
-                self._dist_m((self._hyps[0]['lat'], self._hyps[0]['lon']),
-                             (self._hyps[1]['lat'], self._hyps[1]['lon'])) < self._merge_thresh_m:
+                geodesic_m(self._hyps[0]['lat'],
+                           self._hyps[0]['lon'],
+                           self._hyps[1]['lat'],
+                           self._hyps[1]['lon']) < self._merge_thresh_m:
             self._hyps.sort(key=lambda h: h['cost'])
             self._hyps = self._hyps[:1]
 
@@ -812,40 +799,35 @@ class InferenceNode(Node):
     def _associate_and_update(self, sols, now):
         preds = [self._predict(h, now) for h in self._hyps]
         if len(self._hyps) == 2 and len(sols) == 2:
-            ident = self._dist_m(preds[0], sols[0]) + self._dist_m(preds[1], sols[1])
-            swap = self._dist_m(preds[0], sols[1]) + self._dist_m(preds[1], sols[0])
+            ident = geodesic_m(*preds[0], *sols[0]) + geodesic_m(*preds[1], *sols[1])
+            swap = geodesic_m(*preds[0], *sols[1]) + geodesic_m(*preds[1], *sols[0])
             pairs = [(0, 0), (1, 1)] if ident <= swap else [(0, 1), (1, 0)]
         else:
-            pairs = [(i, min(range(len(sols)), key=lambda j: self._dist_m(preds[i], sols[j])))
+            pairs = [(i, min(range(len(sols)), key=lambda j: geodesic_m(*preds[i], *sols[j])))
                      for i in range(len(self._hyps))]
         for hi, sj in pairs:
             self._update_hyp(self._hyps[hi], preds[hi], sols[sj], now)
 
     def _update_hyp(self, h, pred, cand, now):
         dt = max(1e-3, now - h['t'])
-        innov = self._dist_m(pred, cand)
-        step = self._dist_m((h['lat'], h['lon']), cand)
+        innov = geodesic_m(*pred, *cand)
+        step = geodesic_m(h['lat'], h['lon'], *cand)
         over = max(0.0, step - self.max_speed_mps * dt)
         h['cost'] = self._hyp_decay * h['cost'] + innov * innov + self._speed_penalty_w * over * over
         # Move toward the candidate, clamped to the max-speed step.
-        ce, cn = geodetic_to_enu(cand[0], cand[1], h['lat'], h['lon'])
+        ce, cn = enu_from_latlon(h['lat'], h['lon'], *cand)
         dist = math.hypot(ce, cn)
         max_dist = self.max_speed_mps * dt
         if dist > max_dist and dist > 0.0:
             scale = max_dist / dist
             ce, cn = ce * scale, cn * scale
-        new_lat, new_lon = enu_to_geodetic(ce, cn, h['lat'], h['lon'])
+        new_lat, new_lon = offset_latlon(h['lat'], h['lon'], ce, cn)
         h['vE'], h['vN'] = ce / dt, cn / dt
         h['lat'], h['lon'], h['t'] = new_lat, new_lon, now
 
     def _predict(self, h, now):
         dt = max(0.0, now - h['t'])
-        return enu_to_geodetic(h['vE'] * dt, h['vN'] * dt, h['lat'], h['lon'])
-
-    @staticmethod
-    def _dist_m(a, b):
-        e, n = geodetic_to_enu(b[0], b[1], a[0], a[1])
-        return math.hypot(e, n)
+        return offset_latlon(h['lat'], h['lon'], h['vE'] * dt, h['vN'] * dt)
 
     def _reported_position(self, fresh):
         """Newest beacon-reported GPS (lat, lon) from telemetry, or None."""
@@ -864,8 +846,8 @@ class InferenceNode(Node):
             return None
 
     def _refine(self, anchors, ranges, seed_latlon, lat0, lon0):
-        x, y = multilaterate(anchors, ranges, geodetic_to_enu(*seed_latlon, lat0, lon0))
-        return enu_to_geodetic(x, y, lat0, lon0)
+        x, y = multilaterate(anchors, ranges, enu_from_latlon(lat0, lon0, *seed_latlon))
+        return offset_latlon(lat0, lon0, x, y)
 
     def _pair_solutions(self, anchors, ranges, lat0, lon0):
         """Both circle solutions of the best-separated receiver pair (geodetic).
@@ -886,14 +868,14 @@ class InferenceNode(Node):
         sols = circle_intersections(anchors[i], ranges[i], anchors[j], ranges[j])
         if not sols:
             return []
-        return [enu_to_geodetic(e, n, lat0, lon0) for (e, n) in sols]
+        return [offset_latlon(lat0, lon0, e, n) for (e, n) in sols]
 
     def _pick_solution(self, geos):
         if len(geos) == 1 or geos[0] == geos[1]:
             return geos[0]
         if self._prev_estimate is not None:
             plat, plon = self._prev_estimate
-            return min(geos, key=lambda g: (g[0] - plat) ** 2 + (g[1] - plon) ** 2)
+            return min(geos, key=lambda g: geodesic_m(*g, plat, plon))
         # First fix: pick by configured side.
         pref = self.first_fix_prefer
         if pref == 'south':

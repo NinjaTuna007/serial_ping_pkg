@@ -64,17 +64,8 @@ import math
 import random
 import time
 
+from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
-
-_EARTH_RADIUS_M = 6378137.0
-
-
-def enu_to_geodetic(dE, dN, lat0, lon0):
-    """Flat-earth (lat, lon) of a local ENU offset (metres) about a reference."""
-    lat = lat0 + math.degrees(dN / _EARTH_RADIUS_M)
-    lon = lon0 + math.degrees(dE / (_EARTH_RADIUS_M * math.cos(math.radians(lat0))))
-    return lat, lon
-
 
 def beacon_enu(phase, args):
     """Beacon ENU position (m) at trajectory ``phase`` in [0, 2*pi).
@@ -310,7 +301,7 @@ def main(argv=None):
             now = time.time()
             phase = 2.0 * math.pi * ((now - t0) % args.loop_period) / args.loop_period
             be, bn = beacon_enu(phase, args)
-            beacon_lat, beacon_lon = enu_to_geodetic(be, bn, lat0, lon0)
+            beacon_lat, beacon_lon = offset_latlon(lat0, lon0, be, bn)
 
             # Beacon's in-situ sound velocity this cycle (jittered, not frozen).
             svs = args.sound_velocity + random.gauss(0.0, args.svs_drift)
@@ -331,7 +322,7 @@ def main(argv=None):
                 s = args.buoy_patrol * math.sin(patrol_w * now + b['phase'])
                 ue = b['e'] + s * b['axis_e'] + random.gauss(0.0, args.buoy_jitter)
                 un = b['n'] + s * b['axis_n'] + random.gauss(0.0, args.buoy_jitter)
-                unit_lat, unit_lon = enu_to_geodetic(ue, un, lat0, lon0)
+                unit_lat, unit_lon = offset_latlon(lat0, lon0, ue, un)
 
                 horizontal = math.hypot(be - ue, bn - un)
                 slant = math.hypot(horizontal, args.depth)

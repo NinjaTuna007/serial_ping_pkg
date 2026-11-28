@@ -33,6 +33,7 @@ from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
@@ -494,7 +495,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         if (self.auto_calibrate and beacon_pos is not None
                 and self.unit_position is not None and c > 0.0):
             depth = telemetry.get('depth') or 0.0
-            horizontal = self._geodesic_m(self.unit_position, beacon_pos)
+            horizontal = geodesic_m(*self.unit_position, *beacon_pos)
             slant = math.hypot(horizontal, depth)
             sample = float(delta_us) - (slant / c) * 1e6
             if entry is None:
@@ -530,16 +531,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
             return 0.0
         mid = n // 2
         return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
-
-    @staticmethod
-    def _geodesic_m(a, b):
-        """Distance (m) between (lat, lon) pairs; equirectangular, fine for <km."""
-        lat1, lon1 = a
-        lat2, lon2 = b
-        mean_lat = math.radians((lat1 + lat2) * 0.5)
-        dlat = math.radians(lat2 - lat1)
-        dlon = math.radians(lon2 - lon1) * math.cos(mean_lat)
-        return 6371000.0 * math.hypot(dlat, dlon)
 
     def to_wire_mode(self):
         # Stop the MQTT loop alongside the Teensy reset.

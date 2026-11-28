@@ -29,6 +29,7 @@
 
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-geographiclib</exec_depend>
   <exec_depend>python3-protobuf</exec_depend>
   <exec_depend>python3-paho-mqtt</exec_depend>
   <!-- GobySoft apt (https://packages.gobysoft.org/ubuntu/release/), not Ubuntu/rosdep.

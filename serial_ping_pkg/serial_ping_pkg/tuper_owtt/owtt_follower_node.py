@@ -38,7 +38,6 @@ The ``m`` keeps the token from starting with a digit, which ROS rejects.
 A modem that has not been heard yet has no topics.
 """
 
-import math
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
@@ -51,12 +50,10 @@ from rclpy.time import Time
 from rclpy.duration import Duration
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.geo import geodesic_m, offset_latlon
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
-
-# WGS84 semi-major axis (m); matches owtt_leader_node lever-arm conversion.
-_EARTH_RADIUS_M = 6378137.0
 
 
 class OwttFollowerNode(WireSafeSerialNode):
@@ -317,9 +314,7 @@ class OwttFollowerNode(WireSafeSerialNode):
                 throttle_duration_sec=10.0)
             return lat, lon
         dE, dN = offset
-        dlat = math.degrees(dN / _EARTH_RADIUS_M)
-        dlon = math.degrees(dE / (_EARTH_RADIUS_M * math.cos(math.radians(lat))))
-        return lat + dlat, lon + dlon
+        return offset_latlon(lat, lon, dE, dN)
 
     def _resolve_offset(self, modem_id, delta_us, leader_pos):
         """Return (offset_us, source) for this leader modem pair.
@@ -334,7 +329,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         own_modem = self._own_modem_latlon()
         if (self.auto_calibrate and leader_pos is not None
                 and own_modem is not None and c > 0.0):
-            slant = self._geodesic_m(own_modem, leader_pos)
+            slant = geodesic_m(*own_modem, *leader_pos)
             sample = float(delta_us) - (slant / c) * 1e6
             if entry is None:
                 entry = {'samples': [], 'offset': None, 'locked': False}
@@ -370,16 +365,6 @@ class OwttFollowerNode(WireSafeSerialNode):
             return 0.0
         mid = n // 2
         return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
-
-    @staticmethod
-    def _geodesic_m(a, b):
-        """Distance (m) between (lat, lon) pairs; equirectangular, fine for <km."""
-        lat1, lon1 = a
-        lat2, lon2 = b
-        mean_lat = math.radians((lat1 + lat2) * 0.5)
-        dlat = math.radians(lat2 - lat1)
-        dlon = math.radians(lon2 - lon1) * math.cos(mean_lat)
-        return 6371000.0 * math.hypot(dlat, dlon)
 
     # ------------------------------------------------------------------ runtime
 

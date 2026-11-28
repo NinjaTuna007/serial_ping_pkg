@@ -220,17 +220,6 @@ requires_inference = pytest.mark.skipif(
 
 
 @requires_inference
-def test_enu_round_trip():
-    """Geodetic -> ENU -> geodetic recovers the original lat/lon."""
-    lat0, lon0 = 58.8, 17.6
-    lat, lon = 58.81, 17.61
-    dE, dN = inference.geodetic_to_enu(lat, lon, lat0, lon0)
-    back_lat, back_lon = inference.enu_to_geodetic(dE, dN, lat0, lon0)
-    assert back_lat == pytest.approx(lat, abs=1e-9)
-    assert back_lon == pytest.approx(lon, abs=1e-9)
-
-
-@requires_inference
 def test_circle_intersections_two_points():
     """Two overlapping circles intersect in two mirrored points."""
     pts = inference.circle_intersections((0.0, 0.0), 5.0, (8.0, 0.0), 5.0)
@@ -267,14 +256,6 @@ def test_safe_token_sanitises_names():
     """Non-token characters become underscores; leading digit is prefixed."""
     assert inference.InferenceNode._safe_token('buoy-1') == 'buoy_1'
     assert inference.InferenceNode._safe_token('1buoy') == '_1buoy'
-
-
-@requires_inference
-def test_dist_m_zero_and_positive():
-    """Geodesic distance is zero for identical points, positive otherwise."""
-    a = (58.8, 17.6)
-    assert inference.InferenceNode._dist_m(a, a) == pytest.approx(0.0)
-    assert inference.InferenceNode._dist_m(a, (58.81, 17.6)) > 0.0
 
 
 @requires_inference
