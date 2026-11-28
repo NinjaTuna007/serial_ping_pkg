@@ -82,6 +82,7 @@ class AcousticCmdNode(Node):
     def __init__(self):
         super().__init__('acoustic_cmd_node')
         id_desc = ParameterDescriptor(dynamic_typing=True)
+        self.declare_parameter('robot_name', '')
         self.declare_parameter('own_modem_id', '', id_desc)
         self.declare_parameter('allowed_senders', '')
         self.declare_parameter('handle_telemetry', False)
@@ -91,6 +92,12 @@ class AcousticCmdNode(Node):
         self.declare_parameter('panic_shouts', 3)
         self.declare_parameter('panic_gap_s', 2.0)
 
+        # The vehicle an acoustic ENOUGH signals, as the tst unit name.
+        self._robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
+        if not self._robot_name:
+            raise ValueError(
+                'acoustic_cmd_node: robot_name is empty; an acoustic ENOUGH needs the unit to signal. '
+                'Launch it with robot_name:=<vehicle>.')
         self._own = modem_int(self.get_parameter('own_modem_id').value)
         self._ack_timeout_s = self.get_parameter('ack_timeout_s').get_parameter_value().double_value
         self._max_attempts = max(1, self.get_parameter('max_attempts').get_parameter_value().integer_value)
@@ -237,8 +244,7 @@ class AcousticCmdNode(Node):
             self.get_logger().warn(f"{origin}; published {self._abort_pub.topic_name}.")
             return True
         if code == CODE_ENOUGH:
-            unit = self.get_namespace().strip('/')
-            body = enough_tst_body(unit)
+            body = enough_tst_body(self._robot_name)
             body['com-uuid'] = f"acoustic-enough-{cmd['sender']:03d}-{cmd['seq']}"
             msg = String()
             msg.data = json.dumps(body)

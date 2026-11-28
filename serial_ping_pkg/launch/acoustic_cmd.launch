@@ -3,7 +3,7 @@
     <!-- One process per modem, started by bringup next to the driver.
          smarc_msgs Topics.ABORT_TOPIC (smarc/abort) resolves to /<robot_name>/smarc/abort.
          A beacon sets handle_telemetry true; a stick or LoLo leaves it false. -->
-    <arg name="robot_name" default="lolo" description="Namespace shared with the driver"/>
+    <arg name="robot_name" default="lolo" description="Namespace shared with the driver, and the unit an acoustic ENOUGH signals"/>
     <arg name="own_modem_id" default="007" description="This modem. Panic from here does not abort it."/>
     <arg name="handle_telemetry" default="false" description="Ack START_TELEMETRY/STOP_TELEMETRY addressed to this modem and publish acoustic_telemetry"/>
     <arg name="telemetry_senders" default="" description="Modem ids allowed to start or stop telemetry; empty = anyone"/>
@@ -18,6 +18,7 @@
           name="acoustic_cmd_node"
           output="screen"
           namespace="$(var robot_name)">
+        <param name="robot_name" type="str" value="$(var robot_name)"/>
         <param name="own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="allowed_senders" type="str" value="$(var allowed_senders)"/>
         <param name="handle_telemetry" value="$(var handle_telemetry)"/>

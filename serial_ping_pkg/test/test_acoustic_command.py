@@ -189,6 +189,7 @@ _skip = pytest.mark.skipif(
 
 def _start_cmd(**params):
     args = [
+        '-p', 'robot_name:=lolo',
         '-p', 'own_modem_id:=007',
         '-p', 'ack_timeout_s:=0.6',
         '-p', 'max_attempts:=3',
@@ -517,7 +518,7 @@ def test_enough_publishes_tst_signal_and_acks():
     body = json.loads(enoughs[0].data)
     assert body['command'] == 'signal-unit'
     assert body['signal'] == '$enough'
-    assert body['unit'] == '/vehicle'
+    assert body['unit'] == '/lolo'
     assert 'task-uuid' not in body and 'tst-uuid' not in body
     assert handler.tasks_executing == []
     assert [task['status'] for task in handler.past_tasks] == ['enough', 'enough']

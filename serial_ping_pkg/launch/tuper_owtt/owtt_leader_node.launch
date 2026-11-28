@@ -5,7 +5,7 @@
          Set start_driver:=true to bring one up here for a single-node run. -->
     <arg name="start_driver" default="false" description="Also launch succorfish_driver in the same namespace"/>
     <arg name="driver_profile" default="teensy" description="Driver profile: teensy (115200/ttyACM) or succorfish (9600/ttyUSB)"/>
-    <arg name="robot_name" description="Vehicle name; node and driver namespace. Position is smarc/latlon in it."/>
+    <arg name="robot_name" description="Vehicle name; node and driver namespace, and the tf prefix of its modem_link"/>
     <arg name="driver_namespace" default="$(var robot_name)" description="Namespace for the driver (defaults to robot_name, matching the node)"/>
     <include file="$(find-pkg-share succorfish_driver)/launch/succorfish_driver.launch" if="$(var start_driver)">
         <arg name="profile" value="$(var driver_profile)"/>
@@ -18,11 +18,6 @@
     <arg name="broadcast_interval_s" default="4" description="Broadcast cadence in epochs (PPS multiple 1-4)"/>
 
     <!-- Leader settings (this leader runs on a vehicle; it is never 'lolo') -->
-    <arg name="base_frame" default="" description="Source tf frame (empty -> auto-discover *base_link)"/>
-    <arg name="modem_frame" default="" description="Target tf frame (empty -> auto-discover *modem_link)"/>
-    <arg name="base_link_suffix" default="base_link" description="Frame suffix to search for the base frame"/>
-    <arg name="modem_link_suffix" default="modem_link" description="Frame suffix to search for the modem frame"/>
-    <arg name="world_frame" default="map" description="World/odom frame for orientation lookup"/>
     <arg name="send_period_s" default="1.0" description="How often to push GPS to the Teensy"/>
     <arg name="max_position_age_s" default="5.0"
          description="Stop $G if the position topic has been silent this many seconds"/>
@@ -36,15 +31,11 @@
           name="owtt_leader_node"
           namespace="$(var robot_name)"
           output="screen">
+        <param name="robot_name" type="str" value="$(var robot_name)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.listen_for_modem_id" type="str" value="$(var listen_for_modem_id)"/>
         <param name="teensy.broadcast_interval_s" value="$(var broadcast_interval_s)"/>
         <param name="teensy.payload_ttl_epochs" value="$(var payload_ttl_epochs)"/>
-        <param name="leader.base_frame" type="str" value="$(var base_frame)"/>
-        <param name="leader.modem_frame" type="str" value="$(var modem_frame)"/>
-        <param name="leader.base_link_suffix" type="str" value="$(var base_link_suffix)"/>
-        <param name="leader.modem_link_suffix" type="str" value="$(var modem_link_suffix)"/>
-        <param name="leader.world_frame" type="str" value="$(var world_frame)"/>
         <param name="leader.send_period_s" value="$(var send_period_s)"/>
         <param name="leader.max_position_age_s" value="$(var max_position_age_s)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>

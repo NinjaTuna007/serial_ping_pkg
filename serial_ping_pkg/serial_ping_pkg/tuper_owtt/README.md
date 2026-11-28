@@ -55,8 +55,9 @@ interface (from `succorfish_msgs/Topics`):
         └────────────┘                                  └────────────┘
 ```
 
-- **Leader:** subscribes to its GPS, applies the `base_link → modem_link` lever
-  arm via tf2, packs DCCL `Pose` (id 125) on the host, and feeds `$K<nn><bytes>`
+- **Leader:** reads its modem's lat/lon from tf (`<robot_name>/modem_link` in
+  the `utm_<zone>_<band>` frame, through smarc_georef_cpp's `GeorefUtils`),
+  packs DCCL `Pose` (id 125) on the host, and feeds `$K<nn><bytes>`
   to the Teensy. The Teensy stores those bytes and broadcasts `$B…`
   (timestamp envelope + application) on the PPS schedule.
 - **Follower:** reads the relayed `#B` (DCCL Pose after the envelope) and
@@ -126,23 +127,24 @@ stays protocol-agnostic — it just replays the opaque string the node registere
 
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
-| Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`, in the `robot_name` namespace) | `geographic_msgs/GeoPoint` | leader's own GPS |
-| Driver out | `$K<nn><dccl pose>` on `succorfish/tx_bytes` | `succorfish_msgs/SerialFrame` | modem position after lever-arm transform, packed as DCCL Pose + CRC-8 ([proto/README.md](../../proto/README.md)) |
+| Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`, in the `robot_name` namespace) | `geographic_msgs/GeoPoint` | GPS liveness only: pushes stop after `leader.max_position_age_s` of silence |
+| tf | `<robot_name>/modem_link` (`serial_ping_interfaces` `Links.MODEM_LINK`) in `utm_<zone>_<band>` | | modem position |
+| Driver out | `$K<nn><dccl pose>` on `succorfish/tx_bytes` | `succorfish_msgs/SerialFrame` | modem position, packed as DCCL Pose + CRC-8 ([proto/README.md](../../proto/README.md)) |
 
 On startup it sends `$Y<own_id>T…` and then **waits for `#Y,OK,<own_id>`**
 before sending any `$K` — the Teensy only applies the new config once confirmed.
 
-Uses tf2: the modem position is `(world→modem) − (world→base)` translation
-difference (lever arm already rotated by vehicle orientation), converted to a
-small lat/lon delta. Falls back to the raw fix (with a throttled warning) if tf
-is unavailable.
+The modem position is the `<robot_name>/modem_link` origin converted to lat/lon
+by `GeorefUtils`, so the lever arm from the GPS antenna and the vehicle's
+orientation are whatever the tf tree says. Until tf has the utm frame and the
+modem link, the leader warns (throttled) and pushes nothing.
 
 ### `owtt_follower_node` (receiver)
 
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
 | Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
-| Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`) | `geographic_msgs/GeoPoint` | own GPS for auto-calibration (when `owtt.auto_calibrate`) |
+| tf | `<robot_name>/modem_link` in `utm_<zone>_<band>` | | own modem position for auto-calibration (when `owtt.auto_calibrate`); samples are skipped until it is available |
 | Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` / `NavSatFix` | reconstructed leader position |
 | Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
 
@@ -176,16 +178,10 @@ a launch argument.
 |-----------|---------|-------------|
 | `teensy.listen_for_modem_id` | `000` | modem id to wait for before broadcasting (`000` = go first) |
 | `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `leader.base_frame` | `` (auto) | source tf frame; empty → auto-discover the single `*base_link` frame |
-| `leader.modem_frame` | `` (auto) | modem tf frame; empty → auto-discover the single `*modem_link` frame |
-| `leader.base_link_suffix` | `base_link` | frame-name suffix searched for the base frame |
-| `leader.modem_link_suffix` | `modem_link` | frame-name suffix searched for the modem frame |
-| `leader.world_frame` | `map` | world/odom frame for orientation lookup (ENU: x=East, y=North) |
+| `robot_name` | `` (required) | tf prefix of this vehicle's links; the modem frame is `<robot_name>/modem_link` |
 | `leader.send_period_s` | `1.0` | how often to push DCCL Pose (`$K`) to the Teensy |
 
-> The leader auto-discovers its tf frames from the tree (there is only one
-> `base_link` and one `modem_link`), so you don't have to hardcode the vehicle
-> name. Discovery is retried each cycle until the tf tree is populated.
+> The tf tree needs one `utm_<zone>_<band>` frame above `<robot_name>/modem_link`.
 
 ### `owtt_follower_node`
 
@@ -269,8 +265,8 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 ## Launch
 
 > Launch **argument** names differ from the internal parameter names (e.g. the
-> launch arg `own_modem_id` → `teensy.own_modem_id`; `robot_name` is the node's
-> namespace, not a parameter). Use the launch-argument names below on the command
+> launch arg `own_modem_id` → `teensy.own_modem_id`; `robot_name` is both the
+> node's namespace and its `robot_name` parameter). Use the launch-argument names below on the command
 > line. Anything you set on the launch file **overrides** the YAML config, so
 > these args are the effective source of truth for a launched run.
 
@@ -278,16 +274,10 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 
 ```bash
 ros2 launch serial_ping_pkg owtt_leader_node.launch \
-    robot_name:=lolo \
+    robot_name:=stick_1 \
     own_modem_id:=007 \
     listen_for_modem_id:=000 \
     broadcast_interval_s:=1 \
-    robot_name:='' \
-    base_frame:='' \
-    modem_frame:='' \
-    base_link_suffix:=base_link \
-    modem_link_suffix:=modem_link \
-    world_frame:=map \
     send_period_s:=1.0 \
     mode:=transmitter \
     command_terminator:=$'\r\n'
@@ -301,12 +291,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `own_modem_id` | `007` | this leader's modem address → `$Y007T…` |
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
 | `broadcast_interval_s` | `1` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `robot_name` | `''` | node and driver namespace; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
-| `base_frame` | `''` | empty → auto-discover the single `*base_link` frame |
-| `modem_frame` | `''` | empty → auto-discover the single `*modem_link` frame |
-| `base_link_suffix` | `base_link` | suffix used for base-frame auto-discovery |
-| `modem_link_suffix` | `modem_link` | suffix used for modem-frame auto-discovery |
-| `world_frame` | `map` | world/odom frame for orientation lookup |
+| `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
 | `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
 | `command_terminator` | `\r\n` | appended to every Teensy command; rarely changed |
@@ -332,7 +317,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 |-----|---------|-------|
 | `owtt_delta_prefix` | `#I` | Teensy OWTT delta line prefix |
 | `owtt_offset_us` | `0.0` | constant offset subtracted from the delta (µs) |
-| `robot_name` | `lolo` | node and driver namespace; reads `smarc/latlon` and `smarc/sound_velocity` there |
+| `robot_name` | (required) | node and driver namespace, where it reads `smarc/sound_velocity`, and the tf prefix of its `modem_link` for auto-cal |
 | `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` for published leader position |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |

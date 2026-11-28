@@ -48,15 +48,7 @@ follower:
 
 # Leader / transmitter settings. Leaders are vehicle-specific and never 'lolo'.
 leader:
-  # Position comes from smarc/latlon under the launch's robot_name namespace.
-  # tf frames for the base_link -> modem_link transform. Leave EMPTY to
-  # auto-discover them from the tf tree (the single *base_link / *modem_link
-  # frames); set explicitly only to override.
-  base_frame: ""
-  modem_frame: ""
-  base_link_suffix: "base_link"       # frame name suffix to search for
-  modem_link_suffix: "modem_link"
-  # World/odom frame used to look up vehicle orientation for the lever-arm rotation.
-  world_frame: "map"
+  # The modem position comes from tf (<robot_name>/modem_link in the utm frame);
+  # smarc/latlon under robot_name only says the GPS is alive.
   gps_command_prefix: "$G"            # $G<lat>,<lon>
   send_period_s: 1.0                  # how often to push DCCL Pose ($K) to the Teensy

@@ -33,6 +33,11 @@ from full_stack_harness import (
 # The follower mutes a leader whose position repeats, so each retry moves it.
 LAT_STEP = 1e-5  # degrees, ~1 m
 
+# The OWTT nodes run in their robot's namespace and get robot_name, the tf
+# prefix of their modem_link, as a parameter, as the launch files do.
+LEADER_ROBOT = 'stick_1'
+FOLLOWER_ROBOT = 'stick_3'
+
 
 def _leader_frames(modem_id, lat, lon, delta_line, prefix=b''):
     """One leader broadcast (#B with a DCCL pose) and the #I the Teensy adds."""
@@ -242,8 +247,8 @@ def test_wire_mode_reset_on_exit(sig):
     command when the driver itself exits. We assert the *end state* (wire mode
     reached the pty), not which path produced it.
     """
-    st = Stack(profile='teensy').start_driver()
-    st.start_node(exe('owtt_follower_node'))
+    st = Stack(profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st.start_node(exe('owtt_follower_node'), ['-p', f'robot_name:={FOLLOWER_ROBOT}'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0), \
         f"never saw receiver config; got {st.fake.commands()!r}"
     st.node.send_signal(sig)
@@ -263,8 +268,8 @@ def test_wire_mode_reset_when_driver_exits():
     still reaches the pty -- the race-free guarantee, since the driver is the last
     holder of the open port.
     """
-    st = Stack(profile='teensy').start_driver()
-    st.start_node(exe('owtt_follower_node'))
+    st = Stack(profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st.start_node(exe('owtt_follower_node'), ['-p', f'robot_name:={FOLLOWER_ROBOT}'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     st.driver.send_signal(signal.SIGINT)  # kill the driver, not the node
     saw_wire = st.fake.wait_for_command(lambda c: c.endswith('W'), timeout=6.0)
@@ -284,12 +289,13 @@ def test_owtt_follower_publishes_position_and_range():
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.dccl_codec import pack_pose
 
-    st = Stack(responder=teensy_responder, profile='teensy').start_driver()
+    st = Stack(responder=teensy_responder, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
-                  ['-p', 'owtt.offset_us:=0.0'])
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     ok = inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
@@ -309,14 +315,15 @@ def test_owtt_follower_opens_a_topic_per_modem():
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.dccl_codec import pack_pose
 
-    st = Stack(responder=teensy_responder, profile='teensy').start_driver()
+    st = Stack(responder=teensy_responder, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     pos_a = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     rng_a = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     pos_b = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='067'))
     rng_b = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='067'))
     st.start_node(exe('owtt_follower_node'),
-                  ['-p', 'owtt.offset_us:=0.0'])
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
 
@@ -344,12 +351,13 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.dccl_codec import pack_pose
 
-    st = Stack(responder=teensy_responder, profile='teensy').start_driver()
+    st = Stack(responder=teensy_responder, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
-                  ['-p', 'owtt.offset_us:=0.0'])
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', 'owtt.offset_us:=0.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
@@ -373,10 +381,11 @@ def test_leader_waits_for_ack():
     Full-stack: the leader's config goes leader -> driver -> pty, and the ack we
     inject on the pty flows pty -> driver RX -> leader. A bare #A is not enough.
     """
-    st = Stack(profile='teensy').start_driver()
+    st = Stack(profile='teensy', namespace=LEADER_ROBOT).start_driver()
     st.start_node(
         exe('owtt_leader_node'),
-        ['-p', "teensy.own_modem_id:='042'",
+        ['-p', f'robot_name:={LEADER_ROBOT}',
+         '-p', "teensy.own_modem_id:='042'",
          '-p', 'teensy.broadcast_interval_s:=4',
          '-p', 'leader.send_period_s:=0.5'])
     assert st.fake.wait_for_command('$Y042T0004s', timeout=6.0), \
@@ -395,3 +404,115 @@ def test_leader_waits_for_ack():
     assert not any(c.startswith('$K') or c.startswith('$G') for c in before_ack), \
         f"leader sent pose before the ack: {before_ack!r}"
     assert 'Teensy config confirmed: #Y,OK,042,T,000,4' in out
+
+
+# --------------------------------------------------------------------------- #
+# Modem position from tf (smarc_georef_cpp GeorefUtils)                       #
+# --------------------------------------------------------------------------- #
+
+# A fake utm frame with the modem on zone 34's central meridian (21 E), where
+# the UTM northing is exactly 0.9996 x the WGS84 meridian arc from the equator,
+# so the expected lat/lon needs no UTM library.
+UTM_FRAME = 'utm_34_V'
+MODEM_LAT, MODEM_LON = 59.0, 21.0
+UTM_SCALE = 0.9996
+UTM_FALSE_EASTING_M = 500000.0
+
+
+def _publish_modem_in_utm(probe, robot):
+    """Latch ``<robot>/modem_link`` at (MODEM_LAT, MODEM_LON) under UTM_FRAME on /tf_static.
+
+    Returns the broadcaster; the caller keeps it alive for the test.
+    """
+    from geographiclib.geodesic import Geodesic
+    from geometry_msgs.msg import TransformStamped
+    from tf2_ros import StaticTransformBroadcaster
+    from serial_ping_interfaces.msg import Links
+
+    meridian_arc_m = Geodesic.WGS84.Inverse(0.0, MODEM_LON, MODEM_LAT, MODEM_LON)['s12']
+    utm_to_modem = TransformStamped()
+    utm_to_modem.header.stamp = probe.node.get_clock().now().to_msg()
+    utm_to_modem.header.frame_id = UTM_FRAME
+    utm_to_modem.child_frame_id = f'{robot}/{Links.MODEM_LINK}'
+    utm_to_modem.transform.translation.x = UTM_FALSE_EASTING_M
+    utm_to_modem.transform.translation.y = UTM_SCALE * meridian_arc_m
+    utm_to_modem.transform.rotation.w = 1.0
+    broadcaster = StaticTransformBroadcaster(probe.node)
+    broadcaster.sendTransform(utm_to_modem)
+    return broadcaster
+
+
+def _pushed_poses(raw):
+    """Decode every ``$K<nn><DCCL Pose>`` the leader wrote to the Teensy."""
+    from serial_ping_pkg.common.dccl_codec import unpack
+    poses = []
+    start = raw.find(b'$K')
+    while start >= 0:
+        length = int(raw[start + 2:start + 4])
+        poses.append(unpack(raw[start + 4:start + 4 + length]))
+        start = raw.find(b'$K', start + 4 + length)
+    return poses
+
+
+@pytest.mark.skipif(not DRIVER_AVAILABLE or exe('owtt_leader_node') is None,
+                    reason="serial_ping_pkg / succorfish_driver not built/sourced")
+def test_leader_pushes_modem_position_from_tf():
+    """The $K pose is the modem_link origin in the utm frame, read through GeorefUtils."""
+    from geographic_msgs.msg import GeoPoint
+    from smarc_msgs.msg import Topics
+
+    st = Stack(profile='teensy', namespace=LEADER_ROBOT).start_driver()
+    st.start_probe()
+    broadcaster = _publish_modem_in_utm(st.probe, LEADER_ROBOT)
+    # smarc/latlon is only the GPS liveness signal; its value is not what is sent.
+    gps = st.probe.publisher(GeoPoint, Topics.POS_LATLON_TOPIC)
+    gps_timer = st.probe.node.create_timer(
+        0.2, lambda: gps.publish(GeoPoint(latitude=10.0, longitude=10.0)))
+    st.start_node(
+        exe('owtt_leader_node'),
+        ['-p', f'robot_name:={LEADER_ROBOT}',
+         '-p', "teensy.own_modem_id:='042'",
+         '-p', 'leader.send_period_s:=0.5'])
+    assert st.fake.wait_for_command(lambda c: c.startswith('$Y042T'), timeout=6.0)
+    st.fake.inject('#Y,OK,042,T,000,4')
+    pushed = wait_until(lambda: _pushed_poses(st.fake.raw_bytes()), timeout=8.0)
+    out, _ = st.stop()
+    del broadcaster, gps_timer
+    assert pushed, f"leader never pushed a pose; out:\n{out}"
+    pose = _pushed_poses(st.fake.raw_bytes())[0]
+    # DCCL Pose carries 7 decimals.
+    assert pose.lat == pytest.approx(MODEM_LAT, abs=2e-7)
+    assert pose.lon == pytest.approx(MODEM_LON, abs=2e-7)
+
+
+@_skip_owtt
+def test_follower_auto_calibrates_against_own_modem_from_tf():
+    """Auto-cal takes the follower's own modem position from tf.
+
+    The leader is 300 m north of the follower's modem and the pair's true
+    offset is 78 ms. With min_samples 1 the first sample locks, so the range
+    comes out at the true 300 m. Without the tf position it would stay on the
+    configured 0 offset: (78000 + 200000) us x 1500 m/s = 417 m.
+    """
+    from std_msgs.msg import Float32
+    from serial_ping_pkg.common.geo import offset_latlon
+
+    st = Stack(responder=teensy_responder, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st.start_probe()
+    broadcaster = _publish_modem_in_utm(st.probe, FOLLOWER_ROBOT)
+    ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
+    st.start_node(exe('owtt_follower_node'),
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', 'owtt.offset_us:=0.0',
+                   '-p', 'owtt.calib_min_samples:=1'])
+    assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
+    time.sleep(0.5)
+    leader_lat, leader_lon = offset_latlon(MODEM_LAT, MODEM_LON, 0.0, 300.0)
+    # Each retry moves the leader LAT_STEP (~1 m) north, so allow a few metres.
+    ok = inject_until(st.fake, lambda n: _leader_frames('007', leader_lat + n * LAT_STEP, leader_lon,
+                                                        '#I278000'),
+                      lambda: any(abs(r.data - 300.0) < 25.0 for r in ranges), timeout=10.0)
+    node_out, _ = st.stop()
+    del broadcaster
+    assert ok, f"no auto-calibrated range near 300 m; got {[r.data for r in ranges]}; out:\n{node_out}"
+    assert 'Locked.' in node_out

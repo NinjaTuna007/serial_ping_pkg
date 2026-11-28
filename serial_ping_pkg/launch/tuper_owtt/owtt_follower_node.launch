@@ -11,7 +11,7 @@
          A follower without its own sound-velocity sensor reads another robot's:
          sound_velocity_robot:=stick_3 remaps smarc/sound_velocity onto
          /stick_3/smarc/sound_velocity. -->
-    <arg name="robot_name" description="Vehicle name; namespace of the node and its topics"/>
+    <arg name="robot_name" description="Vehicle name; namespace of the node and its topics, and the tf prefix of its modem_link"/>
     <arg name="sound_velocity_robot" default="" description="Robot whose smarc/sound_velocity to use; empty = this one"/>
 
     <arg name="start_driver" default="false" description="Also launch succorfish_driver in the same namespace"/>
@@ -47,6 +47,7 @@
         <remap from="smarc/sound_velocity"
                to="$(eval &quot;'smarc/sound_velocity' if '$(var sound_velocity_robot)' == '' else '/$(var sound_velocity_robot)/smarc/sound_velocity'&quot;)"/>
         <!-- Explicit str: '#I' would otherwise parse as a YAML comment and '001' as int 1. -->
+        <param name="robot_name" type="str" value="$(var robot_name)"/>
         <param name="owtt.delta_prefix" type="str" value="$(var owtt_delta_prefix)"/>
         <param name="owtt.offset_us" value="$(var owtt_offset_us)"/>
         <param name="owtt.auto_calibrate" value="$(var auto_calibrate)"/>

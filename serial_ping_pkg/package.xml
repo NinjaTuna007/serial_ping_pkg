@@ -18,7 +18,8 @@
   <exec_depend>succorfish_driver</exec_depend>
   <!-- Stick action servers. The relay and the surface unit do not import these. -->
   <exec_depend>smarc_action_base</exec_depend>
-  <depend>tf2_ros</depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>smarc_georef_cpp</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>

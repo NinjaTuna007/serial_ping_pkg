@@ -294,7 +294,7 @@ def test_owtt_beacon_configures_and_acks_start():
         f"no transmitter config; got {st.fake.commands()!r}"
     st.start_node(
         exe('acoustic_cmd_node'),
-        ['-p', 'own_modem_id:=101', '-p', 'handle_telemetry:=true'])
+        ['-p', 'robot_name:=beacon', '-p', 'own_modem_id:=101', '-p', 'handle_telemetry:=true'])
     from serial_ping_pkg.common.acoustic_command import (
         CODE_OK, CODE_START_TELEMETRY, pack_command)
     # ASCII START is not a command. The ack comes from acoustic_cmd_node.

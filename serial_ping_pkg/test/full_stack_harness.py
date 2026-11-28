@@ -293,21 +293,26 @@ def reap_spawned():
     _SPAWNED.clear()
 
 
-def spawn_driver(slave, profile='succorfish', reconnect_delay_s=0.5, env=None):
+def _namespace_args(namespace: str) -> list[str]:
+    """ROS args that put a process in ``namespace`` (none for the root namespace)."""
+    return ['-r', f'__ns:=/{namespace}'] if namespace else []
+
+
+def spawn_driver(slave, profile='succorfish', reconnect_delay_s=0.5, env=None, namespace=''):
     """Launch the driver bound to the pty slave at the given hardware profile."""
     return _track(subprocess.Popen(
         [DRIVER_EXE, '--ros-args',
          '-p', 'serial.port:=' + slave,
          '-p', 'serial.port_fallback:=' + slave,
          '-p', f'serial.baudrate:={_baud_for(profile)}',
-         '-p', f'reconnect_delay_s:={reconnect_delay_s}'],
+         '-p', f'reconnect_delay_s:={reconnect_delay_s}'] + _namespace_args(namespace),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
 
 
-def spawn_node(exe_path, extra_args=None, env=None):
+def spawn_node(exe_path, extra_args=None, env=None, namespace=''):
     """Launch a serial_ping_pkg node (it discovers the driver over ROS)."""
     return _track(subprocess.Popen(
-        [exe_path, '--ros-args'] + (extra_args or []),
+        [exe_path, '--ros-args'] + _namespace_args(namespace) + (extra_args or []),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
 
 
@@ -333,7 +338,7 @@ _PROBE_SEQ = [0]
 class RosProbe:
     """A spun-up rclpy node in the test process to observe/drive node topics."""
 
-    def __init__(self, name=None):
+    def __init__(self, name=None, namespace=''):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
@@ -345,7 +350,7 @@ class RosProbe:
         self._owns_init = not rclpy.ok()
         if self._owns_init:
             rclpy.init()
-        self.node = Node(name)
+        self.node = Node(name, namespace=f'/{namespace}' if namespace else '')
         self._exec = SingleThreadedExecutor()
         self._exec.add_node(self.node)
         self._spin = threading.Thread(target=self._exec.spin, daemon=True)
@@ -399,10 +404,13 @@ class Stack:
     """Owns the fake port + driver + node (+ optional ROS probe) for one test.
 
     The whole stack is pinned to a private ``ROS_DOMAIN_ID`` for isolation.
+    ``namespace`` puts the driver, node and probe in one robot namespace, as the
+    launch files do with ``robot_name``, so relative names still line up.
     """
 
-    def __init__(self, responder=None, profile='succorfish'):
+    def __init__(self, responder=None, profile='succorfish', namespace=''):
         self.profile = profile
+        self.namespace = namespace
         self.fake = FakeSerialPort(responder=responder)
         self.driver = None
         self.node = None
@@ -416,16 +424,16 @@ class Stack:
 
     def start_driver(self, warmup=1.5):
         self.driver = spawn_driver(
-            self.fake.slave_name, profile=self.profile, env=self._env)
+            self.fake.slave_name, profile=self.profile, env=self._env, namespace=self.namespace)
         time.sleep(warmup)  # let the driver open the port + become discoverable
         return self
 
     def start_probe(self):
-        self.probe = RosProbe()
+        self.probe = RosProbe(namespace=self.namespace)
         return self
 
     def start_node(self, exe_path, args=None):
-        self.node = spawn_node(exe_path, args, env=self._env)
+        self.node = spawn_node(exe_path, args, env=self._env, namespace=self.namespace)
         return self
 
     def stop(self):
