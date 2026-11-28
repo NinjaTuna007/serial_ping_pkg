@@ -37,7 +37,6 @@
     <arg name="max_range_m" default="0.0" description="Drop ranges above this (0 = no upper cap)"/>
     <arg name="auto_calibrate" default="true" description="Learn offset_us per modem pair from the beacon's seeded GPS"/>
     <arg name="calib_min_samples" default="5" description="Seeded samples needed to lock the auto offset"/>
-    <arg name="calib_window" default="20" description="Rolling sample window for the running-median offset"/>
     <arg name="default_sound_velocity" default="1500.0" description="Sound speed (m/s) until smarc/sound_velocity or the beacon reports one"/>
 
     <!-- This surface unit + tracked beacon -->
@@ -67,7 +66,6 @@
         <param name="owtt.max_range_m" value="$(var max_range_m)"/>
         <param name="owtt.auto_calibrate" value="$(var auto_calibrate)"/>
         <param name="owtt.calib_min_samples" value="$(var calib_min_samples)"/>
-        <param name="owtt.calib_window" value="$(var calib_window)"/>
         <param name="owtt.default_sound_velocity" value="$(var default_sound_velocity)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>

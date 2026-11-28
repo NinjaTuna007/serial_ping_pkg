@@ -365,7 +365,7 @@ overridable as a launch argument.
 | `owtt_offset_us`                                 | `771600.0`                                             | constant offset subtracted from delta (µs); fallback when not auto-calibrated |
 | `min_range_m` / `max_range_m`                    | `0.0` / `0.0`                                          | drop ranges outside this band (neg = bad offset/sync; `max 0` = no cap)       |
 | `auto_calibrate`                                 | `true`                                                 | learn `offset_us` per modem pair from the beacon's seeded GPS                 |
-| `calib_min_samples` / `calib_window`             | `5` / `20`                                             | seeded samples to lock the offset / rolling-median window                     |
+| `calib_min_samples`                              | `5`                                                    | seeded samples whose median becomes the locked offset                         |
 | `default_sound_velocity`                         | `1500.0`                                               | fallback c if neither the beacon nor `smarc/sound_velocity` gives one         |
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |

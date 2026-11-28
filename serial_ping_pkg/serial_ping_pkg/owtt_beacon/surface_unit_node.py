@@ -35,6 +35,7 @@ from std_msgs.msg import Float32, Float64, String
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_clock import node_seconds
+from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
@@ -77,7 +78,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # and is then used in place of the configured owtt.offset_us.
         self.declare_parameter('owtt.auto_calibrate', owtt_cfg.get('auto_calibrate', True))
         self.declare_parameter('owtt.calib_min_samples', owtt_cfg.get('calib_min_samples', 5))
-        self.declare_parameter('owtt.calib_window', owtt_cfg.get('calib_window', 20))
         self.declare_parameter('owtt.default_sound_velocity', owtt_cfg.get('default_sound_velocity', 1500.0))
 
         # --- Teensy receiver config ---
@@ -108,16 +108,15 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.declare_parameter('mqtt.qos', mqtt_cfg.get('qos', 0))
 
         self.delta_prefix = self.get_parameter('owtt.delta_prefix').get_parameter_value().string_value
-        self.offset_us = self.get_parameter('owtt.offset_us').get_parameter_value().double_value
         self.min_range_m = self.get_parameter('owtt.min_range_m').get_parameter_value().double_value
         self.max_range_m = self.get_parameter('owtt.max_range_m').get_parameter_value().double_value
         self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
-        self.calib_min_samples = self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value
-        self.calib_window = self.get_parameter('owtt.calib_window').get_parameter_value().integer_value
-        # Per-modem-pair offset calibration. _configured_offset_us is the fixed
-        # fallback; _calib[modem_id] holds the auto-estimated offset once seeded.
-        self._configured_offset_us = self.offset_us
-        self._calib = {}              # modem_id -> {'samples': [..], 'offset': float, 'locked': bool}
+        # Per-modem-pair offset: owtt.offset_us until the beacon's seeded GPS
+        # has given calib_min_samples true ranges for that pair.
+        self.offset_calibrator = OffsetCalibrator(
+            configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
+            min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
+        )
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
         self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
@@ -402,7 +401,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 why = f"above owtt.max_range_m ({self.max_range_m:.1f} m)"
             self.get_logger().warn(
                 f"Dropping unphysical range {rng:.1f} m ({why}); "
-                f"delta={delta_us} us, offset={offset_us:.0f} us ({offset_src}), c={c:.1f} m/s.",
+                f"delta={delta_us} us, offset={offset_us:.0f} us ({offset_src.value}), c={c:.1f} m/s.",
                 throttle_duration_sec=5.0)
             self.pending = None
             return
@@ -438,7 +437,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             'range_m': float(rng),
             'delta_us': float(delta_us),
             'offset_us': float(offset_us),
-            'offset_src': offset_src,
+            'offset_src': offset_src.value,
             'sound_velocity': float(c),
             'sound_velocity_src': c_src,
             'telemetry': telem,
@@ -455,7 +454,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 "not received yet); report has null position.", throttle_duration_sec=5.0)
         self.get_logger().info(
             f"[{self.unit_name}] beacon '{beacon_label}' delta={delta_us} us, "
-            f"offset={offset_us:.0f} us ({offset_src}), c={c:.1f} m/s ({c_src}) "
+            f"offset={offset_us:.0f} us ({offset_src.value}), c={c:.1f} m/s ({c_src}) "
             f"-> range={rng:.2f} m")
         self.pending = None
 
@@ -482,55 +481,40 @@ class SurfaceUnitNode(WireSafeSerialNode):
             pubs[beacon_label] = pub
         return pub
 
-    def _resolve_offset(self, modem_id, delta_us, c, telemetry):
-        """Return (offset_us, source) for this modem pair.
+    def _resolve_offset(
+        self,
+        modem_id: str,
+        delta_us: int,
+        c: float,
+        telemetry: dict,
+    ) -> tuple[float, OffsetSource]:
+        """Feed this delta to the calibrator if the beacon seeded its GPS, then return its offset.
 
-        When the beacon seeds its GPS (telemetry carries ``position``) and we
-        know our own position, derive a per-sample offset from the true slant
-        range and fold it into a running median. Lock after ``calib_min_samples``
-        and stick to it; otherwise fall back to the configured offset.
+        The true range is the slant from our antenna to the beacon's seeded
+        position at its reported depth (0 if it sent none).
         """
-        entry = self._calib.get(modem_id)
         beacon_pos = telemetry.get('position')
         if (self.auto_calibrate and beacon_pos is not None
                 and self.unit_position is not None and c > 0.0):
             depth = telemetry.get('depth') or 0.0
-            horizontal = geodesic_m(*self.unit_position, *beacon_pos)
-            slant = math.hypot(horizontal, depth)
-            sample = float(delta_us) - (slant / c) * 1e6
-            if entry is None:
-                entry = {'samples': [], 'offset': None, 'locked': False}
-                self._calib[modem_id] = entry
-            if not entry['locked']:
-                entry['samples'].append(sample)
-                if len(entry['samples']) > self.calib_window:
-                    entry['samples'] = entry['samples'][-self.calib_window:]
-                entry['offset'] = self._median(entry['samples'])
-                if len(entry['samples']) >= self.calib_min_samples:
-                    entry['locked'] = True
-                    self.get_logger().info(
-                        f"Auto-calibrated offset for pair (self {self.own_modem_id} "
-                        f"<-> beacon {modem_id}): {entry['offset']:.0f} us from "
-                        f"{len(entry['samples'])} seeded samples "
-                        f"(configured was {self._configured_offset_us:.0f} us). Locked.")
-                else:
-                    self.get_logger().info(
-                        f"Calibrating offset for beacon {modem_id}: "
-                        f"{len(entry['samples'])}/{self.calib_min_samples} samples, "
-                        f"provisional {entry['offset']:.0f} us "
-                        f"(true range {slant:.1f} m).", throttle_duration_sec=2.0)
-        if entry is not None and entry['offset'] is not None:
-            return entry['offset'], ('auto-locked' if entry['locked'] else 'auto-provisional')
-        return self._configured_offset_us, 'config'
-
-    @staticmethod
-    def _median(xs):
-        s = sorted(xs)
-        n = len(s)
-        if n == 0:
-            return 0.0
-        mid = n // 2
-        return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
+            slant = math.hypot(geodesic_m(*self.unit_position, *beacon_pos), depth)
+            cal = self.offset_calibrator
+            locked_now = cal.add_sample(modem_id, delta_us, slant, c)
+            offset_us, _ = cal.offset_for(modem_id)
+            count = cal.sample_count(modem_id)
+            if locked_now:
+                self.get_logger().info(
+                    f"Auto-calibrated offset for pair (self {self.own_modem_id} "
+                    f"<-> beacon {modem_id}): {offset_us:.0f} us from "
+                    f"{count} seeded samples "
+                    f"(configured was {cal.configured_offset_us:.0f} us). Locked.")
+            elif count < cal.min_samples:
+                self.get_logger().info(
+                    f"Calibrating offset for beacon {modem_id}: "
+                    f"{count}/{cal.min_samples} samples, "
+                    f"provisional {offset_us:.0f} us "
+                    f"(true range {slant:.1f} m).", throttle_duration_sec=2.0)
+        return self.offset_calibrator.offset_for(modem_id)
 
     def to_wire_mode(self):
         # Stop the MQTT loop alongside the Teensy reset.

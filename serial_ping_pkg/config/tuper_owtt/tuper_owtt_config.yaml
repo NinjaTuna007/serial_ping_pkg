@@ -37,7 +37,6 @@ owtt:
   # Locks after calib_min_samples; same idea as owtt_beacon surface_unit.
   auto_calibrate: true
   calib_min_samples: 5
-  calib_window: 20
   # Sound speed (m/s) until a std_msgs/Float64 arrives on smarc/sound_velocity.
   default_sound_velocity: 1500.0
 

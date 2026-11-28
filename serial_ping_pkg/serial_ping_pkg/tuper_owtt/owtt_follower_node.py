@@ -51,6 +51,7 @@ from rclpy.duration import Duration
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import geodesic_m, offset_latlon
+from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
@@ -85,7 +86,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         # offset = delta_us - range / c * 1e6. Locks after min_samples.
         self.declare_parameter('owtt.auto_calibrate', owtt_cfg.get('auto_calibrate', True))
         self.declare_parameter('owtt.calib_min_samples', owtt_cfg.get('calib_min_samples', 5))
-        self.declare_parameter('owtt.calib_window', owtt_cfg.get('calib_window', 20))
 
         # Modem ids must tolerate however ros2 launch coerced the override
         # (str '069', int 69, or float 69.0). Declare them dynamically typed and
@@ -117,13 +117,14 @@ class OwttFollowerNode(WireSafeSerialNode):
         self._ignore_pps_retry_timer = None
 
         self.delta_prefix = self.get_parameter('owtt.delta_prefix').get_parameter_value().string_value
-        self.offset_us = self.get_parameter('owtt.offset_us').get_parameter_value().double_value
         self.max_range_m = self.get_parameter('owtt.max_range_m').get_parameter_value().double_value
         self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
-        self.calib_min_samples = self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value
-        self.calib_window = self.get_parameter('owtt.calib_window').get_parameter_value().integer_value
-        self._configured_offset_us = self.offset_us
-        self._calib = {}  # modem_id -> {samples, offset, locked}
+        # Per-leader offset: owtt.offset_us until GPS truth has given
+        # calib_min_samples true ranges for that leader's modem.
+        self.offset_calibrator = OffsetCalibrator(
+            configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
+            min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
+        )
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
         self.leader_gps_msg_type = self.get_parameter('follower.leader_gps_msg_type').get_parameter_value().string_value
         self.base_frame = self.get_parameter('follower.base_frame').get_parameter_value().string_value
@@ -195,13 +196,13 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         self._ready = True
         cal_msg = (
-            f"auto-cal ON (lock after {self.calib_min_samples} samples/leader)"
+            f"auto-cal ON (lock after {self.offset_calibrator.min_samples} samples/leader)"
             if self.auto_calibrate else "auto-cal OFF (fixed offset_us)"
         )
         self.get_logger().info(
             f"OWTT follower initialised (receiver mode); leaders are opened "
             f"as owtt/m<modem_id>/ when heard; {cal_msg}, "
-            f"configured offset_us={self._configured_offset_us:.0f}.")
+            f"configured offset_us={self.offset_calibrator.configured_offset_us:.0f}.")
 
     # ------------------------------------------------------------------ helpers
 
@@ -316,55 +317,40 @@ class OwttFollowerNode(WireSafeSerialNode):
         dE, dN = offset
         return offset_latlon(lat, lon, dE, dN)
 
-    def _resolve_offset(self, modem_id, delta_us, leader_pos):
-        """Return (offset_us, source) for this leader modem pair.
+    def _resolve_offset(
+        self,
+        modem_id: str,
+        delta_us: int,
+        leader_pos: tuple[float, float] | None,
+    ) -> tuple[float, OffsetSource]:
+        """Feed this delta to the calibrator if both modem positions are known, then return its offset.
 
-        When auto-cal is on and both ends have GPS, derive a per-sample offset
-        from the true modem-modem horizontal range and fold into a running
-        median. Lock after ``calib_min_samples``; otherwise fall back to
-        configured offset.
+        The true range is horizontal modem to modem: both ends are surface
+        robots, so there is no depth term.
         """
-        entry = self._calib.get(modem_id)
-        c = self.sound_velocity
         own_modem = self._own_modem_latlon()
+        c = self.sound_velocity
         if (self.auto_calibrate and leader_pos is not None
                 and own_modem is not None and c > 0.0):
             slant = geodesic_m(*own_modem, *leader_pos)
-            sample = float(delta_us) - (slant / c) * 1e6
-            if entry is None:
-                entry = {'samples': [], 'offset': None, 'locked': False}
-                self._calib[modem_id] = entry
-            if not entry['locked']:
-                entry['samples'].append(sample)
-                if len(entry['samples']) > self.calib_window:
-                    entry['samples'] = entry['samples'][-self.calib_window:]
-                entry['offset'] = self._median(entry['samples'])
-                name = self.robots.get(modem_id, {}).get('name', modem_id)
-                if len(entry['samples']) >= self.calib_min_samples:
-                    entry['locked'] = True
-                    self.get_logger().info(
-                        f"Auto-calibrated offset for pair (self {self.own_modem_id} "
-                        f"<-> {name}/{modem_id}): {entry['offset']:.0f} us from "
-                        f"{len(entry['samples'])} modem-modem GPS-truth samples "
-                        f"(configured was {self._configured_offset_us:.0f} us). Locked.")
-                else:
-                    self.get_logger().info(
-                        f"Calibrating offset for {name}/{modem_id}: "
-                        f"{len(entry['samples'])}/{self.calib_min_samples} samples, "
-                        f"provisional {entry['offset']:.0f} us "
-                        f"(true modem range {slant:.1f} m).", throttle_duration_sec=2.0)
-        if entry is not None and entry['offset'] is not None:
-            return entry['offset'], ('auto-locked' if entry['locked'] else 'auto-provisional')
-        return self._configured_offset_us, 'config'
-
-    @staticmethod
-    def _median(xs):
-        s = sorted(xs)
-        n = len(s)
-        if n == 0:
-            return 0.0
-        mid = n // 2
-        return s[mid] if n % 2 else 0.5 * (s[mid - 1] + s[mid])
+            cal = self.offset_calibrator
+            locked_now = cal.add_sample(modem_id, delta_us, slant, c)
+            offset_us, _ = cal.offset_for(modem_id)
+            count = cal.sample_count(modem_id)
+            name = self.robots.get(modem_id, {}).get('name', modem_id)
+            if locked_now:
+                self.get_logger().info(
+                    f"Auto-calibrated offset for pair (self {self.own_modem_id} "
+                    f"<-> {name}/{modem_id}): {offset_us:.0f} us from "
+                    f"{count} modem-modem GPS-truth samples "
+                    f"(configured was {cal.configured_offset_us:.0f} us). Locked.")
+            elif count < cal.min_samples:
+                self.get_logger().info(
+                    f"Calibrating offset for {name}/{modem_id}: "
+                    f"{count}/{cal.min_samples} samples, "
+                    f"provisional {offset_us:.0f} us "
+                    f"(true modem range {slant:.1f} m).", throttle_duration_sec=2.0)
+        return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------------------ runtime
 
@@ -564,7 +550,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         if not (0.0 < rng <= self.max_range_m):
             self.get_logger().warn(
                 f"[{robot['name']}] dropping unphysical range {rng:.3f} m "
-                f"(delta={delta_us} us, offset={offset_us:.0f} us [{offset_src}]) "
+                f"(delta={delta_us} us, offset={offset_us:.0f} us [{offset_src.value}]) "
                 f"— timing transient on TX or RX stick.")
             return
         msg = Float32()
@@ -572,7 +558,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         robot['dist_pub'].publish(msg)
         self.get_logger().info(
             f"[{robot['name']}] delta={delta_us} us, offset={offset_us:.0f} us "
-            f"({offset_src}), c={self.sound_velocity} m/s -> range={rng:.3f} m")
+            f"({offset_src.value}), c={self.sound_velocity} m/s -> range={rng:.3f} m")
 
     def sound_velocity_callback(self, msg):
         self.sound_velocity = float(msg.data)

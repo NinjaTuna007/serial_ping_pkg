@@ -32,7 +32,6 @@ owtt:
   max_range_m: 0.0              # drop ranges above this (0 = no upper cap)
   auto_calibrate: true          # learn offset_us per modem pair from the beacon's seeded GPS
   calib_min_samples: 5          # seeded samples to lock the auto offset (needs position_seed_count >= this)
-  calib_window: 20              # rolling sample window for the running median
   default_sound_velocity: 1500.0   # m/s until smarc/sound_velocity or the beacon's svs arrives
 
 # The beacon being tracked / transmitted.

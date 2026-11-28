@@ -65,6 +65,7 @@ import random
 import time
 
 from serial_ping_pkg.common.geo import offset_latlon
+from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
 def beacon_enu(phase, args):
@@ -351,7 +352,7 @@ def main(argv=None):
                     'offset_us': args.offset_us,
                     # Fake ranges come straight from geometry, i.e. as if the unit
                     # had already auto-calibrated its per-pair offset.
-                    'offset_src': 'auto-locked',
+                    'offset_src': OffsetSource.AUTO_LOCKED.value,
                     'sound_velocity': round(svs, 1),
                     'sound_velocity_src': 'beacon',
                     'telemetry': telemetry,
