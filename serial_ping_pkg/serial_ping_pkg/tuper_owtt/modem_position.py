@@ -8,8 +8,9 @@ and the vehicle's orientation, as tf has them.
 
 
 from geometry_msgs.msg import PointStamped
-from rclpy.impl.rcutils_logger import RcutilsLogger
 from smarc_georef_cpp import GeorefUtils, TransformException
+
+from serial_ping_pkg.common.node_logger import NodeLogger
 
 # Seconds between repeats of the "no modem position yet" warning.
 _WARN_PERIOD_S = 5.0
@@ -18,7 +19,7 @@ _WARN_PERIOD_S = 5.0
 def modem_latlon(
     georef: GeorefUtils,
     frame: str,
-    logger: RcutilsLogger,
+    logger: NodeLogger,
     what_skipped: str,
 ) -> tuple[float, float] | None:
     """Return the (lat, lon) of ``frame``'s origin, or None until tf has it.

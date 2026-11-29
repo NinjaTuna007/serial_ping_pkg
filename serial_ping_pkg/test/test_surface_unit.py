@@ -11,6 +11,8 @@ from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
 from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
 
+from recording_logger import RecordingLogger
+
 C_MPS = 1500.0
 CONFIGURED_US = 79500.0
 TRUE_OFFSET_US = 78000.0
@@ -22,26 +24,7 @@ DELTA_US = TRUE_OFFSET_US + 500.0 / C_MPS * 1e6
 OFFSET_TOL_US = 20.0
 
 
-class _Log:
-    """Stands in for the node's logger; keeps what was said, by level, and takes rclpy's throttle keyword."""
-
-    def __init__(self) -> None:
-        """Start with nothing said."""
-        self.lines: list[tuple[str, str]] = []
-
-    def __getattr__(self, level: str):
-        """debug / info / warn / error all record (level, message); throttle_duration_sec is ignored."""
-        def log(message: str, throttle_duration_sec: float = 0.0) -> None:
-            self.lines.append((level, message))
-        return log
-
-    def warned(self, text: str) -> bool:
-        """True when the last warning contains ``text``."""
-        warnings = [message for level, message in self.lines if level == 'warn']
-        return bool(warnings) and text in warnings[-1]
-
-
-def _unit(log: _Log, **overrides: object) -> SurfaceUnit:
+def _unit(log: RecordingLogger, **overrides: object) -> SurfaceUnit:
     """A unit at HERE for beacon 'lolo' on modem 101, locking the offset after 2 samples."""
     _by_name, by_modem = build_agent_tables({}, 'lolo', '101')
     config = dict(
@@ -62,7 +45,7 @@ def _telemetry(seeded: bool = True, depth: float = 0.0, svs: float | None = None
 
 def test_seeded_telemetry_calibrates_then_locks_the_offset() -> None:
     """Seeded beacon GPS: provisional on sample 1, locked on 2, then reused without seeding."""
-    log = _Log()
+    log = RecordingLogger()
     unit = _unit(log)
     assert unit.on_telemetry('101', _telemetry()) is not None
     report = unit.on_delta(DELTA_US, now=10.0)
@@ -72,7 +55,7 @@ def test_seeded_telemetry_calibrates_then_locks_the_offset() -> None:
     assert report.range_m == pytest.approx(500.0, abs=0.05)
     unit.on_telemetry('101', _telemetry())
     assert unit.on_delta(DELTA_US, now=11.0).offset_src is OffsetSource.AUTO_LOCKED
-    assert any('Locked.' in message for _, message in log.lines)
+    assert log.said('info', 'Locked.')
     unit.on_telemetry('101', _telemetry(seeded=False))
     unlocked = unit.on_delta(DELTA_US + 1000.0, now=12.0)
     assert unlocked.offset_src is OffsetSource.AUTO_LOCKED
@@ -81,7 +64,7 @@ def test_seeded_telemetry_calibrates_then_locks_the_offset() -> None:
 
 def test_calibration_uses_the_slant_range_through_the_beacon_depth() -> None:
     """500 m horizontal at 120 m deep is a 514.2 m true range."""
-    unit = _unit(_Log())
+    unit = _unit(RecordingLogger())
     unit.on_telemetry('101', _telemetry(depth=120.0))
     slant = (500.0 ** 2 + 120.0 ** 2) ** 0.5
     report = unit.on_delta(TRUE_OFFSET_US + slant / C_MPS * 1e6, now=10.0)
@@ -90,7 +73,7 @@ def test_calibration_uses_the_slant_range_through_the_beacon_depth() -> None:
 
 def test_without_seed_or_with_auto_cal_off_the_configured_offset_is_used() -> None:
     """No seeded position, or auto-cal off: the configured offset."""
-    for unit, seeded in ((_unit(_Log()), False), (_unit(_Log(), auto_calibrate=False), True)):
+    for unit, seeded in ((_unit(RecordingLogger()), False), (_unit(RecordingLogger(), auto_calibrate=False), True)):
         unit.on_telemetry('101', _telemetry(seeded=seeded))
         report = unit.on_delta(DELTA_US, now=10.0)
         assert (report.offset_us, report.offset_src) == (CONFIGURED_US, OffsetSource.CONFIG)
@@ -98,7 +81,7 @@ def test_without_seed_or_with_auto_cal_off_the_configured_offset_is_used() -> No
 
 def test_beacon_sound_velocity_wins_over_the_local_one() -> None:
     """svs in the telemetry is the sound velocity the range uses."""
-    unit = _unit(_Log(), auto_calibrate=False)
+    unit = _unit(RecordingLogger(), auto_calibrate=False)
     unit.on_telemetry('101', _telemetry(seeded=False, svs=1480.0))
     report = unit.on_delta(CONFIGURED_US + 1e6, now=10.0)
     assert report.sound_velocity_src is SoundVelocitySource.BEACON
@@ -107,25 +90,25 @@ def test_beacon_sound_velocity_wins_over_the_local_one() -> None:
 
 def test_delta_without_telemetry_and_out_of_band_ranges_give_no_report_and_say_why() -> None:
     """No telemetry before a delta, or a range out of the band: None, a logged reason, and the telemetry is used up."""
-    log = _Log()
+    log = RecordingLogger()
     unit = _unit(log, auto_calibrate=False)
     assert unit.on_delta(DELTA_US, now=10.0) is None
-    assert log.warned('no preceding telemetry')
+    assert 'no preceding telemetry' in log.messages('warn')[-1]
     unit.on_telemetry('101', _telemetry(seeded=False))
     assert unit.on_delta(CONFIGURED_US - 1000.0, now=11.0) is None
-    assert log.warned('offset is too large')
+    assert 'offset is too large' in log.messages('warn')[-1]
     assert unit.on_delta(DELTA_US, now=12.0) is None
-    assert log.warned('no preceding telemetry')
-    capped_log = _Log()
+    assert 'no preceding telemetry' in log.messages('warn')[-1]
+    capped_log = RecordingLogger()
     capped = _unit(capped_log, auto_calibrate=False, max_range_m=100.0)
     capped.on_telemetry('101', _telemetry(seeded=False))
     assert capped.on_delta(DELTA_US, now=10.0) is None
-    assert capped_log.warned('above owtt.max_range_m')
+    assert 'above owtt.max_range_m' in capped_log.messages('warn')[-1]
 
 
 def test_report_carries_the_unit_and_becomes_the_beacons_contact() -> None:
     """The report names this unit and its position; the contact is the beacon's entry."""
-    unit = _unit(_Log(), auto_calibrate=False)
+    unit = _unit(RecordingLogger(), auto_calibrate=False)
     unit.on_telemetry('101', _telemetry())
     report = unit.on_delta(DELTA_US, now=42.0)
     assert (report.surface_unit, report.beacon, report.beacon_modem_id, report.stamp) == (
@@ -137,18 +120,18 @@ def test_report_carries_the_unit_and_becomes_the_beacons_contact() -> None:
 
 def test_telemetry_from_another_modem_or_corrupt_is_dropped() -> None:
     """Only the beacon's modem is heard, and a frame that fails its CRC is no telemetry."""
-    log = _Log()
+    log = RecordingLogger()
     unit = _unit(log)
     assert unit.on_telemetry('055', _telemetry()) is None
     assert unit.on_telemetry('101', b'\x01\x02\x03\x04') is None
-    assert log.warned('CRC-8 / DCCL decode failed')
+    assert 'CRC-8 / DCCL decode failed' in log.messages('warn')[-1]
     assert unit.on_delta(DELTA_US, now=10.0) is None
-    assert log.warned('no preceding telemetry')
+    assert 'no preceding telemetry' in log.messages('warn')[-1]
 
 
 def test_commander_transmits_each_request_and_relays_one_ack() -> None:
     """Valid requests become frames to the beacon; its OK closes the request, and a repeat is ignored."""
-    unit = _unit(_Log())
+    unit = _unit(RecordingLogger())
     assert unit.on_command_request(BeaconCommandRequest('NOPE', 'z')) is None
     enough = unit.on_command_request(BeaconCommandRequest('ENOUGH', 'e1'))
     assert (enough.code, enough.dest, enough.sender, enough.seq) == (CommandCode.ENOUGH, 101, 67, 1)
@@ -163,14 +146,14 @@ def test_commander_transmits_each_request_and_relays_one_ack() -> None:
 
 def test_listener_relays_but_does_not_transmit() -> None:
     """A unit that is not the commander remembers the request and relays the OK, sending nothing."""
-    unit = _unit(_Log(), is_commander=False)
+    unit = _unit(RecordingLogger(), is_commander=False)
     assert unit.on_command_request(BeaconCommandRequest('START', 'r1')) is None
     assert unit.on_beacon_ok('101', now=1.0).request_id == 'r1'
 
 
 def test_commander_without_a_beacon_modem_says_why() -> None:
     """No beacon modem id: nothing to address, and an error says so."""
-    log = _Log()
+    log = RecordingLogger()
     unit = _unit(log, beacon_modem_id='', agents_by_modem={})
     assert unit.on_command_request(BeaconCommandRequest('START', 'r1')) is None
-    assert any(level == 'error' and 'Not transmitting START' in message for level, message in log.lines)
+    assert log.said('error', 'Not transmitting START')

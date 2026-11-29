@@ -7,9 +7,7 @@ per-pair offset calibration and the stick's acoustic contacts, and runs the
 MQTT command side: which requests to transmit to the beacon, and which ack
 to relay when its OK is heard.
 
-Times are seconds on the caller's clock. Messages go to ``logger``, any object
-with ``debug``/``info``/``warn``/``error(msg, **kw)`` that accepts rclpy's
-``throttle_duration_sec`` keyword (an rclpy logger fits).
+Times are seconds on the caller's clock. Messages go to a ``NodeLogger``.
 """
 
 import math
@@ -17,6 +15,7 @@ from dataclasses import dataclass
 
 from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, parse_command
 from serial_ping_pkg.common.geo import geodesic_m
+from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource, make_contact
@@ -87,7 +86,7 @@ class SurfaceUnit:
         offset_calibrator: OffsetCalibrator,
         sound_velocity: float,
         is_commander: bool,
-        logger: object,
+        logger: NodeLogger,
     ) -> None:
         """Configure from the node's parameters; ``beacon_modem_id`` '' accepts any modem."""
         self.unit_name = unit_name

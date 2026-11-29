@@ -7,8 +7,7 @@ holds the one request in flight and decides, from the times it is given,
 whether to send it (again) and how long to wait; the node does the sending,
 the waiting (woken early by an ack) and the replies.
 
-Times are seconds on the caller's one clock. Messages go to ``logger``, any
-object with ``info(msg, **kw)``.
+Times are seconds on the caller's one clock. Messages go to a ``NodeLogger``.
 
 Not thread-safe: acks usually arrive on another thread (MQTT) than the one
 that starts, sends and finishes, so callers serialise every call, e.g. with
@@ -17,6 +16,7 @@ one lock that is not held while waiting.
 
 from dataclasses import dataclass
 
+from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.owtt_beacon.command_channel import ACK_STATUS_OK, BeaconCommandAck, BeaconCommandRequest
 
 
@@ -32,7 +32,7 @@ class _InFlight:
 class BeaconCommander:
     """One command in flight: when to send it again, when to give up, which ack closes it."""
 
-    def __init__(self, beacon_name: str, timeout_s: float, repeat_s: float, logger: object) -> None:
+    def __init__(self, beacon_name: str, timeout_s: float, repeat_s: float, logger: NodeLogger) -> None:
         """Send to ``beacon_name``'s units every ``repeat_s`` until acked or ``timeout_s`` has passed."""
         self.beacon_name = beacon_name
         self.timeout_s = timeout_s

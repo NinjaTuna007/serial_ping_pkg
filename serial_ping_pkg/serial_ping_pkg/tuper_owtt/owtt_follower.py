@@ -8,8 +8,7 @@ byte for byte is frozen, and both its position and range are held back),
 turns a delta into a range through the per-pair offset, and runs the
 holdover experiment's ``$ZIGNOREPPSAFTER`` exchange.
 
-Messages go to ``logger``, any object with ``debug``/``info``/``warn(msg, **kw)``
-that accepts rclpy's ``throttle_duration_sec`` keyword.
+Messages go to a ``NodeLogger``.
 """
 
 from collections.abc import Callable
@@ -17,6 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from serial_ping_pkg.common.geo import geodesic_m
+from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
@@ -65,7 +65,7 @@ class OwttFollower:
         offset_calibrator: OffsetCalibrator,
         sound_velocity: float,
         ignore_pps_after_s: int,
-        logger: object,
+        logger: NodeLogger,
     ) -> None:
         """Configure from the node's parameters; ``ignore_pps_after_s`` 0 turns the experiment off."""
         self.own_modem_id = own_modem_id

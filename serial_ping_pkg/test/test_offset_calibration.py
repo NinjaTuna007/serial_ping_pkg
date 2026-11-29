@@ -4,6 +4,8 @@ import pytest
 
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
 
+from recording_logger import RecordingLogger
+
 C_MPS = 1500.0
 CONFIGURED_US = 79500.0
 
@@ -78,32 +80,20 @@ def test_source_values_are_the_wire_strings() -> None:
     assert [s.value for s in OffsetSource] == ['config', 'auto-provisional', 'auto-locked']
 
 
-class _Log:
-    """Stands in for a node's logger: keeps info lines, takes rclpy's throttle keyword."""
-
-    def __init__(self) -> None:
-        """Start with nothing said."""
-        self.lines: list[str] = []
-
-    def info(self, message: str, throttle_duration_sec: float = 0.0) -> None:
-        """Keep an info line."""
-        self.lines.append(message)
-
-
 def test_calibrated_offset_logs_provisional_then_the_lock_once() -> None:
     """Sample 1 is provisional and says so; sample 2 locks and says so; later samples say nothing."""
     cal = OffsetCalibrator(CONFIGURED_US, min_samples=2)
-    log = _Log()
+    log = RecordingLogger()
 
     def sample(true_offset_us: float) -> tuple[float, OffsetSource]:
         return calibrated_offset_us(cal, log, 'leader 007', '003', '007',
                                     _delta_us(true_offset_us, 300.0), 300.0, C_MPS)
 
     assert sample(78000.0) == (pytest.approx(78000.0), OffsetSource.AUTO_PROVISIONAL)
-    assert log.lines == ['Calibrating offset for leader 007: 1/2 samples, provisional 78000 us '
+    assert log.messages() == ['Calibrating offset for leader 007: 1/2 samples, provisional 78000 us '
                          '(true range 300.0 m).']
     assert sample(78200.0) == (pytest.approx(78100.0), OffsetSource.AUTO_LOCKED)
-    assert log.lines[-1] == ('Auto-calibrated offset for pair (self 003 <-> leader 007): 78100 us '
+    assert log.messages()[-1] == ('Auto-calibrated offset for pair (self 003 <-> leader 007): 78100 us '
                              'from 2 GPS-truth samples (configured was 79500 us). Locked.')
     assert sample(90000.0) == (pytest.approx(78100.0), OffsetSource.AUTO_LOCKED)
-    assert len(log.lines) == 2
+    assert len(log.messages()) == 2

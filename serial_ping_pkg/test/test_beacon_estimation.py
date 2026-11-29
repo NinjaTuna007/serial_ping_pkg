@@ -18,23 +18,9 @@ from serial_ping_pkg.owtt_beacon.multilateration import (
 )
 from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
 
+from recording_logger import RecordingLogger
+
 ORIGIN = (58.8, 17.6)
-
-
-class _Log:
-    """Stands in for the node's logger; keeps what was said."""
-
-    def __init__(self) -> None:
-        """Start with nothing said."""
-        self.lines: list[str] = []
-
-    def info(self, message: str, **_kwargs: object) -> None:
-        """Keep an info line."""
-        self.lines.append(message)
-
-    def warn(self, message: str, **_kwargs: object) -> None:
-        """Keep a warning."""
-        self.lines.append(message)
 
 
 def _at(east_m: float, north_m: float) -> tuple[float, float]:
@@ -344,7 +330,7 @@ def _report(unit: str, unit_at: tuple[float, float], range_m: float, stamp: floa
         sound_velocity_src=SoundVelocitySource.LOCAL, telemetry=telemetry or {})
 
 
-def _locator(log: _Log, **overrides: object) -> BeaconLocator:
+def _locator(log: RecordingLogger, **overrides: object) -> BeaconLocator:
     """A locator on the node defaults, but the EKF tuning of ``_ekf`` and a 5 s skew limit."""
     config = dict(
         range_std_m=1.0, single_init_pos_std_m=20.0, process_accel_std_mps2=0.1, max_clock_skew_s=5.0)
@@ -355,7 +341,7 @@ def _locator(log: _Log, **overrides: object) -> BeaconLocator:
 def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None:
     """Slant ranges to a beacon 20 m down give its position, unique with three receivers."""
     beacon = _at(60.0, 40.0)
-    locator = _locator(_Log())
+    locator = _locator(RecordingLogger())
     for unit, east, north in (('a', 0.0, 0.0), ('b', 200.0, 0.0), ('c', 0.0, 200.0)):
         unit_at = _at(east, north)
         slant = math.hypot(geodesic_m(*unit_at, *beacon), 20.0)
@@ -368,26 +354,26 @@ def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None
 
 def test_locator_falls_back_to_the_ekf_with_one_receiver() -> None:
     """One receiver and a configured start give a fix from the range-only EKF."""
-    log = _Log()
+    log = RecordingLogger()
     locator = _locator(log, initial_lat=ORIGIN[0], initial_lon=ORIGIN[1])
     locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
     fix = locator.estimate(now=100.5)
     assert fix is not None and fix.mirror is None and [r.surface_unit for r in fix.used] == ['a']
-    assert any('Range-only filter initialised' in line for line in log.lines)
+    assert any('Range-only filter initialised' in line for line in log.messages())
 
 
 def test_locator_without_a_start_position_has_no_single_receiver_fix() -> None:
     """One receiver, nothing to start from: no fix, and it says why."""
-    log = _Log()
+    log = RecordingLogger()
     locator = _locator(log)
     locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
     assert locator.estimate(now=100.5) is None
-    assert any('no known initial position' in line for line in log.lines)
+    assert any('no known initial position' in line for line in log.messages())
 
 
 def test_locator_drops_stale_reports_and_reset_forgets_everything() -> None:
     """A report older than the freshness window is not located; reset clears the store."""
-    locator = _locator(_Log())
+    locator = _locator(RecordingLogger())
     locator.add_report(_report('a', _at(0.0, 0.0), 10.0, 100.0), recv_time=100.0)
     assert len(locator.located(now=105.0)) == 1
     assert locator.located(now=111.0) == []
@@ -397,7 +383,7 @@ def test_locator_drops_stale_reports_and_reset_forgets_everything() -> None:
 
 def _single_receiver_steps(updates_per_range: int) -> list[tuple[float, float]]:
     """Fixes from two ranges to one receiver, each held fresh for ``updates_per_range`` estimates."""
-    locator = _locator(_Log(), initial_lat=ORIGIN[0], initial_lon=ORIGIN[1])
+    locator = _locator(RecordingLogger(), initial_lat=ORIGIN[0], initial_lon=ORIGIN[1])
     fixes = []
     for stamp, unit_at, range_m in ((100.0, _at(50.0, 0.0), 49.0), (104.0, _at(0.0, 50.0), 51.0)):
         locator.add_report(_report('a', unit_at, range_m, stamp), recv_time=stamp + 0.1)
@@ -421,7 +407,7 @@ def test_two_receiver_fix_held_fresh_is_one_tracker_update() -> None:
     beacon = _at(60.0, 40.0)
 
     def run(updates: int) -> list[tuple[float, float]]:
-        locator = _locator(_Log())
+        locator = _locator(RecordingLogger())
         fixes = []
         for epoch in range(4):
             stamp = 100.0 + 4.0 * epoch
@@ -447,7 +433,7 @@ def test_mirror_is_not_taken_when_a_receiver_drops() -> None:
 
     noise = random.Random(20261129)
     receivers = {'a': _at(0.0, 0.0), 'b': _at(400.0, 0.0), 'c': _at(150.0, 350.0)}
-    locator = _locator(_Log(), freshness_window_s=10.0)
+    locator = _locator(RecordingLogger(), freshness_window_s=10.0)
     for epoch in range(25):
         stamp = 1000.0 + 2.0 * epoch
         beacon = _at(150.0 + 1.4 * epoch, 120.0 + 0.8 * epoch)
@@ -461,11 +447,11 @@ def test_mirror_is_not_taken_when_a_receiver_drops() -> None:
 
 def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:
     """The unit's stamp is the measurement time unless it is too far from arrival or turned off."""
-    locator = _locator(_Log())
+    locator = _locator(RecordingLogger())
     report = _report('a', _at(0.0, 0.0), 10.0, 100.0)
     assert locator.measurement_time(report, 102.0) == 100.0
     assert locator.measurement_time(report, 110.0) == 110.0
-    arrival_only = _locator(_Log(), use_report_stamp=False)
+    arrival_only = _locator(RecordingLogger(), use_report_stamp=False)
     assert arrival_only.measurement_time(report, 102.0) == 102.0
 
 

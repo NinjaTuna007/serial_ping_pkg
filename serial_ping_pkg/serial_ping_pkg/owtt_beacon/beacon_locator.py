@@ -8,8 +8,7 @@ horizontal ranges with the beacon's depth before any geometry.
 
 Times are seconds on the caller's one clock: ``add_report`` gets the arrival
 time, and the report's own ``stamp`` replaces it when the two agree within
-``max_clock_skew_s``. Messages go to ``logger``, any object with
-``info(msg, **kw)`` and ``warn(msg, **kw)`` (an rclpy logger fits).
+``max_clock_skew_s``. Messages go to a ``NodeLogger``.
 """
 
 import math
@@ -17,6 +16,7 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m
+from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide, pair_solutions, pick_solution, refine
@@ -98,7 +98,7 @@ class BeaconFix:
 class BeaconLocator:
     """Range reports in, beacon fix out; owns the mirror tracker and the range-only EKF."""
 
-    def __init__(self, config: InferenceConfig, logger: object) -> None:
+    def __init__(self, config: InferenceConfig, logger: NodeLogger) -> None:
         """Build the tracker and the EKF from ``config``."""
         self.config = config
         initial = (config.initial_lat, config.initial_lon)

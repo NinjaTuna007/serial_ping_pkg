@@ -15,6 +15,8 @@ import statistics
 from dataclasses import dataclass, field
 from enum import Enum
 
+from serial_ping_pkg.common.node_logger import NodeLogger
+
 
 class OffsetSource(Enum):
     """Where an offset came from. The value is the ``offset_src`` string in the MQTT report."""
@@ -80,7 +82,7 @@ class OffsetCalibrator:
 
 def calibrated_offset_us(
     calibrator: OffsetCalibrator,
-    logger: object,
+    logger: NodeLogger,
     label: str,
     own_modem_id: str,
     modem_id: str,
@@ -92,8 +94,7 @@ def calibrated_offset_us(
 
     ``label`` names the far end in the log (e.g. "beacon 101", "leader 007").
     Logs the lock once, and the provisional offset while the pair is still
-    collecting; ``logger`` is any object with ``info(msg, **kw)`` that takes
-    rclpy's ``throttle_duration_sec`` keyword.
+    collecting.
     """
     locked_now = calibrator.add_sample(modem_id, delta_us, true_range_m, sound_velocity_mps)
     offset_us, source = calibrator.offset_for(modem_id)
