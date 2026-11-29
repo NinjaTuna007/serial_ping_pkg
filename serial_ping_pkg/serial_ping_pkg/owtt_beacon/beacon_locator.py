@@ -85,6 +85,9 @@ class BeaconLocator:
         self.logger = logger
         self._reports: dict[str, _HeardReport] = {}
         self._prev_estimate: tuple[float, float] | None = None
+        # The fix last made, and the (unit, meas_time) of every report in it.
+        self._last_fix: BeaconFix | None = None
+        self._last_measurements: frozenset[tuple[str, float]] = frozenset()
 
     def reset(self) -> None:
         """Forget reports, branches, the EKF and the last fix: the next estimate starts fresh."""
@@ -92,6 +95,8 @@ class BeaconLocator:
         self.tracker.reset()
         self.ekf.reset()
         self._prev_estimate = None
+        self._last_fix = None
+        self._last_measurements = frozenset()
 
     def add_report(self, report: RangeReport, recv_time: float) -> None:
         """Keep ``report`` as its unit's latest, timed by ``measurement_time``."""
@@ -119,26 +124,51 @@ class BeaconLocator:
             "unsynced -- using arrival time.", throttle_duration_sec=10.0)
         return recv
 
-    def located(self, now: float) -> list[_HeardReport]:
-        """Reports measured within the freshness window that carry the unit's own position."""
-        return [r for r in self._reports.values()
-                if (now - r.meas_time) <= self.freshness_window_s
-                and r.unit_lat is not None
-                and r.unit_lon is not None]
+    def located(self, now: float) -> list[RangeReport]:
+        """Reports measured within the freshness window that carry the unit's own position.
 
-    def estimate(self, located: list[_HeardReport]) -> BeaconFix | None:
-        """A fix from ``located`` (see ``located``), or None when there is none to make."""
-        fresh = [r for r in located if r.range_m is not None]
-        need = max(2, self.min_units)
-        if len(fresh) < need:
-            # Not enough to triangulate. One receiver can still track through
-            # the range-only EKF (known start + vehicle model).
-            if len(fresh) == 1 and self.single_receiver:
-                return self._estimate_single(fresh[0])
+        Newest measurement first; reports measured at the same time keep the
+        order they first arrived in.
+        """
+        # sorted is stable (also reversed), so equal times keep arrival order.
+        return sorted(self._located(now), key=attrgetter('meas_time'), reverse=True)
+
+    def estimate(self, now: float) -> BeaconFix | None:
+        """A fix from the reports ``located`` at ``now``, or None when there is none to make."""
+        fresh = [r for r in self._located(now) if r.range_m is not None]
+        # The caller asks more often than reports arrive, and a report stays
+        # fresh for the whole window. Folding the same range into the tracker
+        # or the EKF again would count one measurement once per call (at a
+        # 1 ms dt), so with nothing new the last fix stands.
+        # Only when this many reports could make a fix at all: too few still
+        # answer None, as they would without the shortcut.
+        measurements = frozenset((r.surface_unit, r.meas_time) for r in fresh)
+        if (self._can_estimate(len(fresh)) and self._last_fix is not None
+                and measurements <= self._last_measurements):
+            return self._last_fix
+        fix = self._estimate_from(fresh)
+        if fix is not None:
+            self._last_fix, self._last_measurements = fix, measurements
+        return fix
+
+    def _can_estimate(self, count: int) -> bool:
+        """True when ``count`` fresh reports can make a fix: enough to triangulate, or one for the EKF."""
+        return count >= self._units_to_triangulate() or (count == 1 and self.single_receiver)
+
+    def _units_to_triangulate(self) -> int:
+        # Two circles are the least that intersect, whatever min_units says.
+        return max(2, self.min_units)
+
+    def _estimate_from(self, fresh: list[_HeardReport]) -> BeaconFix | None:
+        if not self._can_estimate(len(fresh)):
             self.logger.info(
-                f"Need >={need} fresh surface-unit reports to triangulate; "
+                f"Need >={self._units_to_triangulate()} fresh surface-unit reports to triangulate; "
                 f"have {len(fresh)}.", throttle_duration_sec=5.0)
             return None
+        if len(fresh) < self._units_to_triangulate():
+            # Too few to triangulate: one receiver tracks through the
+            # range-only EKF (known start + vehicle model).
+            return self._estimate_single(fresh[0])
 
         sols = self._triangulate(fresh)
         if not sols:
@@ -160,6 +190,13 @@ class BeaconLocator:
         if self.single_receiver:
             self.ekf.snap_to(primary, epoch)
         return BeaconFix(latlon=primary, mirror=mirror, velocity=velocity, epoch=epoch, used=fresh)
+
+    def _located(self, now: float) -> list[_HeardReport]:
+        # In arrival order: the receiver pair and candidate order follow it.
+        return [r for r in self._reports.values()
+                if (now - r.meas_time) <= self.freshness_window_s
+                and r.unit_lat is not None
+                and r.unit_lon is not None]
 
     def _pick_memoryless(
         self,

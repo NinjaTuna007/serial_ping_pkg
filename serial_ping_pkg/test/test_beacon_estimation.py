@@ -176,7 +176,7 @@ def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None
         unit_at = _at(east, north)
         slant = math.hypot(geodesic_m(*unit_at, *beacon), 20.0)
         locator.add_report(_report(unit, unit_at, slant, 100.0, {'depth': 20.0}), recv_time=100.2)
-    fix = locator.estimate(locator.located(now=101.0))
+    fix = locator.estimate(now=101.0)
     assert fix is not None and fix.mirror is None and len(fix.used) == 3
     assert geodesic_m(*fix.latlon, *beacon) < 0.05
     assert fix.epoch == 100.0
@@ -187,7 +187,7 @@ def test_locator_falls_back_to_the_ekf_with_one_receiver() -> None:
     log = _Log()
     locator = _locator(log, initial_latlon=_at(0.0, 0.0))
     locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
-    fix = locator.estimate(locator.located(now=100.5))
+    fix = locator.estimate(now=100.5)
     assert fix is not None and fix.mirror is None and [r.surface_unit for r in fix.used] == ['a']
     assert any('Range-only filter initialised' in line for line in log.lines)
 
@@ -197,7 +197,7 @@ def test_locator_without_a_start_position_has_no_single_receiver_fix() -> None:
     log = _Log()
     locator = _locator(log)
     locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
-    assert locator.estimate(locator.located(now=100.5)) is None
+    assert locator.estimate(now=100.5) is None
     assert any('no known initial position' in line for line in log.lines)
 
 
@@ -209,6 +209,47 @@ def test_locator_drops_stale_reports_and_reset_forgets_everything() -> None:
     assert locator.located(now=111.0) == []
     locator.reset()
     assert locator.located(now=100.0) == []
+
+
+def _single_receiver_steps(updates_per_range: int) -> list[tuple[float, float]]:
+    """Fixes from two ranges to one receiver, each held fresh for ``updates_per_range`` estimates."""
+    locator = _locator(_Log(), initial_latlon=_at(0.0, 0.0))
+    fixes = []
+    for stamp, unit_at, range_m in ((100.0, _at(50.0, 0.0), 49.0), (104.0, _at(0.0, 50.0), 51.0)):
+        locator.add_report(_report('a', unit_at, range_m, stamp), recv_time=stamp + 0.1)
+        for k in range(updates_per_range):
+            fix = locator.estimate(now=stamp + 0.5 + k)
+            fixes.append((fix.latlon, fix.velocity, fix.epoch))
+    return fixes[updates_per_range - 1::updates_per_range]
+
+
+def test_one_range_held_fresh_is_one_ekf_update() -> None:
+    """Estimating five times while one range stays fresh equals estimating once.
+
+    The second range then lands on the same state and covariance either way,
+    so its fix matches too: the first range was not counted five times.
+    """
+    assert _single_receiver_steps(5) == _single_receiver_steps(1)
+
+
+def test_two_receiver_fix_held_fresh_is_one_tracker_update() -> None:
+    """The tracker sees each pair of ranges once, however often the locator is asked."""
+    beacon = _at(60.0, 40.0)
+
+    def run(updates: int) -> list[tuple[float, float]]:
+        locator = _locator(_Log())
+        fixes = []
+        for epoch in range(4):
+            stamp = 100.0 + 4.0 * epoch
+            for unit, east, north in (('a', 0.0, 0.0), ('b', 200.0, 10.0 * epoch)):
+                unit_at = _at(east, north)
+                locator.add_report(_report(unit, unit_at, geodesic_m(*unit_at, *beacon), stamp), stamp + 0.1)
+            for k in range(updates):
+                fix = locator.estimate(now=stamp + 0.5 + k)
+            fixes.append((fix.latlon, fix.mirror, fix.velocity))
+        return fixes
+
+    assert run(4) == run(1)
 
 
 def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:

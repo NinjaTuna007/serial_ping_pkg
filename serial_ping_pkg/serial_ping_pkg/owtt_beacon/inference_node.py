@@ -33,7 +33,6 @@ import re
 import threading
 import uuid
 from dataclasses import dataclass
-from operator import attrgetter
 
 import rclpy
 from rclpy.node import Node
@@ -379,7 +378,7 @@ class InferenceNode(Node):
             # exists, so the receivers always show on the map.
             self._publish_receivers(located)
             self._publish_latest_telemetry(located)
-            fix = self.locator.estimate(located)
+            fix = self.locator.estimate(now)
             if fix is None:
                 return
             # The smooth publisher streams the primary estimate, gliding it
@@ -456,12 +455,11 @@ class InferenceNode(Node):
             token = '_' + token
         return token
 
-    def _publish_latest_telemetry(self, fresh):
-        """Republish the newest report's telemetry dict as JSON (Foxglove)."""
-        if not fresh:
+    def _publish_latest_telemetry(self, located):
+        """Republish the newest report's telemetry dict as JSON (Foxglove); ``located`` is newest first."""
+        if not located:
             return
-        latest = max(fresh, key=attrgetter('meas_time'))
-        telem = latest.telemetry
+        telem = located[0].telemetry
         msg = String()
         msg.data = json.dumps(telem)
         self.telemetry_pub.publish(msg)
