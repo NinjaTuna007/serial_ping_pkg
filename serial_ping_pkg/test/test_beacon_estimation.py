@@ -1,0 +1,233 @@
+"""Pure tests for the beacon estimation: multilateration, MirrorTracker, RangeOnlyEkf, BeaconLocator."""
+
+import math
+
+import pytest
+
+from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
+from serial_ping_pkg.common.offset_calibration import OffsetSource
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator
+from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
+from serial_ping_pkg.owtt_beacon.multilateration import circle_intersections, multilaterate
+from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
+
+ORIGIN = (58.8, 17.6)
+
+
+class _Log:
+    """Stands in for the node's logger; keeps what was said."""
+
+    def __init__(self) -> None:
+        """Start with nothing said."""
+        self.lines: list[str] = []
+
+    def info(self, message: str, **_kwargs: object) -> None:
+        """Keep an info line."""
+        self.lines.append(message)
+
+    def warn(self, message: str, **_kwargs: object) -> None:
+        """Keep a warning."""
+        self.lines.append(message)
+
+
+def _at(east_m: float, north_m: float) -> tuple[float, float]:
+    """(lat, lon) of a point east/north of ORIGIN."""
+    return offset_latlon(*ORIGIN, east_m, north_m)
+
+
+# ----------------------------------------------------------- multilateration
+
+def test_circle_intersections_two_points() -> None:
+    """Two overlapping circles intersect in two mirrored points."""
+    pts = circle_intersections((0.0, 0.0), 5.0, (8.0, 0.0), 5.0)
+    xs = sorted((round(x, 6), round(y, 6)) for x, y in pts)
+    assert xs == [(4.0, -3.0), (4.0, 3.0)]
+
+
+def test_circle_intersections_non_intersecting_fallback() -> None:
+    """Disjoint circles fall back to the radical foot, duplicated."""
+    pts = circle_intersections((0.0, 0.0), 1.0, (10.0, 0.0), 1.0)
+    assert pts == [(5.0, 0.0), (5.0, 0.0)]
+
+
+def test_circle_intersections_concentric_empty() -> None:
+    """Concentric circles return no intersection points."""
+    assert circle_intersections((0.0, 0.0), 5.0, (0.0, 0.0), 3.0) == []
+
+
+def test_multilaterate_recovers_known_point() -> None:
+    """Noise-free ranges to 3 anchors recover the true point."""
+    anchors = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+    true = (3.0, 4.0)
+    ranges = [math.hypot(a[0] - true[0], a[1] - true[1]) for a in anchors]
+    x, y = multilaterate(anchors, ranges, init=(0.0, 0.0))
+    assert x == pytest.approx(3.0, abs=1e-3)
+    assert y == pytest.approx(4.0, abs=1e-3)
+
+
+# -------------------------------------------------------------- MirrorTracker
+
+def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
+    """The mirror jumps 300 m each epoch; the still beacon wins even when listed second."""
+    beacon = _at(100.0, 100.0)
+    tracker = MirrorTracker(max_speed_mps=2.0)
+    for epoch in range(8):
+        ghost = _at(100.0 + (300.0 if epoch % 2 else -300.0), 100.0)
+        primary, mirror = tracker.track([ghost, beacon], now=float(epoch), reported=None)
+    assert geodesic_m(*primary, *beacon) < 1.0
+    assert mirror is not None and geodesic_m(*mirror, *beacon) > 100.0
+
+
+def test_tracker_takes_the_branch_nearest_a_reported_gps_at_once() -> None:
+    """One reported position decides the branch on the first epoch."""
+    beacon, ghost = _at(0.0, 50.0), _at(0.0, -50.0)
+    tracker = MirrorTracker(max_speed_mps=2.0)
+    primary, mirror = tracker.track([ghost, beacon], now=0.0, reported=_at(1.0, 49.0))
+    assert primary == beacon and mirror == ghost
+
+
+def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
+    """A candidate 100 m away after 1 s moves the branch 2 m, and its velocity is 2 m/s."""
+    tracker = MirrorTracker(max_speed_mps=2.0)
+    start = _at(0.0, 0.0)
+    tracker.track([start], now=0.0, reported=None)
+    primary, mirror = tracker.track([_at(100.0, 0.0)], now=1.0, reported=None)
+    assert geodesic_m(*primary, *start) == pytest.approx(2.0, abs=1e-6)
+    assert mirror is None
+    v_east, v_north = tracker.primary_velocity()
+    assert v_east == pytest.approx(2.0, abs=1e-6) and v_north == pytest.approx(0.0, abs=1e-6)
+
+
+def test_tracker_merges_branches_that_converge_and_resets() -> None:
+    """Branches closer than the merge distance become one; reset forgets them."""
+    tracker = MirrorTracker(max_speed_mps=2.0)
+    tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=0.0, reported=None)
+    _, mirror = tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=1.0, reported=None)
+    assert mirror is None
+    tracker.reset()
+    assert tracker.primary_velocity() == (0.0, 0.0)
+
+
+# --------------------------------------------------------------- RangeOnlyEkf
+
+def _ekf() -> RangeOnlyEkf:
+    return RangeOnlyEkf(range_std_m=1.0, init_pos_std_m=20.0, init_vel_std_mps=1.0,
+                        process_accel_std_mps2=0.1, max_speed_mps=2.0, max_dt_s=10.0)
+
+
+def test_ekf_step_before_start_raises() -> None:
+    """There is nothing to predict from until it is started."""
+    ekf = _ekf()
+    assert not ekf.started
+    with pytest.raises(RuntimeError):
+        ekf.step(_at(0.0, 0.0), 10.0, now=0.0)
+
+
+def test_ekf_converges_on_a_still_beacon_from_a_circling_receiver() -> None:
+    """Started 15 m off, exact ranges from a receiver circling it pull it in to under 1 m."""
+    beacon = _at(0.0, 0.0)
+    ekf = _ekf()
+    ekf.start(_at(10.0, -11.0), now=0.0)
+    for k in range(1, 61):
+        angle = 2.0 * math.pi * k / 20.0
+        receiver = _at(80.0 * math.cos(angle), 80.0 * math.sin(angle))
+        lat, lon, v_east, v_north = ekf.step(receiver, geodesic_m(*receiver, *beacon), now=float(k))
+        assert math.hypot(v_east, v_north) <= 2.0 + 1e-9
+    assert geodesic_m(lat, lon, *beacon) < 1.0
+
+
+def test_ekf_snap_to_starts_it_and_reset_stops_it() -> None:
+    """A multi-receiver fix starts the filter there; reset forgets it."""
+    ekf = _ekf()
+    ekf.snap_to(_at(5.0, 5.0), now=0.0)
+    assert ekf.started
+    lat, lon, _, _ = ekf.step(_at(5.0, 105.0), 100.0, now=1.0)
+    assert geodesic_m(lat, lon, *_at(5.0, 5.0)) < 1.0
+    ekf.reset()
+    assert not ekf.started
+
+
+# -------------------------------------------------------------- BeaconLocator
+
+def _report(unit: str, unit_at: tuple[float, float], range_m: float, stamp: float,
+            telemetry: dict | None = None) -> RangeReport:
+    return RangeReport(
+        surface_unit=unit, beacon='lolo', beacon_modem_id='007', stamp=stamp,
+        unit_lat=unit_at[0], unit_lon=unit_at[1], range_m=range_m, delta_us=1.0, offset_us=1.0,
+        offset_src=OffsetSource.CONFIG, sound_velocity=1500.0,
+        sound_velocity_src=SoundVelocitySource.LOCAL, telemetry=telemetry or {})
+
+
+def _locator(log: _Log, **overrides: object) -> BeaconLocator:
+    config = dict(
+        freshness_window_s=10.0, min_units=2, first_fix_side='north', assumed_depth_m=0.0,
+        motion_model=True, max_speed_mps=2.0, use_reported_position=True, single_receiver=True,
+        initial_latlon=None, use_report_stamp=True, max_clock_skew_s=5.0, ekf=_ekf(), logger=log)
+    config.update(overrides)
+    return BeaconLocator(**config)
+
+
+def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None:
+    """Slant ranges to a beacon 20 m down give its position, unique with three receivers."""
+    beacon = _at(60.0, 40.0)
+    locator = _locator(_Log())
+    for unit, east, north in (('a', 0.0, 0.0), ('b', 200.0, 0.0), ('c', 0.0, 200.0)):
+        unit_at = _at(east, north)
+        slant = math.hypot(geodesic_m(*unit_at, *beacon), 20.0)
+        locator.add_report(_report(unit, unit_at, slant, 100.0, {'depth': 20.0}), recv_time=100.2)
+    fix = locator.estimate(locator.located(now=101.0))
+    assert fix is not None and fix.mirror is None and len(fix.used) == 3
+    assert geodesic_m(*fix.latlon, *beacon) < 0.05
+    assert fix.epoch == 100.0
+
+
+def test_locator_falls_back_to_the_ekf_with_one_receiver() -> None:
+    """One receiver and a configured start give a fix from the range-only EKF."""
+    log = _Log()
+    locator = _locator(log, initial_latlon=_at(0.0, 0.0))
+    locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
+    fix = locator.estimate(locator.located(now=100.5))
+    assert fix is not None and fix.mirror is None and [r.surface_unit for r in fix.used] == ['a']
+    assert any('Range-only filter initialised' in line for line in log.lines)
+
+
+def test_locator_without_a_start_position_has_no_single_receiver_fix() -> None:
+    """One receiver, nothing to start from: no fix, and it says why."""
+    log = _Log()
+    locator = _locator(log)
+    locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
+    assert locator.estimate(locator.located(now=100.5)) is None
+    assert any('no known initial position' in line for line in log.lines)
+
+
+def test_locator_drops_stale_reports_and_reset_forgets_everything() -> None:
+    """A report older than the freshness window is not located; reset clears the store."""
+    locator = _locator(_Log())
+    locator.add_report(_report('a', _at(0.0, 0.0), 10.0, 100.0), recv_time=100.0)
+    assert len(locator.located(now=105.0)) == 1
+    assert locator.located(now=111.0) == []
+    locator.reset()
+    assert locator.located(now=100.0) == []
+
+
+def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:
+    """The unit's stamp is the measurement time unless it is too far from arrival or turned off."""
+    locator = _locator(_Log())
+    report = _report('a', _at(0.0, 0.0), 10.0, 100.0)
+    assert locator.measurement_time(report, 102.0) == 100.0
+    assert locator.measurement_time(report, 110.0) == 110.0
+    locator.use_report_stamp = False
+    assert locator.measurement_time(report, 102.0) == 102.0
+
+
+def test_unknown_first_fix_side_is_rejected() -> None:
+    """A misspelt inference.first_fix_prefer fails at start, not silently as north."""
+    with pytest.raises(ValueError, match='first_fix_prefer'):
+        _locator(_Log(), first_fix_side='up')
+
+
+def test_enu_helper_sanity() -> None:
+    """_at places points where enu_from_latlon says they are (guards the fixtures above)."""
+    east, north = enu_from_latlon(*ORIGIN, *_at(12.0, -7.0))
+    assert east == pytest.approx(12.0, abs=1e-6) and north == pytest.approx(-7.0, abs=1e-6)

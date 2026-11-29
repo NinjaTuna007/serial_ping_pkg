@@ -4,10 +4,10 @@ Two layers:
 
 * ``beacon_telemetry``: DCCL ``BeaconTelemetry`` plus CRC-8. Tests need
   ``python3-dccl4`` (user prefix ``~/.local/opt/dccl4`` is fine).
-* ``inference_node`` geometry helpers; import-guarded for ROS/MQTT.
+* ``inference_node`` helpers; import-guarded for ROS/MQTT. The estimation
+  itself is tested in ``test_beacon_estimation.py``.
 """
 
-import math
 import time
 
 import pytest
@@ -218,67 +218,10 @@ requires_inference = pytest.mark.skipif(
 
 
 @requires_inference
-def test_circle_intersections_two_points():
-    """Two overlapping circles intersect in two mirrored points."""
-    pts = inference.circle_intersections((0.0, 0.0), 5.0, (8.0, 0.0), 5.0)
-    xs = sorted((round(x, 6), round(y, 6)) for x, y in pts)
-    assert xs == [(4.0, -3.0), (4.0, 3.0)]
-
-
-@requires_inference
-def test_circle_intersections_non_intersecting_fallback():
-    """Disjoint circles fall back to the radical foot, duplicated."""
-    pts = inference.circle_intersections((0.0, 0.0), 1.0, (10.0, 0.0), 1.0)
-    assert pts == [(5.0, 0.0), (5.0, 0.0)]
-
-
-@requires_inference
-def test_circle_intersections_concentric_empty():
-    """Concentric circles return no intersection points."""
-    assert inference.circle_intersections((0.0, 0.0), 5.0, (0.0, 0.0), 3.0) == []
-
-
-@requires_inference
-def test_multilaterate_recovers_known_point():
-    """Noise-free ranges to 3 anchors recover the true point."""
-    anchors = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
-    true = (3.0, 4.0)
-    ranges = [math.hypot(a[0] - true[0], a[1] - true[1]) for a in anchors]
-    x, y = inference.multilaterate(anchors, ranges, init=(0.0, 0.0))
-    assert x == pytest.approx(3.0, abs=1e-3)
-    assert y == pytest.approx(4.0, abs=1e-3)
-
-
-@requires_inference
 def test_safe_token_sanitises_names():
     """Non-token characters become underscores; leading digit is prefixed."""
     assert inference.InferenceNode._safe_token('buoy-1') == 'buoy_1'
     assert inference.InferenceNode._safe_token('1buoy') == '_1buoy'
-
-
-@requires_inference
-def test_measurement_time_trusts_the_stamp_only_within_the_skew():
-    """The unit's stamp is the measurement time unless it is too far from arrival or turned off."""
-    from types import SimpleNamespace
-
-    from serial_ping_pkg.common.offset_calibration import OffsetSource
-    from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
-
-    class _Log:
-        def warn(self, *args, **kwargs):
-            return None
-
-    node = SimpleNamespace(use_report_stamp=True, max_clock_skew_s=5.0, get_logger=lambda: _Log())
-    report = RangeReport(
-        surface_unit='stick_2', beacon='lolo', beacon_modem_id='007', stamp=100.0,
-        unit_lat=58.8, unit_lon=17.6, range_m=40.0, delta_us=1.0, offset_us=1.0,
-        offset_src=OffsetSource.CONFIG, sound_velocity=1500.0, sound_velocity_src=SoundVelocitySource.LOCAL,
-        telemetry={})
-    measured = inference.InferenceNode._measurement_time
-    assert measured(node, report, 102.0) == 100.0
-    assert measured(node, report, 110.0) == 110.0
-    node.use_report_stamp = False
-    assert measured(node, report, 102.0) == 102.0
 
 
 # --------------------------------------------------------------------------- #

@@ -1,0 +1,150 @@
+"""Two-hypothesis tracker that resolves the two-receiver mirror over time. No ROS.
+
+Two circles meet in two points: the beacon and its mirror across the baseline
+joining the two receivers. As the receivers move the baseline turns, so the
+mirror jumps around while the beacon stays put or moves smoothly within its
+speed budget. Both branches are propagated with a constant-velocity model and
+scored by accumulated motion consistency; the ghost racks up large innovations
+and over-speed steps and loses. A beacon-reported GPS, when present, strongly
+favours the branch nearest it.
+
+Positions are (lat, lon); velocities are m/s east and north; times are seconds
+on whatever clock the caller uses, as long as it is one clock.
+"""
+
+import math
+from dataclasses import dataclass
+
+from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
+
+# Weight kept on a branch's past cost each epoch, so old evidence fades.
+_COST_DECAY = 0.6
+# Cost weight on the squared metres a step goes past the speed budget.
+_OVER_SPEED_WEIGHT = 4.0
+# Cost added to every branch but the one nearest a reported GPS: large enough
+# that one report decides the branch.
+_SEED_PENALTY = 1.0e4
+# Branches closer than this are one (>=3 receivers, or converged): keep the cheaper.
+_MERGE_DISTANCE_M = 3.0
+
+
+@dataclass
+class _Hypothesis:
+    """One branch: where it is, how it moves, and how badly it has fit so far."""
+
+    lat: float
+    lon: float
+    v_east_mps: float
+    v_north_mps: float
+    t: float             # s, when it was last updated
+    cost: float          # accumulated motion inconsistency, lower is better
+
+
+class MirrorTracker:
+    """Keeps up to two branches and says which is the beacon and which the mirror."""
+
+    def __init__(self, max_speed_mps: float) -> None:
+        """Track a beacon that moves no faster than ``max_speed_mps``."""
+        self.max_speed_mps = max_speed_mps
+        self._hyps: list[_Hypothesis] = []
+
+    def reset(self) -> None:
+        """Forget both branches; the next ``track`` starts fresh."""
+        self._hyps = []
+
+    def track(
+        self,
+        sols: list[tuple[float, float]],
+        now: float,
+        reported: tuple[float, float] | None,
+    ) -> tuple[tuple[float, float], tuple[float, float] | None]:
+        """Fold this epoch's 1-2 candidate fixes in; return (beacon, mirror or None).
+
+        The mirror is only returned when there are two candidates this epoch.
+        """
+        if not self._hyps:
+            self._hyps = [self._new_hyp(s, now) for s in sols]
+        else:
+            self._associate_and_update(sols, now)
+            # If we only had one hypothesis but now see two branches, spawn the
+            # second so both are tracked from here on.
+            if len(self._hyps) == 1 and len(sols) == 2:
+                far = max(sols, key=lambda s: geodesic_m(*s, self._hyps[0].lat, self._hyps[0].lon))
+                seed = self._new_hyp(far, now)
+                seed.cost = self._hyps[0].cost + 1.0
+                self._hyps.append(seed)
+
+        if reported is not None:
+            best = min(self._hyps, key=lambda h: geodesic_m(h.lat, h.lon, *reported))
+            for h in self._hyps:
+                if h is not best:
+                    h.cost += _SEED_PENALTY
+
+        # Collapse near-duplicate hypotheses (e.g. once >=3 receivers make the
+        # fix unique, or the branches converge).
+        if len(self._hyps) == 2 and geodesic_m(
+                self._hyps[0].lat,
+                self._hyps[0].lon,
+                self._hyps[1].lat,
+                self._hyps[1].lon) < _MERGE_DISTANCE_M:
+            self._hyps.sort(key=lambda h: h.cost)
+            self._hyps = self._hyps[:1]
+
+        self._hyps.sort(key=lambda h: h.cost)
+        primary = (self._hyps[0].lat, self._hyps[0].lon)
+        mirror = None
+        if len(self._hyps) > 1 and len(sols) == 2:
+            mirror = (self._hyps[1].lat, self._hyps[1].lon)
+        return primary, mirror
+
+    def primary_velocity(self) -> tuple[float, float]:
+        """East and north velocity (m/s) of the winning branch; (0, 0) before any."""
+        if not self._hyps:
+            return 0.0, 0.0
+        return self._hyps[0].v_east_mps, self._hyps[0].v_north_mps
+
+    @staticmethod
+    def _new_hyp(latlon: tuple[float, float], now: float) -> _Hypothesis:
+        return _Hypothesis(lat=latlon[0], lon=latlon[1], v_east_mps=0.0, v_north_mps=0.0, t=now, cost=0.0)
+
+    def _associate_and_update(self, sols: list[tuple[float, float]], now: float) -> None:
+        # Pair branches with candidates by the cheapest total distance from
+        # where each branch predicts itself to be.
+        preds = [self._predict(h, now) for h in self._hyps]
+        if len(self._hyps) == 2 and len(sols) == 2:
+            ident = geodesic_m(*preds[0], *sols[0]) + geodesic_m(*preds[1], *sols[1])
+            swap = geodesic_m(*preds[0], *sols[1]) + geodesic_m(*preds[1], *sols[0])
+            pairs = [(0, 0), (1, 1)] if ident <= swap else [(0, 1), (1, 0)]
+        else:
+            pairs = [(i, min(range(len(sols)), key=lambda j: geodesic_m(*preds[i], *sols[j])))
+                     for i in range(len(self._hyps))]
+        for hi, sj in pairs:
+            self._update_hyp(self._hyps[hi], preds[hi], sols[sj], now)
+
+    def _update_hyp(
+        self,
+        h: _Hypothesis,
+        pred: tuple[float, float],
+        cand: tuple[float, float],
+        now: float,
+    ) -> None:
+        dt = max(1e-3, now - h.t)
+        innov = geodesic_m(*pred, *cand)
+        step = geodesic_m(h.lat, h.lon, *cand)
+        over = max(0.0, step - self.max_speed_mps * dt)
+        h.cost = _COST_DECAY * h.cost + innov * innov + _OVER_SPEED_WEIGHT * over * over
+        # Move toward the candidate, clamped to the max-speed step.
+        ce, cn = enu_from_latlon(h.lat, h.lon, *cand)
+        dist = math.hypot(ce, cn)
+        max_dist = self.max_speed_mps * dt
+        if dist > max_dist and dist > 0.0:
+            scale = max_dist / dist
+            ce, cn = ce * scale, cn * scale
+        new_lat, new_lon = offset_latlon(h.lat, h.lon, ce, cn)
+        h.v_east_mps, h.v_north_mps = ce / dt, cn / dt
+        h.lat, h.lon, h.t = new_lat, new_lon, now
+
+    @staticmethod
+    def _predict(h: _Hypothesis, now: float) -> tuple[float, float]:
+        dt = max(0.0, now - h.t)
+        return offset_latlon(h.lat, h.lon, h.v_east_mps * dt, h.v_north_mps * dt)

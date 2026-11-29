@@ -1,0 +1,268 @@
+"""Beacon position from the surface units' range reports. No ROS.
+
+Keeps the latest RangeReport per surface unit. Each estimate takes the fresh
+ones and either triangulates (two or more receivers: multilateration, the
+mirror tracker for the two-receiver ambiguity) or, with one receiver, runs
+the range-only EKF from a known start. Slant ranges are turned into
+horizontal ranges with the beacon's depth before any geometry.
+
+Times are seconds on the caller's one clock: ``add_report`` gets the arrival
+time, and the report's own ``stamp`` replaces it when the two agree within
+``max_clock_skew_s``. Messages go to ``logger``, any object with
+``info(msg, **kw)`` and ``warn(msg, **kw)`` (an rclpy logger fits).
+"""
+
+import math
+from dataclasses import dataclass, field
+from operator import attrgetter
+
+from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
+from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
+from serial_ping_pkg.owtt_beacon.multilateration import FIRST_FIX_SIDES, pair_solutions, pick_solution, refine
+from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
+
+# A slant range no longer than the beacon depth means the unit is overhead:
+# use this horizontal range instead of a square root of a negative number.
+_OVERHEAD_RANGE_M = 0.5
+# Two refined fixes closer than this (degrees) are the same fix (>=3 receivers).
+_SAME_FIX_DEG = 1e-7
+
+
+@dataclass
+class _HeardReport(RangeReport):
+    """A RangeReport as stored, with when it was measured on the caller's clock."""
+
+    meas_time: float = field(kw_only=True)
+
+
+@dataclass
+class BeaconFix:
+    """One estimate: where the beacon is, its mirror if ambiguous, and how it moves."""
+
+    latlon: tuple[float, float]
+    mirror: tuple[float, float] | None   # the other two-receiver branch, else None
+    velocity: tuple[float, float]        # m/s east, north; (0, 0) when not modelled
+    epoch: float                         # s, when the newest range in it was measured
+    used: list[RangeReport]              # the reports it was made from
+
+
+class BeaconLocator:
+    """Range reports in, beacon fix out; owns the mirror tracker and the range-only EKF."""
+
+    def __init__(
+        self,
+        *,
+        freshness_window_s: float,
+        min_units: int,
+        first_fix_side: str,
+        assumed_depth_m: float,
+        motion_model: bool,
+        max_speed_mps: float,
+        use_reported_position: bool,
+        single_receiver: bool,
+        initial_latlon: tuple[float, float] | None,
+        use_report_stamp: bool,
+        max_clock_skew_s: float,
+        ekf: RangeOnlyEkf,
+        logger: object,
+    ) -> None:
+        """Configure from the node's parameters. Raises ``ValueError`` on an unknown ``first_fix_side``."""
+        if first_fix_side not in FIRST_FIX_SIDES:
+            raise ValueError(f'first_fix_prefer {first_fix_side!r} is not one of {FIRST_FIX_SIDES}')
+        self.freshness_window_s = freshness_window_s
+        self.min_units = min_units
+        self.first_fix_side = first_fix_side
+        self.assumed_depth_m = assumed_depth_m
+        self.motion_model = motion_model
+        self.use_reported_position = use_reported_position
+        self.single_receiver = single_receiver
+        self.initial_latlon = initial_latlon
+        self.use_report_stamp = use_report_stamp
+        self.max_clock_skew_s = max_clock_skew_s
+        self.tracker = MirrorTracker(max_speed_mps)
+        self.ekf = ekf
+        self.logger = logger
+        self._reports: dict[str, _HeardReport] = {}
+        self._prev_estimate: tuple[float, float] | None = None
+
+    def reset(self) -> None:
+        """Forget reports, branches, the EKF and the last fix: the next estimate starts fresh."""
+        self._reports.clear()
+        self.tracker.reset()
+        self.ekf.reset()
+        self._prev_estimate = None
+
+    def add_report(self, report: RangeReport, recv_time: float) -> None:
+        """Keep ``report`` as its unit's latest, timed by ``measurement_time``."""
+        self._reports[report.surface_unit] = _HeardReport(
+            **vars(report), meas_time=self.measurement_time(report, recv_time))
+
+    def measurement_time(self, report: RangeReport, recv: float) -> float:
+        """When the range was measured, on the caller's clock.
+
+        The unit's ``stamp`` keeps transport delay out of the timing, unless it
+        is more than ``max_clock_skew_s`` from the arrival: then the sender's
+        clock is taken as unsynced and the arrival time is used.
+        """
+        if not self.use_report_stamp:
+            return recv
+        stamp = report.stamp
+        if not isinstance(stamp, (int, float)):
+            return recv
+        skew = recv - float(stamp)      # transport latency (+) plus clock offset
+        if -self.max_clock_skew_s <= skew <= self.max_clock_skew_s:
+            return float(stamp)
+        self.logger.warn(
+            f"Report from '{report.surface_unit}' has stamp {skew:.1f}s from arrival "
+            f"(> max_clock_skew_s {self.max_clock_skew_s:.0f}s); clock likely "
+            "unsynced -- using arrival time.", throttle_duration_sec=10.0)
+        return recv
+
+    def located(self, now: float) -> list[_HeardReport]:
+        """Reports measured within the freshness window that carry the unit's own position."""
+        return [r for r in self._reports.values()
+                if (now - r.meas_time) <= self.freshness_window_s
+                and r.unit_lat is not None
+                and r.unit_lon is not None]
+
+    def estimate(self, located: list[_HeardReport]) -> BeaconFix | None:
+        """A fix from ``located`` (see ``located``), or None when there is none to make."""
+        fresh = [r for r in located if r.range_m is not None]
+        need = max(2, self.min_units)
+        if len(fresh) < need:
+            # Not enough to triangulate. One receiver can still track through
+            # the range-only EKF (known start + vehicle model).
+            if len(fresh) == 1 and self.single_receiver:
+                return self._estimate_single(fresh[0])
+            self.logger.info(
+                f"Need >={need} fresh surface-unit reports to triangulate; "
+                f"have {len(fresh)}.", throttle_duration_sec=5.0)
+            return None
+
+        sols = self._triangulate(fresh)
+        if not sols:
+            return None
+        # Epoch of this fix = the freshest range in it, so the filter dt and
+        # the smooth extrapolation follow when ranges were taken, not when
+        # MQTT delivered them.
+        epoch = max(r.meas_time for r in fresh)
+        reported = self._reported_position(fresh) if self.use_reported_position else None
+        if self.motion_model:
+            primary, mirror = self.tracker.track(sols, epoch, reported)
+            velocity = self.tracker.primary_velocity()
+        else:
+            primary, mirror = self._pick_memoryless(sols, reported)
+            velocity = (0.0, 0.0)
+        self._prev_estimate = primary
+        # Keep the EKF on the multi-receiver fix so a drop to one receiver
+        # continues from the right place.
+        if self.single_receiver:
+            self.ekf.snap_to(primary, epoch)
+        return BeaconFix(latlon=primary, mirror=mirror, velocity=velocity, epoch=epoch, used=fresh)
+
+    def _pick_memoryless(
+        self,
+        sols: list[tuple[float, float]],
+        reported: tuple[float, float] | None,
+    ) -> tuple[tuple[float, float], tuple[float, float] | None]:
+        # Without a motion model: the branch nearest a reported GPS, else the
+        # one nearest the last fix or on the configured side.
+        if reported is not None and len(sols) > 1:
+            primary = min(sols, key=lambda s: geodesic_m(*s, *reported))
+        else:
+            primary = pick_solution(sols, self._prev_estimate, self.first_fix_side)
+        mirror = next((s for s in sols if s is not primary), None) if len(sols) > 1 else None
+        return primary, mirror
+
+    def _estimate_single(self, report: _HeardReport) -> BeaconFix | None:
+        now = report.meas_time
+        rng = self._horizontal_range(float(report.range_m), [report])
+        if not self.ekf.started:
+            start = self._single_start_position(report)
+            if start is None:
+                self.logger.warn(
+                    "Single receiver only and no known initial position (set "
+                    "inference.initial_lat/lon, broadcast a seed position, or get one "
+                    "multi-receiver fix first); cannot start range-only filter.",
+                    throttle_duration_sec=5.0)
+                return None
+            self.ekf.start(start, now)
+            self.logger.info(
+                f"Range-only filter initialised at lat={start[0]:.7f}, lon={start[1]:.7f}.")
+        lat, lon, v_east, v_north = self.ekf.step(
+            (float(report.unit_lat), float(report.unit_lon)), rng, now)
+        self._prev_estimate = (lat, lon)
+        return BeaconFix(latlon=(lat, lon), mirror=None, velocity=(v_east, v_north), epoch=now, used=[report])
+
+    def _single_start_position(self, report: _HeardReport) -> tuple[float, float] | None:
+        # The configured start, else the beacon's reported GPS (a seed
+        # broadcast), else the last multi-receiver fix.
+        if self.initial_latlon is not None:
+            return self.initial_latlon
+        rep = self._reported_position([report])
+        if rep is not None:
+            return rep
+        return self._prev_estimate
+
+    def _triangulate(self, fresh: list[_HeardReport]) -> list[tuple[float, float]]:
+        """Refined candidate fixes: two for two receivers, one for three or more, [] if degenerate."""
+        lat0 = sum(r.unit_lat for r in fresh) / len(fresh)
+        lon0 = sum(r.unit_lon for r in fresh) / len(fresh)
+        anchors = [enu_from_latlon(lat0, lon0, r.unit_lat, r.unit_lon) for r in fresh]
+        ranges = [self._horizontal_range(float(r.range_m), fresh) for r in fresh]
+
+        geos = pair_solutions(anchors, ranges, lat0, lon0)
+        if not geos:
+            self.logger.warn("Surface units report identical positions; cannot triangulate.",
+                             throttle_duration_sec=5.0)
+            return []
+
+        # Refine each candidate seed over ALL anchors. For >=3 receivers both
+        # seeds converge to the same least-squares point, so de-duplicate.
+        sols = []
+        for seed in geos:
+            refined = refine(anchors, ranges, seed, lat0, lon0)
+            if not any(abs(refined[0] - s[0]) < _SAME_FIX_DEG and abs(refined[1] - s[1]) < _SAME_FIX_DEG
+                       for s in sols):
+                sols.append(refined)
+        return sols
+
+    def _horizontal_range(self, slant_m: float, fresh: list[_HeardReport]) -> float:
+        """Slant range to horizontal with the beacon depth; the units sit at the surface."""
+        d = self._beacon_depth(fresh)
+        if d <= 0.0:
+            return slant_m
+        if slant_m <= d:
+            self.logger.warn(
+                f"Slant range {slant_m:.1f}m <= beacon depth {d:.1f}m; "
+                f"clamping horizontal range to {_OVERHEAD_RANGE_M}m.", throttle_duration_sec=10.0)
+            return _OVERHEAD_RANGE_M
+        return math.sqrt(slant_m * slant_m - d * d)
+
+    def _beacon_depth(self, fresh: list[_HeardReport]) -> float:
+        """Beacon depth (m, +down): newest telemetry depth, else the assumed depth."""
+        with_depth = [r for r in fresh if r.telemetry.get('depth') is not None]
+        if with_depth:
+            newest = max(with_depth, key=attrgetter('meas_time'))
+            try:
+                return max(0.0, float(newest.telemetry['depth']))
+            except (TypeError, ValueError):
+                pass
+        return max(0.0, self.assumed_depth_m)
+
+    @staticmethod
+    def _reported_position(fresh: list[_HeardReport]) -> tuple[float, float] | None:
+        """Newest beacon-reported GPS (lat, lon) from telemetry, or None."""
+        with_pos = [r for r in fresh
+                    if isinstance(r.telemetry.get('position'), dict)
+                    and r.telemetry['position'].get('lat') is not None
+                    and r.telemetry['position'].get('lon') is not None]
+        if not with_pos:
+            return None
+        newest = max(with_pos, key=attrgetter('meas_time'))
+        p = newest.telemetry['position']
+        try:
+            return (float(p['lat']), float(p['lon']))
+        except (TypeError, ValueError):
+            return None
