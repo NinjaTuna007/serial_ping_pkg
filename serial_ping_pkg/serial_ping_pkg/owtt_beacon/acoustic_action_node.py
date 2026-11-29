@@ -1,10 +1,9 @@
 """WARA-PS actions that send one acoustic command.
 
-Each verb is its own action server. ``wasp_bt`` lists the name in
+Each verb is its own action server. ``waraps_officer`` lists the name in
 ``tasks-available`` and a ``start-task`` on that stick is the transmitter.
 The goal JSON names the underwater agent. This process also publishes
-vehicle-health READY, which the behavior tree requires before it will run
-a task. The modem work stays in ``acoustic_cmd_node``.
+vehicle-health READY, which the officer requires before it will run a task. The modem work stays in ``acoustic_cmd_node``.
 """
 
 from smarc_msgs.msg import Topics
@@ -12,25 +11,23 @@ from std_msgs.msg import Int8
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
+from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
 from serial_ping_pkg.owtt_beacon.agent_map import (
     build_agent_tables,
     resolve_acoustic_goal,
 )
 from serial_ping_pkg.utils import load_yaml_config
 
-VERBS = (
-    ('acoustic_abort', 'abort'),
-    ('acoustic_abort_all', 'abort_all'),
-    ('acoustic_start_telemetry', 'start_telemetry'),
-    ('acoustic_stop_telemetry', 'stop_telemetry'),
-    ('acoustic_enough', 'enough'),
-    ('acoustic_enough_task', 'enough_task'),
-)
 
 class AcousticVerb:
-    def __init__(self, node, action_name, command, agents_by_name, client, server_cls):
+    """One action server, ``acoustic_<word>``, that sends one CommandCode through the service."""
+
+    def __init__(self, node, command: CommandCode, agents_by_name, client, server_cls):
         self._node = node
         self._command = command
+        # The lowercase name is both the action's suffix and the service word.
+        self._word = command.name.lower()
+        action_name = f'acoustic_{self._word}'
         self._agents = agents_by_name
         self._client = client
         self._target = ''
@@ -69,7 +66,7 @@ class AcousticVerb:
             if not self._client.service_is_ready():
                 return None
             request = AcousticCommand.Request()
-            request.command = self._command
+            request.command = self._word
             request.target = self._target
             self._future = self._client.call_async(request)
             self._sent = True
@@ -84,10 +81,10 @@ class AcousticVerb:
 
     def _feedback(self):
         if not self._sent:
-            return f'waiting for acoustic_command ({self._command})'
+            return f'waiting for acoustic_command ({self._word})'
         if self._future is not None and not self._future.done():
-            return f'{self._command} in flight, target {self._target or "all"}'
-        return self._command
+            return f'{self._word} in flight, target {self._target or "all"}'
+        return self._word
 
 
 def main(args=None):
@@ -130,8 +127,8 @@ def main(args=None):
     client = node.create_client(
         AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, callback_group=group)
     verbs = [
-        AcousticVerb(node, action_name, command, agents_by_name, client, GentlerActionServer)
-        for action_name, command in VERBS
+        AcousticVerb(node, command, agents_by_name, client, GentlerActionServer)
+        for command in REQUEST_CODES
     ]
     del verbs
     names = ', '.join(agent.name for agent in agents_by_name.values()) or 'none'

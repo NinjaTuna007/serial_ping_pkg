@@ -6,27 +6,26 @@ the behavior-tree string in the payload and not which stick heard the ping.
 name, so an existing launch arg still retargets the one beacon.
 """
 
-from serial_ping_pkg.common.acoustic_command import modem_int
-from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+from collections.abc import Iterable
 
-DEFAULT_COMMANDS = (
-    'abort',
-    'abort_all',
-    'start_telemetry',
-    'stop_telemetry',
-    'enough',
-    'enough_task',
+from serial_ping_pkg.common.acoustic_command import (
+    REQUEST_CODES,
+    CommandCode,
+    modem_int,
+    parse_command,
 )
+from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 
 class Agent:
     def __init__(self, name, modem_id, domain='subsurface', realsim='real',
-                 commands=None, mqtt_name=''):
+                 commands: Iterable[CommandCode] | None = None, mqtt_name=''):
+        """``commands`` are what a stick may send this agent; None allows every request."""
         self.name = str(name)
         self.modem_id = modem_id
         self.domain = domain or 'subsurface'
         self.realsim = realsim or 'real'
-        self.commands = set(commands) if commands else set(DEFAULT_COMMANDS)
+        self.commands = set(commands) if commands else set(REQUEST_CODES)
         self.mqtt_name = mqtt_name or ''
 
 
@@ -39,14 +38,29 @@ def _modem(value):
     return ti.normalize_modem_id(number)
 
 
+def _command_codes(name: str, words: str | list | None) -> list[CommandCode] | None:
+    """The yaml ``commands`` of agent ``name`` (list or comma string) as codes; None if unset."""
+    if isinstance(words, str):
+        words = [part.strip() for part in words.split(',') if part.strip()]
+    if not words:
+        return None
+    codes = []
+    for word in words:
+        code = parse_command(word)
+        if code is None:
+            raise ValueError(
+                f'agents.{name}.commands: {word!r} is not a command; use '
+                + ', '.join(known.name.lower() for known in REQUEST_CODES))
+        codes.append(code)
+    return codes
+
+
 def _one(name, spec):
     spec = spec or {}
     modem_id = _modem(spec.get('modem_id'))
     if not modem_id:
         return None
-    commands = spec.get('commands')
-    if isinstance(commands, str):
-        commands = [part.strip() for part in commands.split(',') if part.strip()]
+    commands = _command_codes(name, spec.get('commands'))
     return Agent(
         name=name,
         modem_id=modem_id,
@@ -91,14 +105,13 @@ def build_agent_tables(config, beacon_name=None, beacon_modem_id=None):
     return by_name, by_modem
 
 
-def resolve_acoustic_goal(command, goal, agents_by_name):
+def resolve_acoustic_goal(command: CommandCode, goal, agents_by_name):
     """Map a WARA-PS action goal onto an ``AcousticCommand`` target.
 
-    Returns ``(ok, modem_id, error)``. ``abort_all`` has an empty target.
+    Returns ``(ok, modem_id, error)``. ``ABORT_ALL`` has an empty target.
     ``target`` may be an agent name or a modem id.
     """
-    command = '' if command is None else str(command).strip()
-    if command == 'abort_all':
+    if command is CommandCode.ABORT_ALL:
         return True, '', ''
     if not isinstance(goal, dict):
         return False, '', 'goal must be a JSON object'
@@ -111,7 +124,7 @@ def resolve_acoustic_goal(command, goal, agents_by_name):
         modem_id = f'{number:03d}'
         for agent in agents_by_name.values():
             if agent.modem_id == modem_id and command not in agent.commands:
-                return False, '', f'{agent.name} does not accept {command}'
+                return False, '', f'{agent.name} does not accept {command.name.lower()}'
         return True, modem_id, ''
 
     name = str(target)
@@ -119,5 +132,5 @@ def resolve_acoustic_goal(command, goal, agents_by_name):
     if agent is None:
         return False, '', f'unknown agent {name}'
     if command not in agent.commands:
-        return False, '', f'{name} does not accept {command}'
+        return False, '', f'{name} does not accept {command.name.lower()}'
     return True, agent.modem_id, ''

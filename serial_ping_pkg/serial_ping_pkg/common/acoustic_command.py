@@ -3,7 +3,7 @@
 The on-air frame is ``pack_command`` bytes inside a one-shot ``$B`` broadcast.
 CRC-8 lives in ``dccl_codec``; a frame that fails it never becomes a dict.
 
-``code`` values:
+``code`` values (``CommandCode``):
 
 * ``1`` ABORT — act only when ``dest`` is this modem and ``confirm`` is 0
 * ``2`` ABORT_ALL — panic, only when ``confirm`` is ``0xA11``. The
@@ -20,28 +20,39 @@ CRC-8 lives in ``dccl_codec``; a frame that fails it never becomes a dict.
 Modem ``000`` is not a wildcard. A missing or zero target is not a panic.
 """
 
+from enum import IntEnum
+
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
-CODE_NONE = 0
-CODE_ABORT = 1
-CODE_ABORT_ALL = 2
-CODE_START_TELEMETRY = 3
-CODE_STOP_TELEMETRY = 4
-CODE_OK = 5
-CODE_ENOUGH = 6
-CODE_ENOUGH_TASK = 7
+
+class CommandCode(IntEnum):
+    """DCCL ``Command.code``. The numbers are the wire format: never renumber.
+
+    The lowercase member name is the word for the ``acoustic_command`` service
+    and the WARA-PS action (``acoustic_<word>``).
+    """
+
+    ABORT = 1
+    ABORT_ALL = 2
+    START_TELEMETRY = 3
+    STOP_TELEMETRY = 4
+    OK = 5
+    ENOUGH = 6
+    ENOUGH_TASK = 7
+
+
+# Codes an operator or an action can ask for. OK is only ever an ack.
+REQUEST_CODES = tuple(code for code in CommandCode if code is not CommandCode.OK)
+
+# Words that are not member names: the START / STOP that the inference node
+# and Foxglove put in MQTT requests. ABORT_ALL has no short alias on purpose:
+# a fleet-wide panic is asked for by its full name only.
+_WORD_ALIASES = {
+    'START': CommandCode.START_TELEMETRY,
+    'STOP': CommandCode.STOP_TELEMETRY,
+}
 
 CONFIRM_ALL = 0xA11
-
-CODE_NAMES = {
-    CODE_ABORT: 'ABORT',
-    CODE_ABORT_ALL: 'ABORT_ALL',
-    CODE_START_TELEMETRY: 'START_TELEMETRY',
-    CODE_STOP_TELEMETRY: 'STOP_TELEMETRY',
-    CODE_OK: 'OK',
-    CODE_ENOUGH: 'ENOUGH',
-    CODE_ENOUGH_TASK: 'ENOUGH_TASK',
-}
 
 
 def modem_int(value):
@@ -57,78 +68,51 @@ def modem_int(value):
     return number
 
 
-COMMAND_WORDS = {
-    'abort': CODE_ABORT,
-    'abort_all': CODE_ABORT_ALL,
-    'start_telemetry': CODE_START_TELEMETRY,
-    'stop_telemetry': CODE_STOP_TELEMETRY,
-    'enough': CODE_ENOUGH,
-    'enough_task': CODE_ENOUGH_TASK,
-}
+def parse_command(text: str | None) -> CommandCode | None:
+    """Service, action or MQTT word to the code it requests, or None when it is not one.
 
-
-def air_command_code(name):
-    """MQTT / Foxglove verb to the DCCL code the commander puts on the air.
-
-    ``START`` and ``STOP`` gate beacon telemetry. ``ABORT`` is the emergency
-    abort. ``ENOUGH`` clears the WARAPS queue. ``ENOUGH_TASK`` enoughs
-    only the running task. Unknown words return ``None``.
+    Case and ``-`` / ``_`` do not matter. ``OK`` is an ack, not a request.
     """
-    key = '' if name is None else str(name).strip().upper()
-    return {
-        'START': CODE_START_TELEMETRY,
-        'STOP': CODE_STOP_TELEMETRY,
-        'ABORT': CODE_ABORT,
-        'ENOUGH': CODE_ENOUGH,
-        'ENOUGH_TASK': CODE_ENOUGH_TASK,
-    }.get(key)
+    key = '' if text is None else str(text).strip().upper().replace('-', '_')
+    code = _WORD_ALIASES.get(key) or CommandCode.__members__.get(key)
+    return code if code in REQUEST_CODES else None
 
 
-def parse_command(text):
-    """Service word to a command code, or ``None`` when it is not one."""
-    key = '' if text is None else str(text).strip().lower().replace('-', '_')
-    if key in ('all', 'panic'):
-        key = 'abort_all'
-    return COMMAND_WORDS.get(key)
+def parse_target(text: str | None) -> int | None:
+    """One modem id 1-255, or None for "do not transmit".
 
-
-def parse_target(text):
-    """``'all'`` or one modem id.
-
-    Returns ``('all', None)`` or ``('one', n)``. ``None`` means "do not
-    transmit": empty, ``0``, ``000``, and anything that is not an id.
+    None covers empty, ``0``, ``000``, ``all`` and anything else that is not
+    an id: ``abort_all`` needs no target and is handled before this.
     """
-    s = '' if text is None else str(text).strip()
-    if s.lower() == 'all':
-        return ('all', None)
-    return ('one', modem_int(s)) if modem_int(s) is not None else None
+    return modem_int('' if text is None else str(text).strip())
 
 
-def pack_command(code, dest, sender, seq, confirm=0):
+def pack_command(code: CommandCode, dest: int, sender: int, seq: int, confirm: int = 0) -> bytes:
     """Encode a ``Command`` plus CRC-8. Raises ``ValueError`` on a bad field."""
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl, pack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
 
-    code = int(code)
+    code = CommandCode(code)
     dest = int(dest)
     sender = int(sender)
     seq = int(seq)
     confirm = int(confirm)
-    if code not in CODE_NAMES:
-        raise ValueError(f'unknown command code {code}')
     for name, value, limit in (
             ('dest', dest, 255), ('sender', sender, 255), ('seq', seq, 65535),
             ('confirm', confirm, 65535)):
         if value < 0 or value > limit:
             raise ValueError(f'{name} {value} out of range')
     msg = pb.Command(
-        code=code, dest=dest, sender=sender, seq=seq, confirm=confirm)
+        code=int(code), dest=dest, sender=sender, seq=seq, confirm=confirm)
     return pack(msg)
 
 
 def unpack_command(blob):
-    """Return a command dict, or ``None`` when this is not a valid ``Command``."""
+    """Return a command dict, or ``None`` when this is not a valid ``Command``.
+
+    ``code`` is a ``CommandCode``; a code outside it is not a valid command.
+    """
     if isinstance(blob, str):
         try:
             raw = blob.encode('latin-1')
@@ -149,7 +133,7 @@ def unpack_command(blob):
         return None
     try:
         return {
-            'code': int(msg.code),
+            'code': CommandCode(int(msg.code)),
             'dest': int(msg.dest),
             'sender': int(msg.sender),
             'seq': int(msg.seq),
@@ -193,20 +177,21 @@ def enough_applies(cmd, own_id):
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    return (cmd['code'] == CODE_ENOUGH and cmd['confirm'] == 0
+    return (cmd['code'] is CommandCode.ENOUGH and cmd['confirm'] == 0
             and cmd['dest'] == own)
 
 
-def enough_tst_body(unit_name):
+def enough_tst_body(unit_name: str) -> dict:
     """JSON object the MQTT bridge would deliver for a tst ``$enough``.
 
     Same shape as the QGIS ``signal-unit`` on ``tst/command``. No tst uuid:
     wasp enoughs every task this vehicle is running and leaves the emergency
-    flag down.
+    flag down. Raises ``ValueError`` for an empty unit: a signal to no unit
+    reaches nobody.
     """
-    name = '' if unit_name is None else str(unit_name).strip().strip('/')
+    name = str(unit_name).strip().strip('/')
     if not name:
-        name = 'vehicle'
+        raise ValueError(f'enough_tst_body: unit name {unit_name!r} is empty; pass the robot_name')
     return {
         'receiver': name,
         'signal': '$enough',
@@ -221,7 +206,7 @@ def enough_task_applies(cmd, own_id):
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    return (cmd['code'] == CODE_ENOUGH_TASK and cmd['confirm'] == 0
+    return (cmd['code'] is CommandCode.ENOUGH_TASK and cmd['confirm'] == 0
             and cmd['dest'] == own)
 
 
@@ -268,16 +253,16 @@ def abort_applies(cmd, own_id):
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    if cmd['code'] == CODE_ABORT and cmd['confirm'] == 0 and cmd['dest'] == own:
+    if cmd['code'] is CommandCode.ABORT and cmd['confirm'] == 0 and cmd['dest'] == own:
         return True
-    if (cmd['code'] == CODE_ABORT_ALL and cmd['confirm'] == CONFIRM_ALL
+    if (cmd['code'] is CommandCode.ABORT_ALL and cmd['confirm'] == CONFIRM_ALL
             and cmd['sender'] != own):
         return True
     return False
 
 
-def beacon_verb(cmd, own_id, envelope_id):
-    """``'START_TELEMETRY'`` or ``'STOP_TELEMETRY'`` when this beacon should act.
+def beacon_verb(cmd: dict | None, own_id: int | str, envelope_id: int | str) -> CommandCode | None:
+    """``START_TELEMETRY`` or ``STOP_TELEMETRY`` when this beacon should act.
 
     ``dest`` must be this beacon, ``sender`` must be the modem that actually
     transmitted the frame, and ``confirm`` must be 0. Anything else is ``None``.
@@ -288,10 +273,8 @@ def beacon_verb(cmd, own_id, envelope_id):
         return None
     if cmd['sender'] != envelope or cmd['dest'] != own or cmd['confirm'] != 0:
         return None
-    if cmd['code'] == CODE_START_TELEMETRY:
-        return 'START_TELEMETRY'
-    if cmd['code'] == CODE_STOP_TELEMETRY:
-        return 'STOP_TELEMETRY'
+    if cmd['code'] in (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY):
+        return cmd['code']
     return None
 
 
@@ -300,7 +283,7 @@ def is_beacon_ok(cmd, envelope_id):
     envelope = modem_int(envelope_id)
     if cmd is None or envelope is None:
         return False
-    return (cmd['code'] == CODE_OK and cmd['confirm'] == 0
+    return (cmd['code'] is CommandCode.OK and cmd['confirm'] == 0
             and cmd['sender'] == envelope)
 
 

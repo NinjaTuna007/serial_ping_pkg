@@ -2,6 +2,9 @@
 
 import json
 
+import pytest
+
+from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
     cluster_id,
     expand_mqtt_reports,
@@ -30,19 +33,28 @@ def test_beacon_launch_arg_overwrites_the_yaml_modem():
 
 def test_goal_resolves_an_agent_name_and_rejects_an_unknown_one():
     agents = {
-        'lolo': Agent('lolo', '007', commands=['start_telemetry', 'abort']),
+        'lolo': Agent('lolo', '007', commands=[CommandCode.START_TELEMETRY, CommandCode.ABORT]),
     }
     ok, modem, _err = resolve_acoustic_goal(
-        'start_telemetry', {'target': 'lolo'}, agents)
+        CommandCode.START_TELEMETRY, {'target': 'lolo'}, agents)
     assert ok and modem == '007'
     ok, _modem, err = resolve_acoustic_goal(
-        'stop_telemetry', {'target': 'lolo'}, agents)
+        CommandCode.STOP_TELEMETRY, {'target': 'lolo'}, agents)
     assert not ok and 'does not accept' in err
-    ok, modem, _err = resolve_acoustic_goal('abort_all', {}, agents)
+    ok, modem, _err = resolve_acoustic_goal(CommandCode.ABORT_ALL, {}, agents)
     assert ok and modem == ''
     ok, _modem, err = resolve_acoustic_goal(
-        'abort', {'target': 'sam'}, agents)
+        CommandCode.ABORT, {'target': 'sam'}, agents)
     assert not ok and 'unknown agent' in err
+
+
+def test_yaml_agent_commands_parse_to_codes_and_reject_unknown_words():
+    by_name, _by_modem = build_agent_tables(
+        {'agents': {'sam': {'modem_id': '005', 'commands': 'abort, enough'}}})
+    assert by_name['sam'].commands == {CommandCode.ABORT, CommandCode.ENOUGH}
+    assert Agent('lolo', '007').commands == set(REQUEST_CODES)
+    with pytest.raises(ValueError, match='not a command'):
+        build_agent_tables({'agents': {'sam': {'modem_id': '005', 'commands': ['abort', 'dance']}}})
 
 
 def test_same_payload_clusters_together_and_a_second_agent_is_filtered():

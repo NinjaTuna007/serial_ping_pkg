@@ -41,15 +41,9 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
 from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
-    CODE_ABORT,
-    CODE_ABORT_ALL,
-    CODE_ENOUGH,
-    CODE_ENOUGH_TASK,
-    CODE_NAMES,
-    CODE_OK,
-    CODE_START_TELEMETRY,
-    CODE_STOP_TELEMETRY,
     CONFIRM_ALL,
+    REQUEST_CODES,
+    CommandCode,
     SeqMemory,
     abort_applies,
     ack_matches,
@@ -70,12 +64,8 @@ from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.common.node_clock import wait_on_node_clock
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
-
-# What the beacon reads on ACOUSTIC_TELEMETRY.
-TELEMETRY_VERBS = {
-    CODE_START_TELEMETRY: 'START_TELEMETRY',
-    CODE_STOP_TELEMETRY: 'STOP_TELEMETRY',
-}
+# The telemetry codes. Their names are what the beacon reads on ACOUSTIC_TELEMETRY.
+_TELEMETRY_CODES = (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY)
 
 
 class AcousticCmdNode(Node):
@@ -167,7 +157,7 @@ class AcousticCmdNode(Node):
 
     def _send_ok(self, cmd):
         blob = pack_command(
-            CODE_OK, dest=cmd['sender'], sender=self._own, seq=cmd['seq'])
+            CommandCode.OK, dest=cmd['sender'], sender=self._own, seq=cmd['seq'])
         self._send_blob(blob)
 
     def _on_frame(self, data, stamp):
@@ -181,7 +171,7 @@ class AcousticCmdNode(Node):
             return
         if modem_int(modem_id) != cmd['sender']:
             return
-        if cmd['code'] == CODE_OK:
+        if cmd['code'] is CommandCode.OK:
             self._note_ok(cmd)
             return
         self._accept_from_air(cmd)
@@ -189,13 +179,13 @@ class AcousticCmdNode(Node):
     def _applies(self, cmd):
         """Is this frame addressed to this modem, with the right confirm?"""
         code = cmd['code']
-        if code in (CODE_ABORT, CODE_ABORT_ALL):
+        if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
             return abort_applies(cmd, self._own)
-        if code == CODE_ENOUGH:
+        if code is CommandCode.ENOUGH:
             return enough_applies(cmd, self._own)
-        if code == CODE_ENOUGH_TASK:
+        if code is CommandCode.ENOUGH_TASK:
             return enough_task_applies(cmd, self._own)
-        if code in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY):
+        if code in _TELEMETRY_CODES:
             return (self._handle_telemetry
                     and beacon_verb(cmd, self._own, cmd['sender']) is not None)
         return False
@@ -209,11 +199,11 @@ class AcousticCmdNode(Node):
         """
         if self._own is None or not self._applies(cmd):
             return
-        telemetry = cmd['code'] in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY)
+        telemetry = cmd['code'] in _TELEMETRY_CODES
         allow = self._telemetry_allow if telemetry else self._allow
         if not sender_allowed(cmd['sender'], allow):
             self.get_logger().info(
-                f"Ignoring {CODE_NAMES.get(cmd['code'], cmd['code'])} "
+                f"Ignoring {cmd['code'].name} "
                 f"from {cmd['sender']:03d} (not allowed).",
                 throttle_duration_sec=5.0)
             return
@@ -223,13 +213,13 @@ class AcousticCmdNode(Node):
                 self._seqs.remember(cmd['sender'], cmd['seq'])
         if fresh:
             self._act(cmd)
-        if cmd['code'] == CODE_ABORT_ALL:
+        if cmd['code'] is CommandCode.ABORT_ALL:
             return
         try:
             self._send_ok(cmd)
         except Exception as exc:
             self.get_logger().error(
-                f"Failed to ack {CODE_NAMES[cmd['code']]}: {exc}")
+                f"Failed to ack {cmd['code'].name}: {exc}")
 
     def _act(self, cmd):
         """Do what the command asks on this vehicle. No gate and no ack.
@@ -238,12 +228,12 @@ class AcousticCmdNode(Node):
         running task), so a local caller can say so.
         """
         code = cmd['code']
-        origin = f"{CODE_NAMES[code]} from {cmd['sender']:03d} seq {cmd['seq']}"
-        if code in (CODE_ABORT, CODE_ABORT_ALL):
+        origin = f"{code.name} from {cmd['sender']:03d} seq {cmd['seq']}"
+        if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
             self._abort_pub.publish(Empty())
             self.get_logger().warn(f"{origin}; published {self._abort_pub.topic_name}.")
             return True
-        if code == CODE_ENOUGH:
+        if code is CommandCode.ENOUGH:
             body = enough_tst_body(self._robot_name)
             body['com-uuid'] = f"acoustic-enough-{cmd['sender']:03d}-{cmd['seq']}"
             msg = String()
@@ -251,7 +241,7 @@ class AcousticCmdNode(Node):
             self._enough_pub.publish(msg)
             self.get_logger().warn(f"{origin}; published {self._enough_pub.topic_name}.")
             return True
-        if code == CODE_ENOUGH_TASK:
+        if code is CommandCode.ENOUGH_TASK:
             with self._lock:
                 task_uuid = self._current_task_uuid
             if not task_uuid:
@@ -266,7 +256,7 @@ class AcousticCmdNode(Node):
             self.get_logger().warn(f"{origin}; task {task_uuid} on {self._exec_pub.topic_name}.")
             return True
         msg = String()
-        msg.data = TELEMETRY_VERBS[code]
+        msg.data = code.name
         self._telemetry_pub.publish(msg)
         self.get_logger().info(f"{origin}; published {self._telemetry_pub.topic_name}.")
         return True
@@ -300,18 +290,17 @@ class AcousticCmdNode(Node):
         code = parse_command(request.command)
         if code is None:
             response.success = False
-            response.message = (
-                'command must be abort, abort_all, enough, enough_task, '
-                'start_telemetry, or stop_telemetry')
+            words = ', '.join(known.name.lower() for known in REQUEST_CODES)
+            response.message = f'command must be one of {words}'
             return response
-        if code == CODE_ABORT_ALL:
+        if code is CommandCode.ABORT_ALL:
             return self._panic(response)
-        parsed = parse_target(request.target)
-        if parsed is None or parsed[0] != 'one':
+        dest = parse_target(request.target)
+        if dest is None:
             response.success = False
             response.message = 'target must be a modem id 001-255'
             return response
-        return self._addressed(code, parsed[1], response)
+        return self._addressed(code, dest, response)
 
     def _addressed(self, code, dest, response):
         for attempt in range(1, self._max_attempts + 1):
@@ -336,7 +325,7 @@ class AcousticCmdNode(Node):
                     who = self._pending['acked_by'] if self._pending else dest
                 response.success = True
                 response.message = (
-                    f"ack from {who:03d} for {CODE_NAMES[code]} {dest:03d} "
+                    f"ack from {who:03d} for {code.name} {dest:03d} "
                     f"on attempt {attempt}")
                 return response
             self.get_logger().warn(
@@ -348,17 +337,16 @@ class AcousticCmdNode(Node):
 
     def _apply_locally(self, code, cmd, response):
         # The operator is on this box: no sender gate, no seq memory, no ack.
-        if (code in (CODE_START_TELEMETRY, CODE_STOP_TELEMETRY)
-                and not self._handle_telemetry):
+        if code in _TELEMETRY_CODES and not self._handle_telemetry:
             response.success = False
             response.message = 'this modem is not handling telemetry commands'
             return response
         if not self._act(cmd):
             response.success = False
-            response.message = f'{CODE_NAMES[code]}: no running task on this modem {self._own:03d}'
+            response.message = f'{code.name}: no running task on this modem {self._own:03d}'
             return response
         response.success = True
-        response.message = f'{CODE_NAMES[code]} applied on this modem {self._own:03d}'
+        response.message = f'{code.name} applied on this modem {self._own:03d}'
         return response
 
     def _panic(self, response):
@@ -367,7 +355,7 @@ class AcousticCmdNode(Node):
             seq = self._next_seq()
             try:
                 blob = pack_command(
-                    CODE_ABORT_ALL, dest=self._own, sender=self._own,
+                    CommandCode.ABORT_ALL, dest=self._own, sender=self._own,
                     seq=seq, confirm=CONFIRM_ALL)
                 self._send_blob(blob)
             except Exception as exc:

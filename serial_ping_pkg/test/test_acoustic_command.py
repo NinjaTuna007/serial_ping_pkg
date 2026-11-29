@@ -8,14 +8,8 @@ import pytest
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
-    CODE_ABORT,
-    CODE_ABORT_ALL,
-    CODE_ENOUGH,
-    CODE_ENOUGH_TASK,
-    CODE_OK,
-    CODE_START_TELEMETRY,
-    CODE_STOP_TELEMETRY,
     CONFIRM_ALL,
+    CommandCode,
     abort_applies,
     ack_matches,
     beacon_verb,
@@ -73,20 +67,52 @@ def _payloads(raw):
 
 
 def test_round_trip_and_bad_crc():
-    blob = pack_command(CODE_ABORT, dest=7, sender=67, seq=4)
+    blob = pack_command(CommandCode.ABORT, dest=7, sender=67, seq=4)
     assert unpack_command(blob) == {
-        'code': CODE_ABORT, 'dest': 7, 'sender': 67, 'seq': 4, 'confirm': 0}
+        'code': CommandCode.ABORT, 'dest': 7, 'sender': 67, 'seq': 4, 'confirm': 0}
     assert blob[-1] == crc8_atm(blob[:-1])
     assert unpack_command(blob[:-1] + bytes([blob[-1] ^ 0xFF])) is None
     assert unpack_command(pack_pose(59.0, 18.0)) is None
     assert unpack_command(b'START') is None
 
 
+def test_command_codes_are_the_wire_numbers():
+    """DCCL Command.code on the air: changing a number breaks every deployed modem."""
+    assert {code.name: int(code) for code in CommandCode} == {
+        'ABORT': 1,
+        'ABORT_ALL': 2,
+        'START_TELEMETRY': 3,
+        'STOP_TELEMETRY': 4,
+        'OK': 5,
+        'ENOUGH': 6,
+        'ENOUGH_TASK': 7,
+    }
+
+
+def test_parse_command_takes_member_names_and_aliases_but_not_ok():
+    """Lowercase member names, the panic and MQTT short words; OK is an ack, never a request."""
+    for code in CommandCode:
+        expected = None if code is CommandCode.OK else code
+        assert parse_command(code.name.lower()) is expected
+    assert parse_command('panic') is None
+    assert parse_command('all') is None
+    assert parse_command('STOP') is CommandCode.STOP_TELEMETRY
+    assert parse_command(None) is None
+    assert parse_command('') is None
+
+
+def test_unknown_code_on_the_air_is_not_a_command():
+    """A Command with a code outside CommandCode unpacks to None."""
+    from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
+    from serial_ping_pkg.common.dccl_codec import pack
+    blob = pack(pb.Command(code=9, dest=7, sender=67, seq=1, confirm=0))
+    assert unpack_command(blob) is None
+
+
 def test_parse_target_rejects_empty_and_zero():
-    assert parse_target('all') == ('all', None)
-    assert parse_target('ALL') == ('all', None)
-    assert parse_target('007') == ('one', 7)
-    assert parse_target('7') == ('one', 7)
+    assert parse_target('007') == 7
+    assert parse_target('7') == 7
+    assert parse_target('all') is None
     assert parse_target('') is None
     assert parse_target('0') is None
     assert parse_target('000') is None
@@ -94,30 +120,30 @@ def test_parse_target_rejects_empty_and_zero():
 
 
 def test_stop_telemetry_round_trip_and_addressing():
-    blob = pack_command(CODE_STOP_TELEMETRY, dest=101, sender=7, seq=8)
+    blob = pack_command(CommandCode.STOP_TELEMETRY, dest=101, sender=7, seq=8)
     cmd = unpack_command(blob)
     assert cmd == {
-        'code': CODE_STOP_TELEMETRY, 'dest': 101, 'sender': 7,
+        'code': CommandCode.STOP_TELEMETRY, 'dest': 101, 'sender': 7,
         'seq': 8, 'confirm': 0,
     }
-    assert beacon_verb(cmd, 101, 7) == 'STOP_TELEMETRY'
+    assert beacon_verb(cmd, 101, 7) is CommandCode.STOP_TELEMETRY
     assert beacon_verb(cmd, 5, 7) is None
     assert beacon_verb(dict(cmd, confirm=CONFIRM_ALL), 101, 7) is None
-    start = dict(cmd, code=CODE_START_TELEMETRY)
-    assert beacon_verb(start, 101, 7) == 'START_TELEMETRY'
-    assert parse_command('stop_telemetry') == CODE_STOP_TELEMETRY
-    assert parse_command('STOP-TELEMETRY') == CODE_STOP_TELEMETRY
-    assert parse_command('start_telemetry') == CODE_START_TELEMETRY
-    assert parse_command('abort_all') == CODE_ABORT_ALL
+    start = dict(cmd, code=CommandCode.START_TELEMETRY)
+    assert beacon_verb(start, 101, 7) is CommandCode.START_TELEMETRY
+    assert parse_command('stop_telemetry') == CommandCode.STOP_TELEMETRY
+    assert parse_command('STOP-TELEMETRY') == CommandCode.STOP_TELEMETRY
+    assert parse_command('start_telemetry') == CommandCode.START_TELEMETRY
+    assert parse_command('abort_all') == CommandCode.ABORT_ALL
     assert parse_command('nope') is None
 
 
 def test_abort_rules():
     own = 7
-    targeted = {'code': CODE_ABORT, 'dest': 7, 'sender': 67, 'seq': 1, 'confirm': 0}
+    targeted = {'code': CommandCode.ABORT, 'dest': 7, 'sender': 67, 'seq': 1, 'confirm': 0}
     other = dict(targeted, dest=5)
     panic = {
-        'code': CODE_ABORT_ALL, 'dest': 67, 'sender': 67, 'seq': 2,
+        'code': CommandCode.ABORT_ALL, 'dest': 67, 'sender': 67, 'seq': 2,
         'confirm': CONFIRM_ALL,
     }
     assert abort_applies(targeted, own)
@@ -129,10 +155,10 @@ def test_abort_rules():
 
 
 def test_enough_is_addressed_and_not_an_abort():
-    blob = pack_command(CODE_ENOUGH, dest=7, sender=67, seq=4)
+    blob = pack_command(CommandCode.ENOUGH, dest=7, sender=67, seq=4)
     cmd = unpack_command(blob)
     assert cmd == {
-        'code': CODE_ENOUGH, 'dest': 7, 'sender': 67, 'seq': 4, 'confirm': 0}
+        'code': CommandCode.ENOUGH, 'dest': 7, 'sender': 67, 'seq': 4, 'confirm': 0}
     assert enough_applies(cmd, 7)
     assert not enough_applies(cmd, 5)
     assert not enough_applies(dict(cmd, confirm=CONFIRM_ALL), 7)
@@ -146,14 +172,16 @@ def test_enough_is_addressed_and_not_an_abort():
         'sender': 'acoustic',
     }
     assert 'task-uuid' not in body and 'tst-uuid' not in body
-    assert parse_command('enough') == CODE_ENOUGH
-    assert parse_command('ENOUGH') == CODE_ENOUGH
+    with pytest.raises(ValueError, match='empty'):
+        enough_tst_body('/')
+    assert parse_command('enough') == CommandCode.ENOUGH
+    assert parse_command('ENOUGH') == CommandCode.ENOUGH
 
 
 def test_enough_task_targets_only_the_running_task():
-    blob = pack_command(CODE_ENOUGH_TASK, dest=7, sender=67, seq=8)
+    blob = pack_command(CommandCode.ENOUGH_TASK, dest=7, sender=67, seq=8)
     cmd = unpack_command(blob)
-    assert cmd['code'] == CODE_ENOUGH_TASK
+    assert cmd['code'] == CommandCode.ENOUGH_TASK
     assert enough_task_applies(cmd, 7)
     assert not enough_task_applies(cmd, 5)
     assert not enough_applies(cmd, 7)
@@ -171,12 +199,12 @@ def test_enough_task_targets_only_the_running_task():
         'task-uuid': 'one',
         'sender': 'acoustic',
     }
-    assert parse_command('enough_task') == CODE_ENOUGH_TASK
-    assert parse_command('enough-task') == CODE_ENOUGH_TASK
+    assert parse_command('enough_task') == CommandCode.ENOUGH_TASK
+    assert parse_command('enough-task') == CommandCode.ENOUGH_TASK
 
 
 def test_ack_matches_seq_and_sender():
-    ok = {'code': CODE_OK, 'dest': 67, 'sender': 7, 'seq': 3, 'confirm': 0}
+    ok = {'code': CommandCode.OK, 'dest': 67, 'sender': 7, 'seq': 3, 'confirm': 0}
     assert ack_matches(ok, envelope_id=7, seq=3, own_id=67, expect_sender=7)
     assert not ack_matches(ok, envelope_id=7, seq=4, own_id=67, expect_sender=7)
     assert not ack_matches(ok, envelope_id=7, seq=3, own_id=67, expect_sender=5)
@@ -217,8 +245,8 @@ def test_targeted_abort_acks_and_publishes():
     st = _start_cmd()
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CODE_ABORT, dest=7, sender=67, seq=9)
-    ok = pack_command(CODE_OK, dest=67, sender=7, seq=9)
+    blob = pack_command(CommandCode.ABORT, dest=7, sender=67, seq=9)
+    ok = pack_command(CommandCode.OK, dest=67, sender=7, seq=9)
     # The first frames can be published before the rx subscription matches.
     deadline = time.time() + 8
     while time.time() < deadline and not (
@@ -232,7 +260,7 @@ def test_targeted_abort_acks_and_publishes():
     wait_until(
         lambda: st.fake.raw_bytes().count(_dollar_b(ok)) >= 2, timeout=4)
     # Someone else's abort is ignored.
-    other = pack_command(CODE_ABORT, dest=5, sender=67, seq=10)
+    other = pack_command(CommandCode.ABORT, dest=5, sender=67, seq=10)
     st.fake.inject(_frame(67, other))
     time.sleep(0.4)
     node_out, _ = st.stop()
@@ -249,16 +277,16 @@ def test_panic_from_someone_else_aborts_without_ack():
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
     blob = pack_command(
-        CODE_ABORT_ALL, dest=67, sender=67, seq=2, confirm=CONFIRM_ALL)
+        CommandCode.ABORT_ALL, dest=67, sender=67, seq=2, confirm=CONFIRM_ALL)
     deadline = time.time() + 8
     while time.time() < deadline and len(aborts) < 1:
         st.fake.inject(_frame(67, blob))
         time.sleep(0.3)
     # Our own shout must not abort us.
     mine = pack_command(
-        CODE_ABORT_ALL, dest=7, sender=7, seq=3, confirm=CONFIRM_ALL)
+        CommandCode.ABORT_ALL, dest=7, sender=7, seq=3, confirm=CONFIRM_ALL)
     st.fake.inject(_frame(7, mine))
-    bad = pack_command(CODE_ABORT_ALL, dest=7, sender=67, seq=4, confirm=0)
+    bad = pack_command(CommandCode.ABORT_ALL, dest=7, sender=67, seq=4, confirm=0)
     st.fake.inject(_frame(67, bad))
     got = wait_until(lambda: len(aborts) == 1, timeout=4)
     time.sleep(0.4)
@@ -266,7 +294,7 @@ def test_panic_from_someone_else_aborts_without_ack():
     assert got, node_out
     assert len(aborts) == 1
     assert not any(
-        cmd and cmd['code'] == CODE_OK for cmd in _commands(st))
+        cmd and cmd['code'] == CommandCode.OK for cmd in _commands(st))
 
 
 @_skip
@@ -285,14 +313,14 @@ def test_service_targeted_succeeds_on_ack_and_retries():
         while not stop_watch.is_set():
             for blob in _payloads(st.fake.raw_bytes()):
                 cmd = unpack_command(blob)
-                if (cmd is None or cmd['code'] != CODE_ABORT
+                if (cmd is None or cmd['code'] != CommandCode.ABORT
                         or cmd['seq'] in answered):
                     continue
                 answered.add(cmd['seq'])
                 if len(answered) == 1:
                     continue
                 ok = pack_command(
-                    CODE_OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
+                    CommandCode.OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
                 st.fake.inject(_frame(cmd['dest'], ok))
                 return
             time.sleep(0.05)
@@ -311,7 +339,7 @@ def test_service_targeted_succeeds_on_ack_and_retries():
     wire = _commands(st)
     node_out, _ = st.stop()
     assert result is not None and result.success, f'{result}\n{node_out}'
-    aborts = [c for c in wire if c and c['code'] == CODE_ABORT]
+    aborts = [c for c in wire if c and c['code'] == CommandCode.ABORT]
     assert len(aborts) >= 2, wire
     assert aborts[0]['seq'] != aborts[1]['seq']
     assert 'ack from 005' in result.message
@@ -357,7 +385,7 @@ def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
     assert empty_result is not None and not empty_result.success
     assert panic_result is not None and panic_result.success, panic_result
     assert 'no ack expected' in panic_result.message
-    shouts = [c for c in wire if c and c['code'] == CODE_ABORT_ALL]
+    shouts = [c for c in wire if c and c['code'] == CommandCode.ABORT_ALL]
     assert len(shouts) == 3, wire
     assert all(c['confirm'] == CONFIRM_ALL and c['sender'] == 7 for c in shouts)
     assert len({c['seq'] for c in shouts}) == 3
@@ -407,14 +435,14 @@ def test_stop_telemetry_acks_and_service_waits():
     st = _start_cmd(handle_telemetry='true')
     verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CODE_STOP_TELEMETRY, dest=7, sender=67, seq=11)
-    ok = pack_command(CODE_OK, dest=67, sender=7, seq=11)
+    blob = pack_command(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=11)
+    ok = pack_command(CommandCode.OK, dest=67, sender=7, seq=11)
     deadline = time.time() + 8
     while time.time() < deadline and not (
             _dollar_b(ok) in st.fake.raw_bytes() and len(verbs) >= 1):
         st.fake.inject(_frame(67, blob))
         time.sleep(0.3)
-    other = pack_command(CODE_STOP_TELEMETRY, dest=5, sender=67, seq=12)
+    other = pack_command(CommandCode.STOP_TELEMETRY, dest=5, sender=67, seq=12)
     st.fake.inject(_frame(67, other))
     time.sleep(0.3)
 
@@ -426,12 +454,12 @@ def test_stop_telemetry_acks_and_service_waits():
         while not stop_watch.is_set():
             for sent in _payloads(st.fake.raw_bytes()):
                 cmd = unpack_command(sent)
-                if (cmd is None or cmd['code'] != CODE_STOP_TELEMETRY
+                if (cmd is None or cmd['code'] != CommandCode.STOP_TELEMETRY
                         or cmd['seq'] in answered):
                     continue
                 answered.add(cmd['seq'])
                 reply = pack_command(
-                    CODE_OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
+                    CommandCode.OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
                 st.fake.inject(_frame(cmd['dest'], reply))
                 return
             time.sleep(0.05)
@@ -450,7 +478,7 @@ def test_stop_telemetry_acks_and_service_waits():
     node_out, _ = st.stop()
     assert _dollar_b(ok) in st.fake.raw_bytes(), node_out
     assert verbs and all(msg.data == 'STOP_TELEMETRY' for msg in verbs), verbs
-    stray = pack_command(CODE_OK, dest=67, sender=7, seq=12)
+    stray = pack_command(CommandCode.OK, dest=67, sender=7, seq=12)
     assert _dollar_b(stray) not in st.fake.raw_bytes()
     assert result is not None and result.success, f'{result}\n{node_out}'
     assert 'ack from 005' in result.message
@@ -462,81 +490,80 @@ def test_stop_telemetry_acks_and_service_waits():
 def test_stop_telemetry_is_ignored_without_the_telemetry_flag():
     st = _start_cmd()
     time.sleep(0.5)
-    blob = pack_command(CODE_STOP_TELEMETRY, dest=7, sender=67, seq=6)
+    blob = pack_command(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=6)
     st.fake.inject(_frame(67, blob))
     time.sleep(0.6)
     node_out, _ = st.stop()
     assert not any(
-        cmd and cmd['code'] == CODE_OK for cmd in _commands(st)), node_out
+        cmd and cmd['code'] == CommandCode.OK for cmd in _commands(st)), node_out
+
+
+def _send_until_acked(st, blob, ok, published):
+    """Inject ``blob`` from modem 67 until its OK is on the air and something was published."""
+    deadline = time.time() + 8
+    while time.time() < deadline and not (
+            _dollar_b(ok) in st.fake.raw_bytes() and len(published) >= 1):
+        st.fake.inject(_frame(67, blob))
+        time.sleep(0.3)
+
+
+def _repeat_then_other_modem(st, blob, ok, other):
+    """Repeat ``blob`` (re-acked, not re-acted), then send ``other``, addressed elsewhere."""
+    st.fake.inject(_frame(67, blob))
+    wait_until(lambda: st.fake.raw_bytes().count(_dollar_b(ok)) >= 2, timeout=4)
+    st.fake.inject(_frame(67, other))
+    time.sleep(0.5)
 
 
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_enough_publishes_tst_signal_and_acks():
-    """ENOUGH for this modem is a tst $enough, and it does not abort."""
+    """ENOUGH for this modem is a tst signal-unit $enough that waraps_officer accepts; it does not abort."""
     import json
 
     from std_msgs.msg import Empty, String
 
-    wasp = pytest.importorskip('wasp_bt.waraps.waraps_task_handler')
+    commands = pytest.importorskip(
+        'waraps_officer.commands', reason='smarc2 waraps_officer (the tst command parser) not built')
 
     st = _start_cmd()
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     enoughs = st.probe.collect(String, Topics.WARA_PS_TST_COMMAND_TOPIC)
-    handler = wasp.WaraPSTaskHandler(st.probe.node, {
-        'name': 'lolo',
-        'levels': [],
-        'agent-uuid': 'test-agent',
-    })
-    handler.tasks_executing = [
-        {'task-uuid': 'one', 'status': 'running', 'name': 'lolo-tuper'},
-        {'task-uuid': 'two', 'status': 'running', 'name': 'move-to'},
-    ]
-    # Feed the published string in ourselves so the handler and the
-    # subscription cannot both pop the queue.
-    st.probe.node.destroy_subscription(handler._wara_ps_tst_command_sub)
     time.sleep(0.8)
-    blob = pack_command(CODE_ENOUGH, dest=7, sender=67, seq=11)
-    ok = pack_command(CODE_OK, dest=67, sender=7, seq=11)
-    deadline = time.time() + 8
-    while time.time() < deadline and not (
-            _dollar_b(ok) in st.fake.raw_bytes() and len(enoughs) >= 1):
-        st.fake.inject(_frame(67, blob))
-        time.sleep(0.3)
-    # A repeat of the same seq acks again and does not publish a second enough.
-    st.fake.inject(_frame(67, blob))
-    wait_until(
-        lambda: st.fake.raw_bytes().count(_dollar_b(ok)) >= 2, timeout=4)
-    other = pack_command(CODE_ENOUGH, dest=5, sender=67, seq=12)
-    st.fake.inject(_frame(67, other))
-    time.sleep(0.5)
-    if handler.tasks_executing and enoughs:
-        handler._tst_command_cb(enoughs[0])
+    blob = pack_command(CommandCode.ENOUGH, dest=7, sender=67, seq=11)
+    ok = pack_command(CommandCode.OK, dest=67, sender=7, seq=11)
+    _send_until_acked(st, blob, ok, enoughs)
+    _repeat_then_other_modem(
+        st, blob, ok, pack_command(CommandCode.ENOUGH, dest=5, sender=67, seq=12))
     node_out, _ = st.stop()
-    assert _dollar_b(ok) in st.fake.raw_bytes() and len(enoughs) == 1, node_out
+    raw = st.fake.raw_bytes()
+    # Acked once and again for the repeat; the frame for modem 5 gets no ack.
+    assert raw.count(_dollar_b(ok)) == 2, node_out
+    assert _dollar_b(pack_command(CommandCode.OK, dest=67, sender=7, seq=12)) not in raw
+    assert len(enoughs) == 1, node_out
     assert len(aborts) == 0
     body = json.loads(enoughs[0].data)
-    assert body['command'] == 'signal-unit'
-    assert body['signal'] == '$enough'
     assert body['unit'] == '/lolo'
     assert 'task-uuid' not in body and 'tst-uuid' not in body
-    assert handler.tasks_executing == []
-    assert [task['status'] for task in handler.past_tasks] == ['enough', 'enough']
-    assert handler.emergency_flag is False
-    assert handler.aborted_flag is True
+    parsed = commands.parse_tst(body)
+    assert isinstance(parsed, commands.SignalUnit), parsed
+    assert parsed.signal == '$enough'
+    assert parsed.com_uuid == 'acoustic-enough-067-11'
 
 
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_enough_task_signals_only_the_running_task():
-    """ENOUGH_TASK is signal-task $enough for the first executing task."""
+    """ENOUGH_TASK is a signal-task $enough for the first executing task, as waraps_officer reads it."""
     import json
 
-    from std_msgs.msg import String
+    from std_msgs.msg import Empty, String
 
-    wasp = pytest.importorskip('wasp_bt.waraps.waraps_task_handler')
+    commands = pytest.importorskip(
+        'waraps_officer.commands', reason='smarc2 waraps_officer (the exec command parser) not built')
 
     st = _start_cmd()
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     signals = st.probe.collect(String, Topics.WARA_PS_EXEC_COMMAND_TOPIC)
     pub = st.probe.node.create_publisher(String, Topics.WARA_PS_SENSOR_EXECUTING_TASKS_TOPIC, 10)
     listed = String()
@@ -544,40 +571,33 @@ def test_enough_task_signals_only_the_running_task():
         {'task-uuid': 'one', 'status': 'running'},
         {'task-uuid': 'two', 'status': 'started'},
     ])
-    handler = wasp.WaraPSTaskHandler(st.probe.node, {
-        'name': 'lolo',
-        'levels': ['direct_execution'],
-        'agent-uuid': 'test-agent',
-        'pulse_rate': 1.0,
-    })
-    handler.tasks_executing = [
-        {'task-uuid': 'one', 'status': 'running', 'task': {'name': 'move-to'}},
-        {'task-uuid': 'two', 'status': 'started', 'task': {'name': 'move-to'}},
-    ]
-    st.probe.node.destroy_subscription(handler._wara_ps_exec_command_sub)
     time.sleep(0.6)
     for _ in range(8):
         pub.publish(listed)
         time.sleep(0.05)
-    blob = pack_command(CODE_ENOUGH_TASK, dest=7, sender=67, seq=21)
-    ok = pack_command(CODE_OK, dest=67, sender=7, seq=21)
+    blob = pack_command(CommandCode.ENOUGH_TASK, dest=7, sender=67, seq=21)
+    ok = pack_command(CommandCode.OK, dest=67, sender=7, seq=21)
     deadline = time.time() + 8
     while time.time() < deadline and not (
             _dollar_b(ok) in st.fake.raw_bytes() and len(signals) >= 1):
         st.fake.inject(_frame(67, blob))
         pub.publish(listed)
         time.sleep(0.3)
+    _repeat_then_other_modem(
+        st, blob, ok, pack_command(CommandCode.ENOUGH_TASK, dest=5, sender=67, seq=22))
     node_out, _ = st.stop()
+    raw = st.fake.raw_bytes()
+    assert raw.count(_dollar_b(ok)) == 2, node_out
+    assert _dollar_b(pack_command(CommandCode.OK, dest=67, sender=7, seq=22)) not in raw
     assert len(signals) == 1, node_out
+    assert len(aborts) == 0
     body = json.loads(signals[0].data)
-    assert body['command'] == 'signal-task'
-    assert body['signal'] == '$enough'
-    assert body['task-uuid'] == 'one'
-    handler._exec_command_cb(signals[0])
-    assert [task['task-uuid'] for task in handler.tasks_executing] == ['two']
-    assert handler.past_tasks[0]['task-uuid'] == 'one'
-    assert handler.past_tasks[0]['status'] == 'enough'
-    assert handler.emergency_flag is False
+    parsed = commands.parse_exec_command(body)
+    assert isinstance(parsed, commands.SignalTask), parsed
+    # Only the running task; 'two' stays queued.
+    assert parsed.task_uuid == 'one'
+    assert parsed.signal == '$enough'
+    assert parsed.com_uuid == 'acoustic-enough-task-067-21'
 
 
 @_skip
@@ -595,12 +615,12 @@ def test_enough_service_waits_for_ok():
         while not stop_watch.is_set():
             for sent in _payloads(st.fake.raw_bytes()):
                 cmd = unpack_command(sent)
-                if (cmd is None or cmd['code'] != CODE_ENOUGH
+                if (cmd is None or cmd['code'] != CommandCode.ENOUGH
                         or cmd['seq'] in answered):
                     continue
                 answered.add(cmd['seq'])
                 reply = pack_command(
-                    CODE_OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
+                    CommandCode.OK, dest=cmd['sender'], sender=cmd['dest'], seq=cmd['seq'])
                 st.fake.inject(_frame(cmd['dest'], reply))
                 return
             time.sleep(0.05)
@@ -617,7 +637,7 @@ def test_enough_service_waits_for_ok():
     thread.join(timeout=1)
     result = future.result()
     node_out, _ = st.stop()
-    sent = [c for c in _commands(st) if c and c['code'] == CODE_ENOUGH]
+    sent = [c for c in _commands(st) if c and c['code'] == CommandCode.ENOUGH]
     assert sent and sent[0]['dest'] == 5, node_out
     assert result is not None and result.success, f'{result}\n{node_out}'
     assert 'ENOUGH' in result.message

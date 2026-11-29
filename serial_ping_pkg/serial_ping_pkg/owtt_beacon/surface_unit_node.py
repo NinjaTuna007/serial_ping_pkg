@@ -44,11 +44,22 @@ from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document, make_
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.common.acoustic_command import (
-    air_command_code,
+    CommandCode,
     is_beacon_ok,
     modem_int,
     pack_command,
+    parse_command,
     unpack_command,
+)
+
+# What an MQTT request may make the commander transmit to the beacon. Each is
+# addressed and acked; ABORT_ALL is a shout with neither, so it is not here.
+_MQTT_CODES = (
+    CommandCode.START_TELEMETRY,
+    CommandCode.STOP_TELEMETRY,
+    CommandCode.ABORT,
+    CommandCode.ENOUGH,
+    CommandCode.ENOUGH_TASK,
 )
 
 
@@ -242,7 +253,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             return
         command = str(cmd.get('command', '')).upper()
         request_id = cmd.get('request_id')
-        if air_command_code(command) is None or request_id is None:
+        if parse_command(command) not in _MQTT_CODES or request_id is None:
             return
         if request_id in self._acked_request_ids:
             return  # already handled this request
@@ -259,8 +270,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 f"Not transmitting {command}: beacon.modem_id and own modem id "
                 "must both be 001-255.")
             return
-        code = air_command_code(command)
-        if code is None:
+        code = parse_command(command)
+        if code not in _MQTT_CODES:
             return
         self._cmd_seq = 1 if self._cmd_seq >= 65535 else self._cmd_seq + 1
         try:

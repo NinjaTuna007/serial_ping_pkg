@@ -44,6 +44,7 @@ from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
+from serial_ping_pkg.common.acoustic_command import CommandCode
 from serial_ping_pkg.common.ascii_on_air import LATLON_DECIMALS
 
 
@@ -274,9 +275,9 @@ class BeaconNode(WireSafeSerialNode):
 
     def _on_telemetry_command(self, msg):
         verb = (msg.data or '').split(' ', 1)[0]
-        if verb not in ('START_TELEMETRY', 'STOP_TELEMETRY'):
+        if verb not in (CommandCode.START_TELEMETRY.name, CommandCode.STOP_TELEMETRY.name):
             return
-        want_broadcasting = (verb == 'START_TELEMETRY')
+        want_broadcasting = (verb == CommandCode.START_TELEMETRY.name)
         transition = (want_broadcasting != self.broadcasting)
         self.broadcasting = want_broadcasting
         if transition:
