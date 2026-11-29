@@ -8,6 +8,7 @@ horizontal: the caller has already removed the beacon depth.
 import math
 
 import numpy as np
+from scipy.optimize import least_squares
 
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 
@@ -53,30 +54,36 @@ def multilaterate(
     """Least-squares multilateration of a point from N>=2 range circles.
 
     ``anchors`` is a list of (x, y) anchor positions and ``ranges`` the measured
-    range to each, all in a local planar (ENU) frame. Minimises
-    ``sum_i (||x - anchor_i|| - range_i)^2`` with Gauss-Newton, seeded from
-    ``init`` (which also resolves the two-point ambiguity for N == 2). Naturally
-    uses ALL anchors, so accuracy improves as more receivers report.
+    range to each, all in a local planar (ENU) frame, metres. Minimises
+    ``sum_i (||x - anchor_i|| - range_i)^2`` with scipy's Levenberg-Marquardt,
+    seeded from ``init`` (which also resolves the two-point ambiguity for
+    N == 2). Naturally uses ALL anchors, so accuracy improves as more
+    receivers report. ``iters`` bounds the solver's iterations and ``tol`` is
+    the step (m) at which it stops.
     """
+    if len(anchors) < 2:
+        raise ValueError(f'multilaterate needs at least 2 anchors, got {len(anchors)}')
     P = np.asarray(anchors, dtype=float)
     r = np.asarray(ranges, dtype=float)
-    x = np.asarray(init, dtype=float)
-    for _ in range(iters):
-        d = x - P                                   # (N, 2)
-        dist = np.hypot(d[:, 0], d[:, 1])
-        dist = np.where(dist < 1e-6, 1e-6, dist)
-        res = dist - r                              # (N,)
-        J = d / dist[:, None]                       # (N, 2)
-        H = J.T @ J
-        g = J.T @ res
-        try:
-            step = np.linalg.solve(H, -g)
-        except np.linalg.LinAlgError:
-            break
-        x = x + step
-        if math.hypot(step[0], step[1]) < tol:
-            break
-    return float(x[0]), float(x[1])
+    x0 = np.asarray(init, dtype=float)
+
+    def residuals(x: np.ndarray) -> np.ndarray:
+        d = x - P
+        return np.hypot(d[:, 0], d[:, 1]) - r
+
+    def jacobian(x: np.ndarray) -> np.ndarray:
+        d = x - P
+        # A point on an anchor gets a zero row: that anchor says nothing about
+        # direction there.
+        dist = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-6)
+        return d / dist[:, None]
+
+    # scipy's xtol is relative to the size of x; tol is an absolute step in
+    # metres, so scale it by how far from the frame's origin the point is.
+    xtol = tol / max(1.0, float(np.hypot(*x0)))
+    result = least_squares(
+        residuals, x0, jac=jacobian, method='lm', xtol=xtol, max_nfev=iters * (len(x0) + 1))
+    return float(result.x[0]), float(result.x[1])
 
 
 def pair_solutions(
@@ -120,9 +127,10 @@ def refine(
     start = enu_from_latlon(lat0, lon0, *seed)
     x, y = multilaterate(anchors, ranges, start)
     # Near-singular case: when two circles just miss, the seed is the radical
-    # foot on the baseline, where both Jacobian rows are parallel and one
-    # Gauss-Newton step can throw the point thousands of km across the
-    # baseline. A refine is only kept if it fits the ranges better.
+    # foot on the baseline, where both Jacobian rows are parallel. A plain
+    # Gauss-Newton step there threw the point thousands of km across the
+    # baseline; Levenberg-Marquardt damps that, and this check stays as a
+    # cheap backstop: a refine is only kept if it fits the ranges better.
     if _squared_residuals(anchors, ranges, (x, y)) >= _squared_residuals(anchors, ranges, start):
         return seed
     return offset_latlon(lat0, lon0, x, y)
