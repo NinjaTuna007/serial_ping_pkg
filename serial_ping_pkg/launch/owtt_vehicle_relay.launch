@@ -3,6 +3,7 @@
     <!-- One process for the whole fleet. Subscribes to every stick's
          sensor/acoustic and writes the vehicle's position, depth, and speed
          while that vehicle's heartbeat is stale. -->
+    <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
     <arg name="mqtt_host" default="20.240.40.232"/>
     <arg name="mqtt_port" default="1884"/>
     <arg name="beacon_name" default="lolo"/>
@@ -12,6 +13,7 @@
           exec="owtt_vehicle_relay"
           name="owtt_vehicle_relay"
           output="screen">
+        <param name="use_sim_time" value="$(var use_sim_time)"/>
         <param name="mqtt.host" type="str" value="$(var mqtt_host)"/>
         <param name="mqtt.port" value="$(var mqtt_port)"/>
         <param name="beacon.name" type="str" value="$(var beacon_name)"/>
