@@ -16,14 +16,20 @@ import math
 from dataclasses import dataclass
 
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
+from serial_ping_pkg.owtt_beacon.multilateration import FIRST_FIX_SIDES, pick_solution
 
 # Weight kept on a branch's past cost each epoch, so old evidence fades.
 _COST_DECAY = 0.6
 # Cost weight on the squared metres a step goes past the speed budget.
 _OVER_SPEED_WEIGHT = 4.0
 # Cost added to every branch but the one nearest a reported GPS: large enough
-# that one report decides the branch.
+# that one report decides the branch. Also what a branch spawned off a known
+# track starts with (see track). It decays like any cost, so after ~18 epochs
+# motion evidence decides again.
 _SEED_PENALTY = 1.0e4
+# Cost the non-preferred side starts with on a first two-candidate fix: enough
+# to order the branches, small enough that the first real evidence overrules it.
+_FIRST_FIX_SIDE_COST = 1.0
 # Branches closer than this are one (>=3 receivers, or converged): keep the cheaper.
 _MERGE_DISTANCE_M = 3.0
 
@@ -38,14 +44,23 @@ class _Hypothesis:
     v_north_mps: float
     t: float             # s, when it was last updated
     cost: float          # accumulated motion inconsistency, lower is better
+    # Its last update had one candidate or a reported GPS: no mirror to confuse.
+    unambiguous: bool = False
 
 
 class MirrorTracker:
     """Keeps up to two branches and says which is the beacon and which the mirror."""
 
-    def __init__(self, max_speed_mps: float) -> None:
-        """Track a beacon that moves no faster than ``max_speed_mps``."""
+    def __init__(self, max_speed_mps: float, first_fix_side: str) -> None:
+        """Track a beacon no faster than ``max_speed_mps``; ``first_fix_side`` is one of ``FIRST_FIX_SIDES``.
+
+        The side orders the two branches of a first two-candidate fix (at start
+        or after ``reset``) when there is nothing else to go on.
+        """
+        if first_fix_side not in FIRST_FIX_SIDES:
+            raise ValueError(f'first_fix_side {first_fix_side!r} is not one of {FIRST_FIX_SIDES}')
         self.max_speed_mps = max_speed_mps
+        self.first_fix_side = first_fix_side
         self._hyps: list[_Hypothesis] = []
 
     def reset(self) -> None:
@@ -63,16 +78,26 @@ class MirrorTracker:
         The mirror is only returned when there are two candidates this epoch.
         """
         if not self._hyps:
-            self._hyps = [self._new_hyp(s, now) for s in sols]
+            # A first two-candidate fix has no history to choose by: the
+            # configured side leads until evidence says otherwise.
+            preferred = pick_solution(sols, None, self.first_fix_side) if len(sols) == 2 else None
+            self._hyps = [
+                self._new_hyp(s, now, cost=0.0 if preferred is None or s is preferred else _FIRST_FIX_SIDE_COST)
+                for s in sols]
         else:
+            # Read before this epoch's update overwrites it.
+            known_track = len(self._hyps) == 1 and self._hyps[0].unambiguous
             self._associate_and_update(sols, now)
             # If we only had one hypothesis but now see two branches, spawn the
             # second so both are tracked from here on.
             if len(self._hyps) == 1 and len(sols) == 2:
                 far = max(sols, key=lambda s: geodesic_m(*s, self._hyps[0].lat, self._hyps[0].lon))
-                seed = self._new_hyp(far, now)
-                seed.cost = self._hyps[0].cost + 1.0
-                self._hyps.append(seed)
+                # Off a track that was unambiguous, the new branch is that
+                # track's mirror: start it as far behind as a reported GPS
+                # would put it. With a still baseline the mirror moves as
+                # smoothly as the beacon, so motion alone may never tell them apart.
+                self._hyps.append(self._new_hyp(
+                    far, now, cost=self._hyps[0].cost + (_SEED_PENALTY if known_track else 1.0)))
 
         if reported is not None:
             best = min(self._hyps, key=lambda h: geodesic_m(h.lat, h.lon, *reported))
@@ -90,6 +115,10 @@ class MirrorTracker:
             self._hyps.sort(key=lambda h: h.cost)
             self._hyps = self._hyps[:1]
 
+        unambiguous = len(sols) == 1 or reported is not None
+        for h in self._hyps:
+            h.unambiguous = unambiguous
+
         self._hyps.sort(key=lambda h: h.cost)
         primary = (self._hyps[0].lat, self._hyps[0].lon)
         mirror = None
@@ -104,8 +133,8 @@ class MirrorTracker:
         return self._hyps[0].v_east_mps, self._hyps[0].v_north_mps
 
     @staticmethod
-    def _new_hyp(latlon: tuple[float, float], now: float) -> _Hypothesis:
-        return _Hypothesis(lat=latlon[0], lon=latlon[1], v_east_mps=0.0, v_north_mps=0.0, t=now, cost=0.0)
+    def _new_hyp(latlon: tuple[float, float], now: float, cost: float) -> _Hypothesis:
+        return _Hypothesis(lat=latlon[0], lon=latlon[1], v_east_mps=0.0, v_north_mps=0.0, t=now, cost=cost)
 
     def _associate_and_update(self, sols: list[tuple[float, float]], now: float) -> None:
         # Pair branches with candidates by the cheapest total distance from

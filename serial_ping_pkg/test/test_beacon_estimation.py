@@ -71,7 +71,7 @@ def test_multilaterate_recovers_known_point() -> None:
 def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
     """The mirror jumps 300 m each epoch; the still beacon wins even when listed second."""
     beacon = _at(100.0, 100.0)
-    tracker = MirrorTracker(max_speed_mps=2.0)
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for epoch in range(8):
         ghost = _at(100.0 + (300.0 if epoch % 2 else -300.0), 100.0)
         primary, mirror = tracker.track([ghost, beacon], now=float(epoch), reported=None)
@@ -82,14 +82,14 @@ def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
 def test_tracker_takes_the_branch_nearest_a_reported_gps_at_once() -> None:
     """One reported position decides the branch on the first epoch."""
     beacon, ghost = _at(0.0, 50.0), _at(0.0, -50.0)
-    tracker = MirrorTracker(max_speed_mps=2.0)
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     primary, mirror = tracker.track([ghost, beacon], now=0.0, reported=_at(1.0, 49.0))
     assert primary == beacon and mirror == ghost
 
 
 def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
     """A candidate 100 m away after 1 s moves the branch 2 m, and its velocity is 2 m/s."""
-    tracker = MirrorTracker(max_speed_mps=2.0)
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     start = _at(0.0, 0.0)
     tracker.track([start], now=0.0, reported=None)
     primary, mirror = tracker.track([_at(100.0, 0.0)], now=1.0, reported=None)
@@ -101,12 +101,48 @@ def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
 
 def test_tracker_merges_branches_that_converge_and_resets() -> None:
     """Branches closer than the merge distance become one; reset forgets them."""
-    tracker = MirrorTracker(max_speed_mps=2.0)
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=0.0, reported=None)
     _, mirror = tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=1.0, reported=None)
     assert mirror is None
     tracker.reset()
     assert tracker.primary_velocity() == (0.0, 0.0)
+
+
+def test_tracker_keeps_the_continuation_after_a_jump_just_over_budget() -> None:
+    """A track known from single candidates keeps its branch when its mirror appears.
+
+    The beacon moves 1 m/s east, 50 m north of a still baseline on the east
+    axis, so its mirror (50 m south) moves just as smoothly. The epoch the
+    mirror appears, the beacon's candidate jumps 2.5 m: just over the 2 m
+    budget, which used to leave the true branch behind the new mirror for good.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    for k in range(10):
+        tracker.track([_at(float(k), 50.0)], now=float(k), reported=None)
+    for k in range(10, 26):
+        east = float(k) + (1.5 if k == 10 else 0.0)
+        beacon, mirror = _at(east, 50.0), _at(east, -50.0)
+        primary, other = tracker.track([mirror, beacon], now=float(k), reported=None)
+        assert geodesic_m(*primary, *beacon) < 5.0, f'epoch {k}: primary is the mirror'
+        assert other is not None and geodesic_m(*other, *mirror) < 5.0
+
+
+@pytest.mark.parametrize('side, expected_north', [('north', 50.0), ('south', -50.0)])
+def test_first_two_candidate_fix_after_reset_takes_the_configured_side(side: str, expected_north: float) -> None:
+    """With no history, the configured side leads, whatever order the candidates come in."""
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=side)
+    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None)
+    tracker.reset()
+    primary, mirror = tracker.track([_at(0.0, -50.0), _at(0.0, 50.0)], now=1.0, reported=None)
+    assert geodesic_m(*primary, *_at(0.0, expected_north)) < 1e-6
+    assert geodesic_m(*mirror, *_at(0.0, -expected_north)) < 1e-6
+
+
+def test_tracker_rejects_an_unknown_side() -> None:
+    """A misspelt side fails at construction."""
+    with pytest.raises(ValueError, match='first_fix_side'):
+        MirrorTracker(max_speed_mps=2.0, first_fix_side='up')
 
 
 # --------------------------------------------------------------- RangeOnlyEkf
@@ -250,6 +286,29 @@ def test_two_receiver_fix_held_fresh_is_one_tracker_update() -> None:
         return fixes
 
     assert run(4) == run(1)
+
+
+def test_mirror_is_not_taken_when_a_receiver_drops() -> None:
+    """Three still receivers, then one stops: the two-receiver fixes stay on the beacon.
+
+    The beacon moves ~0.8 m/s, 3 m deep, with 0.5 m range noise. The third
+    receiver's last range stays fresh until it times out, as in the field.
+    The receivers do not move, so the mirror moves as smoothly as the beacon.
+    """
+    import random
+
+    noise = random.Random(20261129)
+    receivers = {'a': _at(0.0, 0.0), 'b': _at(400.0, 0.0), 'c': _at(150.0, 350.0)}
+    locator = _locator(_Log(), freshness_window_s=10.0)
+    for epoch in range(25):
+        stamp = 1000.0 + 2.0 * epoch
+        beacon = _at(150.0 + 1.4 * epoch, 120.0 + 0.8 * epoch)
+        for unit in ('a', 'b', 'c') if epoch < 10 else ('a', 'b'):
+            slant = math.hypot(geodesic_m(*receivers[unit], *beacon), 3.0) + noise.gauss(0.0, 0.5)
+            locator.add_report(_report(unit, receivers[unit], slant, stamp, {'depth': 3.0}), stamp + 0.2)
+        fix = locator.estimate(now=stamp + 0.5)
+        assert fix is not None
+        assert geodesic_m(*fix.latlon, *beacon) < 5.0, f'epoch {epoch}: {geodesic_m(*fix.latlon, *beacon):.0f} m off'
 
 
 def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:

@@ -80,7 +80,7 @@ class BeaconLocator:
         self.initial_latlon = initial_latlon
         self.use_report_stamp = use_report_stamp
         self.max_clock_skew_s = max_clock_skew_s
-        self.tracker = MirrorTracker(max_speed_mps)
+        self.tracker = MirrorTracker(max_speed_mps, first_fix_side)
         self.ekf = ekf
         self.logger = logger
         self._reports: dict[str, _HeardReport] = {}
