@@ -6,6 +6,7 @@ horizontal: the caller has already removed the beacon depth.
 """
 
 import math
+from enum import Enum
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -145,28 +146,36 @@ def _squared_residuals(
     return sum((math.hypot(point[0] - a[0], point[1] - a[1]) - r) ** 2 for a, r in zip(anchors, ranges))
 
 
-# First-fix choice between two candidates, by the configured side.
-_FIRST_FIX_PICKS = {
-    'north': lambda geos: max(geos, key=lambda g: g[0]),
-    'south': lambda geos: min(geos, key=lambda g: g[0]),
-    'east': lambda geos: max(geos, key=lambda g: g[1]),
-    'west': lambda geos: min(geos, key=lambda g: g[1]),
-}
-FIRST_FIX_SIDES = tuple(_FIRST_FIX_PICKS)
+class FirstFixSide(Enum):
+    """Which of two candidates a first fix takes, with nothing else to go on.
+
+    The value is the ``inference.first_fix_prefer`` word.
+    """
+
+    NORTH = 'north'
+    SOUTH = 'south'
+    EAST = 'east'
+    WEST = 'west'
 
 
 def pick_solution(
     geos: list[tuple[float, float]],
     previous: tuple[float, float] | None,
-    first_fix_side: str,
+    first_fix_side: FirstFixSide,
 ) -> tuple[float, float]:
     """Choose one of 1-2 candidates without a motion model.
 
     The one nearest the previous fix, or, before there is one, the one on
-    ``first_fix_side`` (one of ``FIRST_FIX_SIDES``).
+    ``first_fix_side``. Candidates are (lat, lon).
     """
     if len(geos) == 1 or geos[0] == geos[1]:
         return geos[0]
     if previous is not None:
         return min(geos, key=lambda g: geodesic_m(*g, *previous))
-    return _FIRST_FIX_PICKS[first_fix_side](geos)
+    if first_fix_side is FirstFixSide.NORTH:
+        return max(geos, key=lambda g: g[0])
+    if first_fix_side is FirstFixSide.SOUTH:
+        return min(geos, key=lambda g: g[0])
+    if first_fix_side is FirstFixSide.EAST:
+        return max(geos, key=lambda g: g[1])
+    return min(geos, key=lambda g: g[1])

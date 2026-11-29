@@ -7,9 +7,10 @@ import pytest
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
-from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
 from serial_ping_pkg.owtt_beacon.multilateration import (
+    FirstFixSide,
     circle_intersections,
     multilaterate,
     pair_solutions,
@@ -91,7 +92,7 @@ def test_refine_keeps_the_seed_when_the_circles_just_miss() -> None:
 def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
     """The mirror jumps 300 m each epoch; the still beacon wins even when listed second."""
     beacon = _at(100.0, 100.0)
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for epoch in range(8):
         ghost = _at(100.0 + (300.0 if epoch % 2 else -300.0), 100.0)
         primary, mirror = tracker.track([ghost, beacon], now=float(epoch), reported=None, receiver_count=2)
@@ -102,7 +103,7 @@ def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
 def test_tracker_takes_the_branch_nearest_a_reported_gps_at_once() -> None:
     """One reported position decides the branch on the first epoch."""
     beacon, ghost = _at(0.0, 50.0), _at(0.0, -50.0)
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     primary, mirror = tracker.track([ghost, beacon], now=0.0, reported=_at(1.0, 49.0), receiver_count=2)
     assert primary == beacon and mirror == ghost
 
@@ -112,7 +113,7 @@ def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
 
     The velocity is what feasible candidate motion said before: 1 m/s east.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     tracker.track([_at(0.0, 0.0)], now=0.0, reported=None, receiver_count=3)
     start = _at(1.0, 0.0)
     tracker.track([start], now=1.0, reported=None, receiver_count=3)
@@ -125,7 +126,7 @@ def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
 
 def test_tracker_merges_branches_that_converge_and_resets() -> None:
     """Branches closer than the merge distance become one; reset forgets them."""
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=0.0, reported=None, receiver_count=2)
     _, mirror = tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=1.0, reported=None, receiver_count=2)
     assert mirror is None
@@ -141,7 +142,7 @@ def test_tracker_keeps_the_continuation_after_a_jump_just_over_budget() -> None:
     mirror appears, the beacon's candidate jumps 2.5 m: just over the 2 m
     budget, which used to leave the true branch behind the new mirror for good.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(10):
         tracker.track([_at(float(k), 50.0)], now=float(k), reported=None, receiver_count=3)
     for k in range(10, 26):
@@ -161,7 +162,7 @@ def test_tracker_velocity_is_the_beacons_while_a_branch_catches_up() -> None:
     velocity is the candidates' 1 m/s east, not the 2 m/s cap toward them,
     and it has caught up within 8 epochs.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(10):
         tracker.track([_at(float(k), 0.0)], now=float(k), reported=None, receiver_count=3)
     for k in range(10, 22):
@@ -182,7 +183,7 @@ def test_one_candidate_epoch_does_not_drag_the_far_branch() -> None:
     the mirror branch must sit on the mirror candidate, not 2 m short of it
     after being dragged toward the beacon.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(6):
         tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
     tracker.track([_at(6.0, 15.0)], now=6.0, reported=None, receiver_count=3)
@@ -199,7 +200,7 @@ def test_lone_candidates_make_the_updated_branch_primary_over_a_cheaper_mirror()
     track: by the second, the primary is the branch that took them, and it
     follows the candidate.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     primary, _ = tracker.track([_at(0.0, -15.0), _at(0.0, 15.0)], now=0.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *_at(0.0, 15.0)) < 1e-6        # the mirror leads at first
     for k in (1, 2, 3):
@@ -219,7 +220,7 @@ def test_mirror_branch_is_retired_by_a_three_receiver_stretch() -> None:
     shows a branch that is not returned). When two candidates come back, the
     mirror is a fresh branch on the mirror candidate and the beacon stays primary.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(5):
         tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
     for k in range(5, 11):
@@ -240,7 +241,7 @@ def test_just_miss_singles_from_two_receivers_settle_nothing() -> None:
     neither is marked unambiguous (the branch list is read directly; nothing
     in the output shows it).
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(3):
         tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
     for k in range(3, 6):
@@ -255,7 +256,7 @@ def test_mirror_after_just_miss_singles_is_not_spawned_as_settled() -> None:
     When two candidates appear, the new mirror branch starts one cost unit
     behind, not a reported-GPS penalty behind: nothing proved there was no mirror.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     for k in range(4):
         tracker.track([_at(float(k), 15.0)], now=float(k), reported=None, receiver_count=2)
     tracker.track([_at(4.0, 15.0), _at(4.0, -15.0)], now=4.0, reported=None, receiver_count=2)
@@ -271,7 +272,7 @@ def test_pairing_that_needs_a_jump_is_refused() -> None:
     is taken, though its total (7.8 m) is larger than the swap's (7.3 m), so
     both branches land on their candidates; the swap would leave one 0.3 m short.
     """
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
     tracker.track([_at(0.0, 0.0), _at(6.0, 0.0)], now=0.0, reported=None, receiver_count=2)
     # 3.9 / 3.0 m and 4.3 / 3.9 m from the branches at (0, 0) / (6, 0).
     cand_a, cand_b = _at(3.518, 1.684), _at(3.273, -2.789)
@@ -285,18 +286,12 @@ def test_pairing_that_needs_a_jump_is_refused() -> None:
 @pytest.mark.parametrize('side, expected_north', [('north', 50.0), ('south', -50.0)])
 def test_first_two_candidate_fix_after_reset_takes_the_configured_side(side: str, expected_north: float) -> None:
     """With no history, the configured side leads, whatever order the candidates come in."""
-    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=side)
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide(side))
     tracker.track([_at(0.0, 0.0)], now=0.0, reported=None, receiver_count=3)
     tracker.reset()
     primary, mirror = tracker.track([_at(0.0, -50.0), _at(0.0, 50.0)], now=1.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *_at(0.0, expected_north)) < 1e-6
     assert geodesic_m(*mirror, *_at(0.0, -expected_north)) < 1e-6
-
-
-def test_tracker_rejects_an_unknown_side() -> None:
-    """A misspelt side fails at construction."""
-    with pytest.raises(ValueError, match='first_fix_side'):
-        MirrorTracker(max_speed_mps=2.0, first_fix_side='up')
 
 
 # --------------------------------------------------------------- RangeOnlyEkf
@@ -350,12 +345,11 @@ def _report(unit: str, unit_at: tuple[float, float], range_m: float, stamp: floa
 
 
 def _locator(log: _Log, **overrides: object) -> BeaconLocator:
+    """A locator on the node defaults, but the EKF tuning of ``_ekf`` and a 5 s skew limit."""
     config = dict(
-        freshness_window_s=10.0, min_units=2, first_fix_side='north', assumed_depth_m=0.0,
-        motion_model=True, max_speed_mps=2.0, use_reported_position=True, single_receiver=True,
-        initial_latlon=None, use_report_stamp=True, max_clock_skew_s=5.0, ekf=_ekf(), logger=log)
+        range_std_m=1.0, single_init_pos_std_m=20.0, process_accel_std_mps2=0.1, max_clock_skew_s=5.0)
     config.update(overrides)
-    return BeaconLocator(**config)
+    return BeaconLocator(InferenceConfig(**config), logger=log)
 
 
 def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None:
@@ -375,7 +369,7 @@ def test_locator_triangulates_three_receivers_through_the_beacon_depth() -> None
 def test_locator_falls_back_to_the_ekf_with_one_receiver() -> None:
     """One receiver and a configured start give a fix from the range-only EKF."""
     log = _Log()
-    locator = _locator(log, initial_latlon=_at(0.0, 0.0))
+    locator = _locator(log, initial_lat=ORIGIN[0], initial_lon=ORIGIN[1])
     locator.add_report(_report('a', _at(50.0, 0.0), 50.0, 100.0), recv_time=100.1)
     fix = locator.estimate(now=100.5)
     assert fix is not None and fix.mirror is None and [r.surface_unit for r in fix.used] == ['a']
@@ -403,7 +397,7 @@ def test_locator_drops_stale_reports_and_reset_forgets_everything() -> None:
 
 def _single_receiver_steps(updates_per_range: int) -> list[tuple[float, float]]:
     """Fixes from two ranges to one receiver, each held fresh for ``updates_per_range`` estimates."""
-    locator = _locator(_Log(), initial_latlon=_at(0.0, 0.0))
+    locator = _locator(_Log(), initial_lat=ORIGIN[0], initial_lon=ORIGIN[1])
     fixes = []
     for stamp, unit_at, range_m in ((100.0, _at(50.0, 0.0), 49.0), (104.0, _at(0.0, 50.0), 51.0)):
         locator.add_report(_report('a', unit_at, range_m, stamp), recv_time=stamp + 0.1)
@@ -471,14 +465,15 @@ def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:
     report = _report('a', _at(0.0, 0.0), 10.0, 100.0)
     assert locator.measurement_time(report, 102.0) == 100.0
     assert locator.measurement_time(report, 110.0) == 110.0
-    locator.use_report_stamp = False
-    assert locator.measurement_time(report, 102.0) == 102.0
+    arrival_only = _locator(_Log(), use_report_stamp=False)
+    assert arrival_only.measurement_time(report, 102.0) == 102.0
 
 
-def test_unknown_first_fix_side_is_rejected() -> None:
-    """A misspelt inference.first_fix_prefer fails at start, not silently as north."""
-    with pytest.raises(ValueError, match='first_fix_prefer'):
-        _locator(_Log(), first_fix_side='up')
+def test_first_fix_side_reads_the_parameter_word() -> None:
+    """The enum's values are the inference.first_fix_prefer words; a misspelt one fails."""
+    assert [side.value for side in FirstFixSide] == ['north', 'south', 'east', 'west']
+    with pytest.raises(ValueError):
+        FirstFixSide('up')
 
 
 def test_enu_helper_sanity() -> None:

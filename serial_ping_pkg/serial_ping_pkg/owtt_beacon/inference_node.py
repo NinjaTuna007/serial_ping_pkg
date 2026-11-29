@@ -32,7 +32,7 @@ import math
 import re
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import rclpy
 from rclpy.node import Node
@@ -47,8 +47,8 @@ from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
-from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator
-from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator, InferenceConfig
+from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.command_channel import (
     ACK_STATUS_OK,
     BeaconCommandAck,
@@ -87,51 +87,7 @@ class InferenceNode(Node):
             'mqtt.acoustic_topic',
             mqtt_cfg.get('acoustic_topic', '+/unit/surface/+/+/sensor/acoustic'))
 
-        self.declare_parameter('inference.update_period_s', inf_cfg.get('update_period_s', 1.0))
-        # How often to (re)publish the estimate. Faster than update_period_s so the
-        # fix glides via the motion model between range measurements (no jumps).
-        self.declare_parameter('inference.publish_period_s', inf_cfg.get('publish_period_s', 0.1))
-        self.declare_parameter('inference.freshness_window_s', inf_cfg.get('freshness_window_s', 10.0))
-        self.declare_parameter('inference.min_units', inf_cfg.get('min_units', 2))
-        self.declare_parameter('inference.frame_id', inf_cfg.get('frame_id', 'map'))
-        # first-fix disambiguation: which of the two solutions to prefer before
-        # we have a previous estimate: north | south | east | west
-        self.declare_parameter('inference.first_fix_prefer', inf_cfg.get('first_fix_prefer', 'north'))
-        # With only 2 receivers the fix is genuinely two-fold ambiguous; publish
-        # the mirror solution too (on .../estimate_alt) so both show on the map.
-        self.declare_parameter('inference.publish_both', inf_cfg.get('publish_both', True))
-        # Beacon depth (m, +down) to use when telemetry carries none: converts the
-        # measured slant range to a horizontal range. 0 = treat ranges as horizontal.
-        self.declare_parameter('inference.assumed_depth_m', inf_cfg.get('assumed_depth_m', 0.0))
-        # Constant-velocity motion model: disambiguates over time + clamps jumps.
-        self.declare_parameter('inference.motion_model', inf_cfg.get('motion_model', True))
-        self.declare_parameter('inference.max_speed_mps', inf_cfg.get('max_speed_mps', 2.0))
-        # Use the beacon's own reported GPS (telemetry 'position') to lock the
-        # correct branch when it is available (e.g. seed broadcasts before diving).
-        self.declare_parameter('inference.use_reported_position', inf_cfg.get('use_reported_position', True))
-        # Single-receiver range-only EKF: when only one unit reports, track the
-        # beacon from a known initial position + constant-velocity vehicle model.
-        self.declare_parameter('inference.single_receiver', inf_cfg.get('single_receiver', True))
-        # Known initial position to bootstrap the range-only filter (0,0 = use the
-        # beacon's reported GPS, else the last multi-receiver fix).
-        self.declare_parameter('inference.initial_lat', inf_cfg.get('initial_lat', 0.0))
-        self.declare_parameter('inference.initial_lon', inf_cfg.get('initial_lon', 0.0))
-        self.declare_parameter('inference.range_std_m', inf_cfg.get('range_std_m', 2.0))
-        self.declare_parameter('inference.single_init_pos_std_m', inf_cfg.get('single_init_pos_std_m', 50.0))
-        self.declare_parameter('inference.single_init_vel_std_mps', inf_cfg.get('single_init_vel_std_mps', 1.0))
-        self.declare_parameter('inference.process_accel_std_mps2', inf_cfg.get('process_accel_std_mps2', 0.3))
-        # Timestamp handling. Each report carries the surface unit's local 'stamp'
-        # (set when the range was actually measured). Use it -- not the MQTT
-        # arrival time -- as the measurement epoch, so delayed/jittery MQTT
-        # delivery is placed correctly in time (freshness, filter dt, smoothing).
-        # Assumes the surface units' clocks are roughly NTP-synced to this host.
-        self.declare_parameter('inference.use_report_stamp', inf_cfg.get('use_report_stamp', True))
-        # Trust the report 'stamp' only when |arrival - stamp| <= this; beyond it
-        # the sender's clock is assumed unsynced and we fall back to arrival time.
-        self.declare_parameter('inference.max_clock_skew_s', inf_cfg.get('max_clock_skew_s', 30.0))
-        # START/STOP command orchestration (services -> MQTT -> surface units).
-        self.declare_parameter('inference.command_timeout_s', inf_cfg.get('command_timeout_s', 10.0))
-        self.declare_parameter('inference.command_repeat_s', inf_cfg.get('command_repeat_s', 1.5))
+        self.config = self._read_inference_config(inf_cfg)
 
         self.beacon_name = self.get_parameter('beacon.name').get_parameter_value().string_value
         self.mqtt_host = self.get_parameter('mqtt.host').get_parameter_value().string_value
@@ -141,57 +97,12 @@ class InferenceNode(Node):
         self.mqtt_password = self.get_parameter('mqtt.password').get_parameter_value().string_value
         self.mqtt_topic_prefix = self.get_parameter('mqtt.topic_prefix').get_parameter_value().string_value
         self.mqtt_acoustic_topic = self.get_parameter('mqtt.acoustic_topic').get_parameter_value().string_value
-        self.update_period_s = self.get_parameter('inference.update_period_s').get_parameter_value().double_value
-        self.publish_period_s = self.get_parameter('inference.publish_period_s').get_parameter_value().double_value
-        self.freshness_window_s = self.get_parameter('inference.freshness_window_s').get_parameter_value().double_value
-        self.min_units = self.get_parameter('inference.min_units').get_parameter_value().integer_value
-        self.frame_id = self.get_parameter('inference.frame_id').get_parameter_value().string_value
-        self.first_fix_prefer = self.get_parameter('inference.first_fix_prefer').get_parameter_value().string_value.lower()
-        self.publish_both = self.get_parameter('inference.publish_both').get_parameter_value().bool_value
-        self.assumed_depth_m = self.get_parameter('inference.assumed_depth_m').get_parameter_value().double_value
-        self.motion_model = self.get_parameter('inference.motion_model').get_parameter_value().bool_value
-        self.max_speed_mps = self.get_parameter('inference.max_speed_mps').get_parameter_value().double_value
-        self.use_reported_position = self.get_parameter('inference.use_reported_position').get_parameter_value().bool_value
-        self.single_receiver = self.get_parameter('inference.single_receiver').get_parameter_value().bool_value
-        self.initial_lat = self.get_parameter('inference.initial_lat').get_parameter_value().double_value
-        self.initial_lon = self.get_parameter('inference.initial_lon').get_parameter_value().double_value
-        self.range_std_m = self.get_parameter('inference.range_std_m').get_parameter_value().double_value
-        self.single_init_pos_std_m = self.get_parameter('inference.single_init_pos_std_m').get_parameter_value().double_value
-        self.single_init_vel_std_mps = self.get_parameter('inference.single_init_vel_std_mps').get_parameter_value().double_value
-        self.process_accel_std_mps2 = self.get_parameter('inference.process_accel_std_mps2').get_parameter_value().double_value
-        self.use_report_stamp = self.get_parameter('inference.use_report_stamp').get_parameter_value().bool_value
-        self.max_clock_skew_s = self.get_parameter('inference.max_clock_skew_s').get_parameter_value().double_value
-        self.command_timeout_s = self.get_parameter('inference.command_timeout_s').get_parameter_value().double_value
-        self.command_repeat_s = self.get_parameter('inference.command_repeat_s').get_parameter_value().double_value
 
         # The MQTT thread adds reports, the update timer estimates, and the
         # START/STOP services reset: all three touch the locator and the smooth
         # target, so all three hold this lock while they do.
         self._lock = threading.Lock()
-        initial = (self.initial_lat, self.initial_lon)
-        self.locator = BeaconLocator(
-            freshness_window_s=self.freshness_window_s,
-            min_units=self.min_units,
-            first_fix_side=self.first_fix_prefer,
-            assumed_depth_m=self.assumed_depth_m,
-            motion_model=self.motion_model,
-            max_speed_mps=self.max_speed_mps,
-            use_reported_position=self.use_reported_position,
-            single_receiver=self.single_receiver,
-            # 0, 0 is the documented "no configured start".
-            initial_latlon=None if initial == (0.0, 0.0) else initial,
-            use_report_stamp=self.use_report_stamp,
-            max_clock_skew_s=self.max_clock_skew_s,
-            ekf=RangeOnlyEkf(
-                range_std_m=self.range_std_m,
-                init_pos_std_m=self.single_init_pos_std_m,
-                init_vel_std_mps=self.single_init_vel_std_mps,
-                process_accel_std_mps2=self.process_accel_std_mps2,
-                max_speed_mps=self.max_speed_mps,
-                max_dt_s=self.freshness_window_s,
-            ),
-            logger=self.get_logger(),
-        )
+        self.locator = BeaconLocator(self.config, logger=self.get_logger())
 
         # NavSatFix publishers for each surface receiver's own GPS, created lazily.
         self._receiver_pubs = {}      # unit_name -> publisher
@@ -243,17 +154,52 @@ class InferenceNode(Node):
             self._on_stop_service,
             callback_group=self._srv_group)
 
-        self.timer = self.create_timer(self.update_period_s, self.update)
+        self.timer = self.create_timer(self.config.update_period_s, self.update)
         # Fast publish timer: dead-reckons the latest fix along its velocity so the
         # estimate streams smoothly. Reentrant so a blocking START/STOP service or
         # the slower update() never stalls it.
         self.smooth_timer = self.create_timer(
-            self.publish_period_s, self._publish_smooth, callback_group=self._srv_group)
+            self.config.publish_period_s, self._publish_smooth, callback_group=self._srv_group)
         self.get_logger().info(
             f"OWTT inference node up: MQTT {self.mqtt_host}:{self.mqtt_port} "
             f"sub '{self.sub_topic}', publishing beacon '{self.beacon_name}' estimate. "
             f"Services: {self.resolve_service_name(self.start_srv.srv_name)}, "
             f"{self.resolve_service_name(self.stop_srv.srv_name)}.")
+
+    def _read_inference_config(self, yaml_section: dict) -> InferenceConfig:
+        """Declare every ``inference.*`` parameter and read it back, typed, into one InferenceConfig.
+
+        Each defaults to the yaml value, else InferenceConfig's default.
+        Declaring with the field's type keeps a whole-number yaml value from
+        making a float parameter an integer one.
+        """
+        values = {}
+        for field in fields(InferenceConfig):
+            default = field.default
+            if isinstance(default, FirstFixSide):
+                # Declared as the lowercase word the yaml and launch files use.
+                word = self.declare_parameter(
+                    f'inference.{field.name}', yaml_section.get(field.name, default.value)
+                ).get_parameter_value().string_value
+                values[field.name] = FirstFixSide(word.lower())
+                continue
+            kind = type(default)
+            given = yaml_section.get(field.name, default)
+            # Only widen a whole-number yaml value for a float field; anything
+            # else of the wrong type should fail in declare_parameter, not be
+            # coerced (bool('false') is True, int(0.5) is 0).
+            if kind is float and isinstance(given, int) and not isinstance(given, bool):
+                given = float(given)
+            value = self.declare_parameter(
+                f'inference.{field.name}', given
+            ).get_parameter_value()
+            values[field.name] = {
+                float: value.double_value,
+                int: value.integer_value,
+                bool: value.bool_value,
+                str: value.string_value,
+            }[kind]
+        return InferenceConfig(**values)
 
     # ------------------------------------------------------------------ MQTT thread
 
@@ -316,15 +262,15 @@ class InferenceNode(Node):
                 BeaconCommandRequest(command, request_id, beacon=self.beacon_name), event)
             self._pending_cmd = in_flight
             self.get_logger().info(
-                f"Service {command}: request {request_id}, timeout {self.command_timeout_s:.0f}s.")
+                f"Service {command}: request {request_id}, timeout {self.config.command_timeout_s:.0f}s.")
 
             # Node clock, so a sim running faster or slower than the laptop
             # times the command the way the world sees it.
-            deadline = node_seconds(self) + self.command_timeout_s
+            deadline = node_seconds(self) + self.config.command_timeout_s
             while node_seconds(self) < deadline:
                 self._publish_cmd(in_flight.request)
                 remaining = deadline - node_seconds(self)
-                if wait_on_node_clock(self, event, min(self.command_repeat_s, remaining)):
+                if wait_on_node_clock(self, event, min(self.config.command_repeat_s, remaining)):
                     break
 
             pend = self._pending_cmd
@@ -345,7 +291,7 @@ class InferenceNode(Node):
                     response.message += " Estimation halted."
             else:
                 response.success = False
-                response.message = (f"{command} timed out after {self.command_timeout_s:.0f}s "
+                response.message = (f"{command} timed out after {self.config.command_timeout_s:.0f}s "
                                     "with no beacon OK relayed.")
             self.get_logger().info(response.message)
             return response
@@ -392,7 +338,7 @@ class InferenceNode(Node):
                 f"Beacon '{self.beacon_name}' single-receiver estimate: lat={lat:.7f}, "
                 f"lon={lon:.7f} (range-only EKF from {units}).", throttle_duration_sec=2.0)
             return
-        mirror = fix.mirror if self.publish_both else None
+        mirror = fix.mirror if self.config.publish_both else None
         if mirror is not None:
             mlat, mlon = mirror
             self._publish_fix(self.fix_alt_pub, mlat, mlon)
@@ -419,13 +365,13 @@ class InferenceNode(Node):
             return
         lat0, lon0, vE, vN, t = sm
         dt = node_seconds(self) - t
-        if dt < 0.0 or dt > self.freshness_window_s:
-            if dt > self.freshness_window_s:
+        if dt < 0.0 or dt > self.config.freshness_window_s:
+            if dt > self.config.freshness_window_s:
                 return
             dt = 0.0
         sp = math.hypot(vE, vN)
-        if sp > self.max_speed_mps and sp > 0.0:
-            scale = self.max_speed_mps / sp
+        if sp > self.config.max_speed_mps and sp > 0.0:
+            scale = self.config.max_speed_mps / sp
             vE, vN = vE * scale, vN * scale
         lat, lon = offset_latlon(lat0, lon0, vE * dt, vN * dt)
         self._publish_fix(self.fix_pub, lat, lon)
@@ -470,7 +416,7 @@ class InferenceNode(Node):
     def _publish_fix(self, pub, lat, lon):
         msg = NavSatFix()
         msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = self.frame_id
+        msg.header.frame_id = self.config.frame_id
         msg.latitude = float(lat)
         msg.longitude = float(lon)
         msg.altitude = 0.0

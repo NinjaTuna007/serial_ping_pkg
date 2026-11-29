@@ -19,7 +19,7 @@ from operator import attrgetter
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
-from serial_ping_pkg.owtt_beacon.multilateration import FIRST_FIX_SIDES, pair_solutions, pick_solution, refine
+from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide, pair_solutions, pick_solution, refine
 from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
 
 # A slant range no longer than the beacon depth means the unit is overhead:
@@ -36,6 +36,54 @@ class _HeardReport(RangeReport):
     meas_time: float = field(kw_only=True)
 
 
+@dataclass(frozen=True)
+class InferenceConfig:
+    """The ``inference.*`` parameters of the inference node; field names are the parameter names.
+
+    Renaming a field renames a public ROS parameter: every launch file and yaml
+    that sets it has to change too.
+
+    The defaults are what the node falls back to when the yaml has no value.
+    The locator reads the estimation fields; the node reads the rest
+    (periods, frame, mirror publishing, command timing).
+    """
+
+    update_period_s: float = 1.0
+    # Faster than update_period_s, so the fix glides along its velocity
+    # between range measurements instead of jumping.
+    publish_period_s: float = 0.1
+    freshness_window_s: float = 10.0
+    min_units: int = 2
+    frame_id: str = 'map'
+    # Which of two candidates the first fix takes before there is a history.
+    first_fix_prefer: FirstFixSide = FirstFixSide.NORTH
+    # With two receivers the fix is two-fold ambiguous; publish the mirror too.
+    publish_both: bool = True
+    # Beacon depth (m, +down) when telemetry carries none; 0 = horizontal ranges.
+    assumed_depth_m: float = 0.0
+    # Constant-velocity motion model: resolves the mirror over time, clamps jumps.
+    motion_model: bool = True
+    max_speed_mps: float = 2.0
+    # Lock the branch with the beacon's own GPS (seed broadcasts) when it is there.
+    use_reported_position: bool = True
+    # Track from one receiver with the range-only EKF when only one reports.
+    single_receiver: bool = True
+    # Known start for the range-only EKF; 0, 0 = none (reported GPS, else last fix).
+    initial_lat: float = 0.0
+    initial_lon: float = 0.0
+    range_std_m: float = 2.0
+    single_init_pos_std_m: float = 50.0
+    single_init_vel_std_mps: float = 1.0
+    process_accel_std_mps2: float = 0.3
+    # Time a range by the unit's stamp, not MQTT arrival, unless the two are
+    # further apart than max_clock_skew_s (an unsynced sender clock).
+    use_report_stamp: bool = True
+    max_clock_skew_s: float = 30.0
+    # START/STOP: give up after command_timeout_s, re-send every command_repeat_s.
+    command_timeout_s: float = 10.0
+    command_repeat_s: float = 1.5
+
+
 @dataclass
 class BeaconFix:
     """One estimate: where the beacon is, its mirror if ambiguous, and how it moves."""
@@ -50,38 +98,21 @@ class BeaconFix:
 class BeaconLocator:
     """Range reports in, beacon fix out; owns the mirror tracker and the range-only EKF."""
 
-    def __init__(
-        self,
-        *,
-        freshness_window_s: float,
-        min_units: int,
-        first_fix_side: str,
-        assumed_depth_m: float,
-        motion_model: bool,
-        max_speed_mps: float,
-        use_reported_position: bool,
-        single_receiver: bool,
-        initial_latlon: tuple[float, float] | None,
-        use_report_stamp: bool,
-        max_clock_skew_s: float,
-        ekf: RangeOnlyEkf,
-        logger: object,
-    ) -> None:
-        """Configure from the node's parameters. Raises ``ValueError`` on an unknown ``first_fix_side``."""
-        if first_fix_side not in FIRST_FIX_SIDES:
-            raise ValueError(f'first_fix_prefer {first_fix_side!r} is not one of {FIRST_FIX_SIDES}')
-        self.freshness_window_s = freshness_window_s
-        self.min_units = min_units
-        self.first_fix_side = first_fix_side
-        self.assumed_depth_m = assumed_depth_m
-        self.motion_model = motion_model
-        self.use_reported_position = use_reported_position
-        self.single_receiver = single_receiver
-        self.initial_latlon = initial_latlon
-        self.use_report_stamp = use_report_stamp
-        self.max_clock_skew_s = max_clock_skew_s
-        self.tracker = MirrorTracker(max_speed_mps, first_fix_side)
-        self.ekf = ekf
+    def __init__(self, config: InferenceConfig, logger: object) -> None:
+        """Build the tracker and the EKF from ``config``."""
+        self.config = config
+        initial = (config.initial_lat, config.initial_lon)
+        # 0, 0 is the documented "no configured start".
+        self.initial_latlon = None if initial == (0.0, 0.0) else initial
+        self.tracker = MirrorTracker(config.max_speed_mps, config.first_fix_prefer)
+        self.ekf = RangeOnlyEkf(
+            range_std_m=config.range_std_m,
+            init_pos_std_m=config.single_init_pos_std_m,
+            init_vel_std_mps=config.single_init_vel_std_mps,
+            process_accel_std_mps2=config.process_accel_std_mps2,
+            max_speed_mps=config.max_speed_mps,
+            max_dt_s=config.freshness_window_s,
+        )
         self.logger = logger
         self._reports: dict[str, _HeardReport] = {}
         self._prev_estimate: tuple[float, float] | None = None
@@ -110,17 +141,17 @@ class BeaconLocator:
         is more than ``max_clock_skew_s`` from the arrival: then the sender's
         clock is taken as unsynced and the arrival time is used.
         """
-        if not self.use_report_stamp:
+        if not self.config.use_report_stamp:
             return recv
         stamp = report.stamp
         if not isinstance(stamp, (int, float)):
             return recv
         skew = recv - float(stamp)      # transport latency (+) plus clock offset
-        if -self.max_clock_skew_s <= skew <= self.max_clock_skew_s:
+        if -self.config.max_clock_skew_s <= skew <= self.config.max_clock_skew_s:
             return float(stamp)
         self.logger.warn(
             f"Report from '{report.surface_unit}' has stamp {skew:.1f}s from arrival "
-            f"(> max_clock_skew_s {self.max_clock_skew_s:.0f}s); clock likely "
+            f"(> max_clock_skew_s {self.config.max_clock_skew_s:.0f}s); clock likely "
             "unsynced -- using arrival time.", throttle_duration_sec=10.0)
         return recv
 
@@ -153,11 +184,11 @@ class BeaconLocator:
 
     def _can_estimate(self, count: int) -> bool:
         """True when ``count`` fresh reports can make a fix: enough to triangulate, or one for the EKF."""
-        return count >= self._units_to_triangulate() or (count == 1 and self.single_receiver)
+        return count >= self._units_to_triangulate() or (count == 1 and self.config.single_receiver)
 
     def _units_to_triangulate(self) -> int:
         # Two circles are the least that intersect, whatever min_units says.
-        return max(2, self.min_units)
+        return max(2, self.config.min_units)
 
     def _estimate_from(self, fresh: list[_HeardReport]) -> BeaconFix | None:
         if not self._can_estimate(len(fresh)):
@@ -177,8 +208,8 @@ class BeaconLocator:
         # the smooth extrapolation follow when ranges were taken, not when
         # MQTT delivered them.
         epoch = max(r.meas_time for r in fresh)
-        reported = self._reported_position(fresh) if self.use_reported_position else None
-        if self.motion_model:
+        reported = self._reported_position(fresh) if self.config.use_reported_position else None
+        if self.config.motion_model:
             primary, mirror = self.tracker.track(sols, epoch, reported, receiver_count=len(fresh))
             velocity = self.tracker.primary_velocity()
         else:
@@ -187,14 +218,14 @@ class BeaconLocator:
         self._prev_estimate = primary
         # Keep the EKF on the multi-receiver fix so a drop to one receiver
         # continues from the right place.
-        if self.single_receiver:
+        if self.config.single_receiver:
             self.ekf.snap_to(primary, epoch)
         return BeaconFix(latlon=primary, mirror=mirror, velocity=velocity, epoch=epoch, used=fresh)
 
     def _located(self, now: float) -> list[_HeardReport]:
         # In arrival order: the receiver pair and candidate order follow it.
         return [r for r in self._reports.values()
-                if (now - r.meas_time) <= self.freshness_window_s
+                if (now - r.meas_time) <= self.config.freshness_window_s
                 and r.unit_lat is not None
                 and r.unit_lon is not None]
 
@@ -208,7 +239,7 @@ class BeaconLocator:
         if reported is not None and len(sols) > 1:
             primary = min(sols, key=lambda s: geodesic_m(*s, *reported))
         else:
-            primary = pick_solution(sols, self._prev_estimate, self.first_fix_side)
+            primary = pick_solution(sols, self._prev_estimate, self.config.first_fix_prefer)
         mirror = next((s for s in sols if s is not primary), None) if len(sols) > 1 else None
         return primary, mirror
 
@@ -286,7 +317,7 @@ class BeaconLocator:
                 return max(0.0, float(newest.telemetry['depth']))
             except (TypeError, ValueError):
                 pass
-        return max(0.0, self.assumed_depth_m)
+        return max(0.0, self.config.assumed_depth_m)
 
     @staticmethod
     def _reported_position(fresh: list[_HeardReport]) -> tuple[float, float] | None:

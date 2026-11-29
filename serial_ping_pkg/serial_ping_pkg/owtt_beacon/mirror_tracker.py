@@ -16,7 +16,7 @@ import math
 from dataclasses import dataclass
 
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
-from serial_ping_pkg.owtt_beacon.multilateration import FIRST_FIX_SIDES, pick_solution
+from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide, pick_solution
 
 # Weight kept on a branch's past cost each epoch, so old evidence fades.
 _COST_DECAY = 0.6
@@ -71,14 +71,12 @@ class _Hypothesis:
 class MirrorTracker:
     """Keeps up to two branches and says which is the beacon and which the mirror."""
 
-    def __init__(self, max_speed_mps: float, first_fix_side: str) -> None:
-        """Track a beacon no faster than ``max_speed_mps``; ``first_fix_side`` is one of ``FIRST_FIX_SIDES``.
+    def __init__(self, max_speed_mps: float, first_fix_side: FirstFixSide) -> None:
+        """Track a beacon no faster than ``max_speed_mps``.
 
         The side orders the two branches of a first two-candidate fix (at start
         or after ``reset``) when there is nothing else to go on.
         """
-        if first_fix_side not in FIRST_FIX_SIDES:
-            raise ValueError(f'first_fix_side {first_fix_side!r} is not one of {FIRST_FIX_SIDES}')
         self.max_speed_mps = max_speed_mps
         self.first_fix_side = first_fix_side
         self._hyps: list[_Hypothesis] = []
