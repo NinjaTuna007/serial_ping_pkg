@@ -7,7 +7,8 @@ ends know their GPS position, the true range gives one offset sample:
 those samples per modem pair and locks it after ``min_samples``. Until a pair
 has a sample, the configured offset is used.
 
-Pure: no ROS, no clock. The node does the geometry and the logging.
+Pure: no ROS, no clock. The caller does the geometry (what the true range
+is); ``calibrated_offset_us`` folds one sample in and says what happened.
 """
 
 import statistics
@@ -75,3 +76,36 @@ class OffsetCalibrator:
         """Return how many samples ``modem_id`` holds (0 if none yet)."""
         pair = self._pairs.get(modem_id)
         return len(pair.samples_us) if pair is not None else 0
+
+
+def calibrated_offset_us(
+    calibrator: OffsetCalibrator,
+    logger: object,
+    label: str,
+    own_modem_id: str,
+    modem_id: str,
+    delta_us: float,
+    true_range_m: float,
+    sound_velocity_mps: float,
+) -> tuple[float, OffsetSource]:
+    """Fold one GPS-truth sample into ``calibrator`` and return the offset to use now.
+
+    ``label`` names the far end in the log (e.g. "beacon 101", "leader 007").
+    Logs the lock once, and the provisional offset while the pair is still
+    collecting; ``logger`` is any object with ``info(msg, **kw)`` that takes
+    rclpy's ``throttle_duration_sec`` keyword.
+    """
+    locked_now = calibrator.add_sample(modem_id, delta_us, true_range_m, sound_velocity_mps)
+    offset_us, source = calibrator.offset_for(modem_id)
+    count = calibrator.sample_count(modem_id)
+    if locked_now:
+        logger.info(
+            f"Auto-calibrated offset for pair (self {own_modem_id} <-> {label}): "
+            f"{offset_us:.0f} us from {count} GPS-truth samples "
+            f"(configured was {calibrator.configured_offset_us:.0f} us). Locked.")
+    elif count < calibrator.min_samples:
+        logger.info(
+            f"Calibrating offset for {label}: {count}/{calibrator.min_samples} samples, "
+            f"provisional {offset_us:.0f} us (true range {true_range_m:.1f} m).",
+            throttle_duration_sec=2.0)
+    return offset_us, source

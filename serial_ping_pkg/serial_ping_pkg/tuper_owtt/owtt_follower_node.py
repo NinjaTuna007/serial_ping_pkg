@@ -49,22 +49,19 @@ from std_msgs.msg import Float32, Float64
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.common.geo import geodesic_m
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
+from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
+from serial_ping_pkg.tuper_owtt.owtt_follower import IgnorePpsPhase, OwttFollower
+
+
+# Seconds between re-sends of a $ZIGNOREPPSAFTER command whose ack is missing.
+_IGNORE_PPS_ACK_RETRY_S = 2.0
 
 
 class OwttFollowerNode(WireSafeSerialNode):
-    # A leader whose decoded GPS repeats byte-for-byte this many times in a row
-    # is treated as frozen/stale (e.g. its bringup died and the Teensy keeps
-    # re-broadcasting the last stored fix). We then drop BOTH its position and
-    # range until it moves again, because a frozen position fused with a live,
-    # changing range diverges downstream filters.
-    FROZEN_REPEAT_LIMIT = 3
-
     def __init__(self):
         super().__init__('owtt_follower_node')
 
@@ -106,28 +103,31 @@ class OwttFollowerNode(WireSafeSerialNode):
         # 0 = never (normal sticks). On start we send =0 (ack) then =N (ack)
         # so a driver restart restarts the countdown from *now*.
         self.declare_parameter('teensy.ignore_pps_after_s', teensy_cfg.get('ignore_pps_after_s', 0))
-        self.IGNORE_PPS_ACK_RETRY_S = 2.0
-        self._ignore_pps_phase = 'idle'  # idle | clear | arm | done
         self._ignore_pps_retry_timer = None
 
         self.delta_prefix = self.get_parameter('owtt.delta_prefix').get_parameter_value().string_value
-        self.max_range_m = self.get_parameter('owtt.max_range_m').get_parameter_value().double_value
         self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
-        # Per-leader offset: owtt.offset_us until GPS truth has given
-        # calib_min_samples true ranges for that leader's modem.
-        self.offset_calibrator = OffsetCalibrator(
-            configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
-            min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
-        )
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
         self.leader_gps_msg_type = self.get_parameter('follower.leader_gps_msg_type').get_parameter_value().string_value
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
         self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
-        self.ignore_pps_after_s = self.get_parameter('teensy.ignore_pps_after_s').get_parameter_value().integer_value
 
-        # Latest sound velocity (falls back to default until a sample arrives).
-        self.sound_velocity = self.default_sound_velocity
+        self.follower = OwttFollower(
+            own_modem_id=self.own_modem_id,
+            max_range_m=self.get_parameter('owtt.max_range_m').get_parameter_value().double_value,
+            auto_calibrate=self.auto_calibrate,
+            # Per-leader offset: owtt.offset_us until GPS truth has given
+            # calib_min_samples true ranges for that leader's modem.
+            offset_calibrator=OffsetCalibrator(
+                configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
+                min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
+            ),
+            # Falls back to the default until a sound velocity sample arrives.
+            sound_velocity=self.default_sound_velocity,
+            ignore_pps_after_s=self.get_parameter('teensy.ignore_pps_after_s').get_parameter_value().integer_value,
+            logger=self.get_logger(),
+        )
 
         # Only auto-cal reads the own modem position, so only auto-cal needs
         # robot_name. Checked before touching the Teensy so a bad launch fails
@@ -173,12 +173,10 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Resolve leader GPS message type.
         self.LeaderMsgType = self._resolve_gps_type(self.leader_gps_msg_type)
 
-        # modem_id -> publishers. Filled on the first broadcast from that modem.
-        # Topics are owtt/m<modem_id>/... under this node's namespace.
-        self.robots = {}
-
-        # Pairing state: the delta line refers to the most recent broadcast.
-        self.pending_modem_id = None
+        # modem_id -> (position, range) publishers, opened the first time that
+        # leader has something to publish. Topics are owtt/m<modem_id>/...
+        # under this node's namespace.
+        self._leader_pubs: dict[str, tuple] = {}
 
         sound_velocity_sub = self.create_subscription(
             Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
@@ -189,13 +187,13 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         self._ready = True
         cal_msg = (
-            f"auto-cal ON (lock after {self.offset_calibrator.min_samples} samples/leader)"
+            f"auto-cal ON (lock after {self.follower.offset_calibrator.min_samples} samples/leader)"
             if self.auto_calibrate else "auto-cal OFF (fixed offset_us)"
         )
         self.get_logger().info(
             f"OWTT follower initialised (receiver mode); leaders are opened "
             f"as owtt/m<modem_id>/ when heard; {cal_msg}, "
-            f"configured offset_us={self.offset_calibrator.configured_offset_us:.0f}.")
+            f"configured offset_us={self.follower.offset_calibrator.configured_offset_us:.0f}.")
 
     # ------------------------------------------------------------------ helpers
 
@@ -211,46 +209,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         if self.georef is not None:
             self.georef.shutdown()
         super().destroy_node()
-
-    def _resolve_offset(
-        self,
-        modem_id: str,
-        delta_us: int,
-        leader_pos: tuple[float, float] | None,
-    ) -> tuple[float, OffsetSource]:
-        """Feed this delta to the calibrator if both modem positions are known, then return its offset.
-
-        The true range is horizontal modem to modem: both ends are surface
-        robots, so there is no depth term.
-        """
-        c = self.sound_velocity
-        _, source = self.offset_calibrator.offset_for(modem_id)
-        # Ask tf only when the sample can be used: a locked pair takes no more.
-        wants_sample = (self.auto_calibrate and leader_pos is not None and c > 0.0
-                        and source is not OffsetSource.AUTO_LOCKED)
-        own_modem = (modem_latlon(self.georef, self.modem_frame, self.get_logger(),
-                                  'skipping this auto-cal sample')
-                     if wants_sample else None)
-        if own_modem is not None:
-            slant = geodesic_m(*own_modem, *leader_pos)
-            cal = self.offset_calibrator
-            locked_now = cal.add_sample(modem_id, delta_us, slant, c)
-            offset_us, _ = cal.offset_for(modem_id)
-            count = cal.sample_count(modem_id)
-            name = self.robots.get(modem_id, {}).get('name', modem_id)
-            if locked_now:
-                self.get_logger().info(
-                    f"Auto-calibrated offset for pair (self {self.own_modem_id} "
-                    f"<-> {name}/{modem_id}): {offset_us:.0f} us from "
-                    f"{count} modem-modem GPS-truth samples "
-                    f"(configured was {cal.configured_offset_us:.0f} us). Locked.")
-            elif count < cal.min_samples:
-                self.get_logger().info(
-                    f"Calibrating offset for {name}/{modem_id}: "
-                    f"{count}/{cal.min_samples} samples, "
-                    f"provisional {offset_us:.0f} us "
-                    f"(true modem range {slant:.1f} m).", throttle_duration_sec=2.0)
-        return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------------------ runtime
 
@@ -272,195 +230,83 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Config ACKs must be handled even before _ready (fast #Y,OK during init).
         if self.handle_config_line(line):
             return
-        if self._handle_ignore_pps_ack(line):
+        if self.follower.is_holdover_ack(line):
+            command = self.follower.on_holdover_ack(line)
+            if command is not None:
+                self.send_command(command)
+            if self.follower.holdover_phase is IgnorePpsPhase.DONE:
+                self._stop_ignore_pps_retry()
             return
         if not getattr(self, '_ready', False):
             return
         self.handle_line(line)
 
-    def _arm_ignore_pps_experiment(self):
-        """Send $ZIGNOREPPSAFTER=0, wait for ack, then =N and wait for ack."""
-        if self.ignore_pps_after_s <= 0:
-            self._ignore_pps_phase = 'idle'
+    def _arm_ignore_pps_experiment(self) -> None:
+        """Send the first $ZIGNOREPPSAFTER command and re-send it until acked."""
+        command = self.follower.start_holdover()
+        if command is None:
             return
-        self._ignore_pps_phase = 'clear'
-        self.send_command('$ZIGNOREPPSAFTER=0')
-        self.get_logger().warn(
-            f"Holdover experiment: clearing PPS-ignore, then arming "
-            f"{self.ignore_pps_after_s} s from now (OCXO free-run after that).")
+        self.send_command(command)
+        self._stop_ignore_pps_retry()
+        self._ignore_pps_retry_timer = self.create_timer(_IGNORE_PPS_ACK_RETRY_S, self._retry_ignore_pps)
+
+    def _retry_ignore_pps(self) -> None:
+        command = self.follower.holdover_retry()
+        if command is not None:
+            self.send_command(command)
+
+    def _stop_ignore_pps_retry(self) -> None:
         if self._ignore_pps_retry_timer is not None:
             self._ignore_pps_retry_timer.cancel()
             self.destroy_timer(self._ignore_pps_retry_timer)
-        self._ignore_pps_retry_timer = self.create_timer(
-            self.IGNORE_PPS_ACK_RETRY_S, self._retry_ignore_pps_if_needed)
+            self._ignore_pps_retry_timer = None
 
-    def _retry_ignore_pps_if_needed(self):
-        if self._ignore_pps_phase == 'clear':
-            self.get_logger().warn("No #IGNOREPPSAFTER,0 yet; retrying clear.")
-            self.send_command('$ZIGNOREPPSAFTER=0')
-        elif self._ignore_pps_phase == 'arm':
-            cmd = f'$ZIGNOREPPSAFTER={self.ignore_pps_after_s}'
-            self.get_logger().warn(
-                f"No #IGNOREPPSAFTER,{self.ignore_pps_after_s} yet; retrying arm.")
-            self.send_command(cmd)
-
-    def _handle_ignore_pps_ack(self, line):
-        """Advance clear→arm→done on ``#IGNOREPPSAFTER,<n>``. Returns True if handled."""
-        if not line.startswith('#IGNOREPPSAFTER,'):
-            return False
-        payload = line.split(',', 1)[1].strip()
-        if payload == 'ERROR' or self.ignore_pps_after_s <= 0:
-            self.get_logger().warn(f"Ignore-PPS ACK unexpected: {line}")
-            return True
-        try:
-            value = int(payload)
-        except ValueError:
-            self.get_logger().warn(f"Ignore-PPS ACK parse failed: {line}")
-            return True
-
-        if self._ignore_pps_phase == 'clear' and value == 0:
-            self._ignore_pps_phase = 'arm'
-            self.get_logger().info("PPS-ignore cleared (#IGNOREPPSAFTER,0); arming countdown.")
-            self.send_command(f'$ZIGNOREPPSAFTER={self.ignore_pps_after_s}')
-            return True
-
-        if self._ignore_pps_phase == 'arm' and value == self.ignore_pps_after_s:
-            self._ignore_pps_phase = 'done'
-            if self._ignore_pps_retry_timer is not None:
-                self._ignore_pps_retry_timer.cancel()
-                self.destroy_timer(self._ignore_pps_retry_timer)
-                self._ignore_pps_retry_timer = None
-            self.get_logger().warn(
-                f"Holdover armed: Teensy will ignore PPS in "
-                f"{self.ignore_pps_after_s} s from now.")
-            return True
-
-        self.get_logger().info(f"Ignore-PPS status: {line}")
-        return True
-
-    def handle_broadcast_frame(self, frame):
-        """Pair ranging with any #B/#U; publish lat/lon for ASCII or DCCL Pose."""
-        parsed = ti.parse_broadcast_payload(frame)
-        if parsed is None:
+    def handle_broadcast_frame(self, frame: bytes) -> None:
+        """A leader broadcast: publish its position, unless the follower holds it back."""
+        position = self.follower.on_broadcast(frame)
+        if position is None:
             return
-        modem_id, app = parsed
-        self.pending_modem_id = modem_id
-        try:
-            _, lat, lon = ti.parse_broadcast_position(frame)
-        except ValueError as why:
-            preview = app if isinstance(app, str) else bytes(app)[:24]
-            self.get_logger().warn(
-                f"No Pose in broadcast from {modem_id} ({preview!r}): {why}",
-                throttle_duration_sec=5.0)
-            return
-        self.publish_position(modem_id, lat, lon)
-
-    def handle_line(self, line):
-        # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
-
-        # Absolute #I TOF -> range, paired with the most recent broadcast.
-        delta_us = ti.parse_owtt_delta(line, self.delta_prefix)
-        if delta_us is not None:
-            self.publish_range(delta_us)
-            return
-
-        # Anything else (e.g. classic Succorfish responses) is just logged.
-        self.get_logger().debug(f"<- Teensy (unhandled): {line}")
-
-    def _ensure_leader(self, modem_id):
-        """Create position and range publishers the first time this modem is heard."""
-        modem_id = ti.normalize_modem_id(modem_id)
-        robot = self.robots.get(modem_id)
-        if robot is not None:
-            return robot
-        # Relative topics inherit the launch namespace, so two followers on
-        # one computer do not share a graph.
-        # 'm' prefix in the template: a ROS topic token cannot start with a digit.
-        robot = {
-            'name': modem_id,
-            'pos_pub': self.create_publisher(
-                self.LeaderMsgType,
-                PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id),
-                10),
-            'dist_pub': self.create_publisher(
-                Float32,
-                PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id),
-                10),
-            'last_pos': None,
-            'identical_count': 0,
-            'stale': False,
-            'stale_warned': False,
-        }
-        self.robots[modem_id] = robot
-        self.get_logger().info(
-            f"Leader {modem_id} heard -> {robot['pos_pub'].topic_name}, "
-            f"{robot['dist_pub'].topic_name}")
-        return robot
-
-    def publish_position(self, modem_id, lat, lon):
-        robot = self._ensure_leader(modem_id)
-
-        # Frozen-position guard: count byte-for-byte repeats of this leader's GPS.
-        pos = (lat, lon)
-        if pos == robot['last_pos']:
-            robot['identical_count'] += 1
-        else:
-            if robot['stale']:
-                self.get_logger().info(
-                    f"[{robot['name']}] position updating again; resuming position + range.")
-            robot['identical_count'] = 1
-            robot['stale'] = False
-            robot['stale_warned'] = False
-        robot['last_pos'] = pos
-
-        if robot['identical_count'] >= self.FROZEN_REPEAT_LIMIT:
-            robot['stale'] = True
-
-        if robot['stale']:
-            if not robot['stale_warned']:
-                self.get_logger().warn(
-                    f"[{robot['name']}] GPS position frozen (identical for "
-                    f"{robot['identical_count']} broadcasts: lat={lat}, lon={lon}); "
-                    f"suppressing position AND range until it changes "
-                    f"(leader bringup / GPS feed likely died).")
-                robot['stale_warned'] = True
-            return
-
+        modem_id, lat, lon = position
         msg = self.LeaderMsgType()
         msg.latitude = lat
         msg.longitude = lon
         msg.altitude = 0.0
-        robot['pos_pub'].publish(msg)
-        self.get_logger().info(f"[{robot['name']}] position lat={lat}, lon={lon}")
+        self._publishers_for(modem_id)[0].publish(msg)
 
-    def publish_range(self, delta_us):
-        if self.pending_modem_id is None:
-            self.get_logger().warn("Got OWTT delta with no preceding broadcast, ignoring.")
+    def handle_line(self, line: str) -> None:
+        # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
+        # Absolute #I TOF -> range, paired with the most recent broadcast.
+        delta_us = ti.parse_owtt_delta(line, self.delta_prefix)
+        if delta_us is not None:
+            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon)
+            if ranged is not None:
+                modem_id, range_m = ranged
+                self._publishers_for(modem_id)[1].publish(Float32(data=range_m))
             return
-        modem_id = self.pending_modem_id
-        robot = self._ensure_leader(modem_id)
-        if robot['stale']:
-            self.get_logger().debug(
-                f"[{robot['name']}] range suppressed: leader position is frozen/stale.")
-            return
-        offset_us, offset_src = self._resolve_offset(
-            modem_id, delta_us, robot.get('last_pos'))
-        rng = ti.delta_to_range_m(delta_us, offset_us, self.sound_velocity)
-        if not (0.0 < rng <= self.max_range_m):
-            self.get_logger().warn(
-                f"[{robot['name']}] dropping unphysical range {rng:.3f} m "
-                f"(delta={delta_us} us, offset={offset_us:.0f} us [{offset_src.value}]) "
-                f"— timing transient on TX or RX stick.")
-            return
-        msg = Float32()
-        msg.data = float(rng)
-        robot['dist_pub'].publish(msg)
-        self.get_logger().info(
-            f"[{robot['name']}] delta={delta_us} us, offset={offset_us:.0f} us "
-            f"({offset_src.value}), c={self.sound_velocity} m/s -> range={rng:.3f} m")
+        # Anything else (e.g. classic Succorfish responses) is just logged.
+        self.get_logger().debug(f"<- Teensy (unhandled): {line}")
 
-    def sound_velocity_callback(self, msg):
-        self.sound_velocity = float(msg.data)
+    def _own_modem_latlon(self) -> tuple[float, float] | None:
+        """This vehicle's modem (lat, lon) from tf, or None (warned) until tf has it."""
+        return modem_latlon(self.georef, self.modem_frame, self.get_logger(), 'skipping this auto-cal sample')
+
+    def _publishers_for(self, modem_id: str) -> tuple:
+        """(position, range) publishers for a leader, opened the first time it is heard."""
+        pubs = self._leader_pubs.get(modem_id)
+        if pubs is None:
+            # 'm' prefix in the template: a ROS topic token cannot start with a digit.
+            pubs = (
+                self.create_publisher(
+                    self.LeaderMsgType, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id), 10),
+                self.create_publisher(
+                    Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id), 10),
+            )
+            self._leader_pubs[modem_id] = pubs
+            self.get_logger().info(f"Leader {modem_id} heard -> {pubs[0].topic_name}, {pubs[1].topic_name}")
+        return pubs
+
+    def sound_velocity_callback(self, msg: Float64) -> None:
+        self.follower.sound_velocity = float(msg.data)
 
 
 def main(args=None):

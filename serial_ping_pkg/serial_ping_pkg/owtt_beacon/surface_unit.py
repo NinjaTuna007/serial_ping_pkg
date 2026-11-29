@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, parse_command
 from serial_ping_pkg.common.geo import geodesic_m
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
+from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource, make_contact
 from serial_ping_pkg.owtt_beacon.agent_map import Agent
@@ -224,22 +224,9 @@ class SurfaceUnit:
                 and self.unit_position is not None and c > 0.0):
             depth = telemetry.get('depth') or 0.0
             slant = math.hypot(geodesic_m(*self.unit_position, *beacon_pos), depth)
-            cal = self.offset_calibrator
-            locked_now = cal.add_sample(modem_id, delta_us, slant, c)
-            offset_us, _ = cal.offset_for(modem_id)
-            count = cal.sample_count(modem_id)
-            if locked_now:
-                self.logger.info(
-                    f"Auto-calibrated offset for pair (self {self.own_modem_id} "
-                    f"<-> beacon {modem_id}): {offset_us:.0f} us from "
-                    f"{count} seeded samples "
-                    f"(configured was {cal.configured_offset_us:.0f} us). Locked.")
-            elif count < cal.min_samples:
-                self.logger.info(
-                    f"Calibrating offset for beacon {modem_id}: "
-                    f"{count}/{cal.min_samples} samples, "
-                    f"provisional {offset_us:.0f} us "
-                    f"(true range {slant:.1f} m).", throttle_duration_sec=2.0)
+            return calibrated_offset_us(
+                self.offset_calibrator, self.logger, f'beacon {modem_id}', self.own_modem_id,
+                modem_id, delta_us, slant, c)
         return self.offset_calibrator.offset_for(modem_id)
 
     # -------------------------------------------------------- command channel
