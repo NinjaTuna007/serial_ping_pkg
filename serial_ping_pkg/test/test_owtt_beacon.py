@@ -140,8 +140,8 @@ def test_commander_puts_abort_and_enough_on_the_air():
         return unpack_command(raw[4:4 + size])
 
     enough, abort = _app(sent[0]), _app(sent[1])
-    assert enough['code'] == CommandCode.ENOUGH and enough['dest'] == 7 and enough['sender'] == 3
-    assert abort['code'] == CommandCode.ABORT and abort['dest'] == 7 and abort['confirm'] == 0
+    assert enough.code == CommandCode.ENOUGH and enough.dest == 7 and enough.sender == 3
+    assert abort.code == CommandCode.ABORT and abort.dest == 7 and abort.confirm == 0
 
 
 def test_encode_only_enabled_fields():
@@ -262,7 +262,7 @@ def test_measurement_time_trusts_the_stamp_only_within_the_skew():
     from types import SimpleNamespace
 
     from serial_ping_pkg.common.offset_calibration import OffsetSource
-    from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
+    from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
 
     class _Log:
         def warn(self, *args, **kwargs):
@@ -272,7 +272,7 @@ def test_measurement_time_trusts_the_stamp_only_within_the_skew():
     report = RangeReport(
         surface_unit='stick_2', beacon='lolo', beacon_modem_id='007', stamp=100.0,
         unit_lat=58.8, unit_lon=17.6, range_m=40.0, delta_us=1.0, offset_us=1.0,
-        offset_src=OffsetSource.CONFIG, sound_velocity=1500.0, sound_velocity_src='local',
+        offset_src=OffsetSource.CONFIG, sound_velocity=1500.0, sound_velocity_src=SoundVelocitySource.LOCAL,
         telemetry={})
     measured = inference.InferenceNode._measurement_time
     assert measured(node, report, 102.0) == 100.0
@@ -310,13 +310,13 @@ def test_owtt_beacon_configures_and_acks_start():
     st.start_node(
         exe('acoustic_cmd_node'),
         ['-p', 'robot_name:=beacon', '-p', 'own_modem_id:=101', '-p', 'handle_telemetry:=true'])
-    from serial_ping_pkg.common.acoustic_command import CommandCode, pack_command
+    from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, pack_command
     # ASCII START is not a command. The ack comes from acoustic_cmd_node.
     st.fake.inject('#B00705START')
     time.sleep(0.4)
     # Commander 007 starts beacon 101. The ack is a DCCL OK back to 007.
-    start = pack_command(CommandCode.START_TELEMETRY, dest=101, sender=7, seq=4)
-    ok = pack_command(CommandCode.OK, dest=7, sender=101, seq=4)
+    start = pack_command(CommandFrame(CommandCode.START_TELEMETRY, dest=101, sender=7, seq=4))
+    ok = pack_command(CommandFrame(CommandCode.OK, dest=7, sender=101, seq=4))
     needle = b'$B' + f'{len(ok):02d}'.encode('ascii') + ok
     deadline = time.time() + 8
     while time.time() < deadline and needle not in st.fake.raw_bytes():
@@ -324,12 +324,12 @@ def test_owtt_beacon_configures_and_acks_start():
         time.sleep(0.3)
     saw_ack = needle in st.fake.raw_bytes()
     # A start addressed to someone else must not produce another OK.
-    other = pack_command(CommandCode.START_TELEMETRY, dest=5, sender=7, seq=5)
+    other = pack_command(CommandFrame(CommandCode.START_TELEMETRY, dest=5, sender=7, seq=5))
     st.fake.inject(b'#B007' + f'{len(other):02d}'.encode('ascii') + other)
     time.sleep(0.4)
     node_out, _ = st.stop()
     assert saw_ack, f"beacon did not ack START_TELEMETRY; wire={st.fake.raw_bytes()!r}\n{node_out}"
-    stray = pack_command(CommandCode.OK, dest=7, sender=101, seq=5)
+    stray = pack_command(CommandFrame(CommandCode.OK, dest=7, sender=101, seq=5))
     assert (b'$B' + f'{len(stray):02d}'.encode('ascii') + stray) not in st.fake.raw_bytes()
 
 

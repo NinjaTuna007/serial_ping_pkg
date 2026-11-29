@@ -326,7 +326,10 @@ class InferenceNode(Node):
         if topic.endswith('/cmd_ack'):
             self._on_cmd_ack(payload)
             return
-        reports = expand_mqtt_reports(payload, self.beacon_name)
+        reports = expand_mqtt_reports(
+            payload,
+            self.beacon_name,
+            lambda problem: self.get_logger().warn(f"{problem} (on {topic})", throttle_duration_sec=5.0))
         if reports is None:
             self.get_logger().warn(f"Bad MQTT payload on {topic}", throttle_duration_sec=5.0)
             return

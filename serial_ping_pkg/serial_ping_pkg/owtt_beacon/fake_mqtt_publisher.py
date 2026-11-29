@@ -66,7 +66,7 @@ import time
 
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
 def beacon_enu(phase, args):
@@ -355,7 +355,7 @@ def main(argv=None):
                     # had already auto-calibrated its per-pair offset.
                     offset_src=OffsetSource.AUTO_LOCKED,
                     sound_velocity=round(svs, 1),
-                    sound_velocity_src='beacon',
+                    sound_velocity_src=SoundVelocitySource.BEACON,
                     telemetry=telemetry,
                 )
                 topic = f"{args.topic_prefix}/{args.beacon_name}/range/{b['name']}"

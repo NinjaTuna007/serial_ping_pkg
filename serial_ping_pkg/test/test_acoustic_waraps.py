@@ -8,6 +8,7 @@ from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
     RangeReport,
+    SoundVelocitySource,
     acoustic_document,
     cluster_id,
     expand_mqtt_reports,
@@ -61,6 +62,10 @@ def test_yaml_agent_commands_parse_to_codes_and_reject_unknown_words():
         build_agent_tables({'agents': {'sam': {'modem_id': '005', 'commands': ['abort', 'dance']}}})
 
 
+def _no_warning(problem: str) -> None:
+    raise AssertionError(f'unexpected warning: {problem}')
+
+
 def _report(beacon='lolo', modem_id='007', range_m=40.0, telemetry=None):
     """A surface unit's report as surface_unit_node builds it."""
     return RangeReport(
@@ -75,7 +80,7 @@ def _report(beacon='lolo', modem_id='007', range_m=40.0, telemetry=None):
         offset_us=771600.0,
         offset_src=OffsetSource.AUTO_LOCKED,
         sound_velocity=1480.0,
-        sound_velocity_src='beacon',
+        sound_velocity_src=SoundVelocitySource.BEACON,
         telemetry={'depth': 2.0} if telemetry is None else telemetry,
     )
 
@@ -94,13 +99,17 @@ def test_wire_keys_are_unchanged():
         'agent', 'modem_id', 'surface_unit', 'stamp', 'unit_lat', 'unit_lon',
         'range_m', 'delta_us', 'offset_us', 'sound_velocity', 'cluster', 'telemetry',
     ]
-    assert json.loads(_report().to_json())['offset_src'] == 'auto-locked'
+    wire = json.loads(_report().to_json())
+    assert wire['offset_src'] == 'auto-locked'
+    assert wire['sound_velocity_src'] == 'beacon'
+    assert [source.value for source in SoundVelocitySource] == ['beacon', 'local']
 
 
 def test_report_round_trips_through_json_and_contact():
     """from_json undoes to_json; a contact keeps everything but the two _src fields."""
     report = _report()
     assert RangeReport.from_json(report.to_json()) == report
+    assert RangeReport.from_dict(json.loads(report.to_json())) == report
     from_contact = report_from_contact(make_contact(report))
     assert from_contact.offset_src is None and from_contact.sound_velocity_src is None
     from_contact.offset_src = report.offset_src
@@ -108,14 +117,24 @@ def test_report_round_trips_through_json_and_contact():
     assert from_contact == report
 
 
-def test_malformed_report_is_a_bad_payload():
-    """A range payload or contact missing a key makes the whole payload bad (None), not a half report."""
+def test_malformed_range_payload_is_a_bad_payload():
+    """A single range payload missing a key, or not JSON, is None: there is no half report."""
+    warnings = []
     assert expand_mqtt_reports(
-        json.dumps({'beacon': 'lolo', 'surface_unit': 'stick_2', 'range_m': 3}), 'lolo') is None
-    contact = make_contact(_report())
-    del contact['range_m']
-    assert expand_mqtt_reports(json.dumps(acoustic_document([contact])), 'lolo') is None
-    assert expand_mqtt_reports('not json', 'lolo') is None
+        json.dumps({'beacon': 'lolo', 'surface_unit': 'stick_2', 'range_m': 3}), 'lolo', warnings.append) is None
+    assert expand_mqtt_reports('not json', 'lolo', warnings.append) is None
+    assert warnings == []
+
+
+def test_malformed_contact_is_skipped_with_a_warning():
+    """One bad contact in a document is skipped and reported; the good ones still count."""
+    good = make_contact(_report(range_m=40.0))
+    bad = make_contact(_report(range_m=41.0))
+    del bad['range_m']
+    warnings = []
+    reports = expand_mqtt_reports(json.dumps(acoustic_document([bad, good])), 'lolo', warnings.append)
+    assert [report.range_m for report in reports] == [40.0]
+    assert len(warnings) == 1 and 'range_m' in warnings[0]
 
 
 def test_same_payload_clusters_together_and_a_second_agent_is_filtered():
@@ -124,13 +143,13 @@ def test_same_payload_clusters_together_and_a_second_agent_is_filtered():
     contact = make_contact(_report(telemetry=telem))
     other = make_contact(_report(beacon='sam', modem_id='005', range_m=12.0))
     payload = json.dumps(acoustic_document([contact, other]))
-    reports = expand_mqtt_reports(payload, 'lolo')
+    reports = expand_mqtt_reports(payload, 'lolo', _no_warning)
     assert len(reports) == 1
     assert reports[0].beacon == 'lolo'
     assert reports[0].range_m == 40.0
-    single = expand_mqtt_reports(_report(range_m=3.0).to_json(), 'lolo')
+    single = expand_mqtt_reports(_report(range_m=3.0).to_json(), 'lolo', _no_warning)
     assert single[0].range_m == 3.0
-    assert expand_mqtt_reports(_report(beacon='sam').to_json(), 'lolo') == []
+    assert expand_mqtt_reports(_report(beacon='sam').to_json(), 'lolo', _no_warning) == []
 
 
 def test_relay_writes_once_per_broadcast_and_stops_when_the_vehicle_is_alive():

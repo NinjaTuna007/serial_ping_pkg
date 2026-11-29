@@ -1,7 +1,7 @@
 """DCCL ``Command`` (id 126) plus the accept rules for it.
 
 The on-air frame is ``pack_command`` bytes inside a one-shot ``$B`` broadcast.
-CRC-8 lives in ``dccl_codec``; a frame that fails it never becomes a dict.
+CRC-8 lives in ``dccl_codec``; a frame that fails it never becomes a ``CommandFrame``.
 
 ``code`` values (``CommandCode``):
 
@@ -20,6 +20,7 @@ CRC-8 lives in ``dccl_codec``; a frame that fails it never becomes a dict.
 Modem ``000`` is not a wildcard. A missing or zero target is not a panic.
 """
 
+from dataclasses import dataclass
 from enum import IntEnum
 
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
@@ -55,6 +56,21 @@ _WORD_ALIASES = {
 CONFIRM_ALL = 0xA11
 
 
+@dataclass(frozen=True)
+class CommandFrame:
+    """One DCCL ``Command`` as it goes on the air.
+
+    ``dest``, ``sender`` are modem ids 0-255, ``seq`` 0-65535 per sender, and
+    ``confirm`` is 0, or ``CONFIRM_ALL`` on an ``ABORT_ALL`` shout.
+    """
+
+    code: CommandCode
+    dest: int
+    sender: int
+    seq: int
+    confirm: int = 0
+
+
 def modem_int(value):
     """Modem address as 1–255, or ``None`` when it is missing, 0, or not an id."""
     if value is None or isinstance(value, bool):
@@ -87,31 +103,28 @@ def parse_target(text: str | None) -> int | None:
     return modem_int('' if text is None else str(text).strip())
 
 
-def pack_command(code: CommandCode, dest: int, sender: int, seq: int, confirm: int = 0) -> bytes:
-    """Encode a ``Command`` plus CRC-8. Raises ``ValueError`` on a bad field."""
+def pack_command(frame: CommandFrame) -> bytes:
+    """Encode ``frame`` as a DCCL ``Command`` plus CRC-8. Raises ``ValueError`` on a bad field."""
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl, pack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
 
-    code = CommandCode(code)
-    dest = int(dest)
-    sender = int(sender)
-    seq = int(seq)
-    confirm = int(confirm)
+    code = CommandCode(frame.code)
     for name, value, limit in (
-            ('dest', dest, 255), ('sender', sender, 255), ('seq', seq, 65535),
-            ('confirm', confirm, 65535)):
+            ('dest', frame.dest, 255), ('sender', frame.sender, 255),
+            ('seq', frame.seq, 65535), ('confirm', frame.confirm, 65535)):
         if value < 0 or value > limit:
             raise ValueError(f'{name} {value} out of range')
     msg = pb.Command(
-        code=int(code), dest=dest, sender=sender, seq=seq, confirm=confirm)
+        code=int(code), dest=frame.dest, sender=frame.sender, seq=frame.seq,
+        confirm=frame.confirm)
     return pack(msg)
 
 
-def unpack_command(blob):
-    """Return a command dict, or ``None`` when this is not a valid ``Command``.
+def unpack_command(blob: bytes | bytearray | memoryview | str) -> CommandFrame | None:
+    """Return the ``CommandFrame`` in ``blob``, or ``None`` when it is not a valid ``Command``.
 
-    ``code`` is a ``CommandCode``; a code outside it is not a valid command.
+    A code outside ``CommandCode`` is not a valid command.
     """
     if isinstance(blob, str):
         try:
@@ -132,13 +145,13 @@ def unpack_command(blob):
     if name != 'Command':
         return None
     try:
-        return {
-            'code': CommandCode(int(msg.code)),
-            'dest': int(msg.dest),
-            'sender': int(msg.sender),
-            'seq': int(msg.seq),
-            'confirm': int(msg.confirm),
-        }
+        return CommandFrame(
+            code=CommandCode(int(msg.code)),
+            dest=int(msg.dest),
+            sender=int(msg.sender),
+            seq=int(msg.seq),
+            confirm=int(msg.confirm),
+        )
     except (AttributeError, TypeError, ValueError):
         return None
 
@@ -155,7 +168,13 @@ def sender_allowed(sender, allow):
     return int(sender) in allowed
 
 
-def ack_matches(cmd, envelope_id, seq, own_id, expect_sender=None):
+def ack_matches(
+    cmd: CommandFrame,
+    envelope_id: int | str,
+    seq: int,
+    own_id: int | str,
+    expect_sender: int | None = None,
+) -> bool:
     """True when this OK closes a targeted command we sent.
 
     ``seq`` must match, ``dest`` must be us, and the payload sender must be
@@ -165,20 +184,20 @@ def ack_matches(cmd, envelope_id, seq, own_id, expect_sender=None):
     own = modem_int(own_id)
     if not is_beacon_ok(cmd, envelope_id) or own is None:
         return False
-    if cmd['dest'] != own or int(cmd['seq']) != int(seq):
+    if cmd.dest != own or cmd.seq != int(seq):
         return False
-    if expect_sender is not None and cmd['sender'] != int(expect_sender):
+    if expect_sender is not None and cmd.sender != int(expect_sender):
         return False
     return True
 
 
-def enough_applies(cmd, own_id):
+def enough_applies(cmd: CommandFrame | None, own_id: int | str) -> bool:
     """True when this vehicle should enough its current WARAPS mission."""
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    return (cmd['code'] is CommandCode.ENOUGH and cmd['confirm'] == 0
-            and cmd['dest'] == own)
+    return (cmd.code is CommandCode.ENOUGH and cmd.confirm == 0
+            and cmd.dest == own)
 
 
 def enough_tst_body(unit_name: str) -> dict:
@@ -201,13 +220,13 @@ def enough_tst_body(unit_name: str) -> dict:
     }
 
 
-def enough_task_applies(cmd, own_id):
+def enough_task_applies(cmd: CommandFrame | None, own_id: int | str) -> bool:
     """True when this vehicle should enough only the task it is running."""
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    return (cmd['code'] is CommandCode.ENOUGH_TASK and cmd['confirm'] == 0
-            and cmd['dest'] == own)
+    return (cmd.code is CommandCode.ENOUGH_TASK and cmd.confirm == 0
+            and cmd.dest == own)
 
 
 def current_task_uuid(payload):
@@ -244,7 +263,7 @@ def enough_task_exec_body(task_uuid):
     }
 
 
-def abort_applies(cmd, own_id):
+def abort_applies(cmd: CommandFrame | None, own_id: int | str) -> bool:
     """True when this vehicle should publish the SMARC abort for ``cmd``.
 
     ``ABORT_ALL`` stops every other modem. The sender is the control center
@@ -253,15 +272,15 @@ def abort_applies(cmd, own_id):
     own = modem_int(own_id)
     if own is None or cmd is None:
         return False
-    if cmd['code'] is CommandCode.ABORT and cmd['confirm'] == 0 and cmd['dest'] == own:
+    if cmd.code is CommandCode.ABORT and cmd.confirm == 0 and cmd.dest == own:
         return True
-    if (cmd['code'] is CommandCode.ABORT_ALL and cmd['confirm'] == CONFIRM_ALL
-            and cmd['sender'] != own):
+    if (cmd.code is CommandCode.ABORT_ALL and cmd.confirm == CONFIRM_ALL
+            and cmd.sender != own):
         return True
     return False
 
 
-def beacon_verb(cmd: dict | None, own_id: int | str, envelope_id: int | str) -> CommandCode | None:
+def beacon_verb(cmd: CommandFrame | None, own_id: int | str, envelope_id: int | str) -> CommandCode | None:
     """``START_TELEMETRY`` or ``STOP_TELEMETRY`` when this beacon should act.
 
     ``dest`` must be this beacon, ``sender`` must be the modem that actually
@@ -271,20 +290,20 @@ def beacon_verb(cmd: dict | None, own_id: int | str, envelope_id: int | str) -> 
     envelope = modem_int(envelope_id)
     if cmd is None or own is None or envelope is None:
         return None
-    if cmd['sender'] != envelope or cmd['dest'] != own or cmd['confirm'] != 0:
+    if cmd.sender != envelope or cmd.dest != own or cmd.confirm != 0:
         return None
-    if cmd['code'] in (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY):
-        return cmd['code']
+    if cmd.code in (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY):
+        return cmd.code
     return None
 
 
-def is_beacon_ok(cmd, envelope_id):
+def is_beacon_ok(cmd: CommandFrame | None, envelope_id: int | str) -> bool:
     """True for an OK whose payload sender is the modem that sent the frame."""
     envelope = modem_int(envelope_id)
     if cmd is None or envelope is None:
         return False
-    return (cmd['code'] is CommandCode.OK and cmd['confirm'] == 0
-            and cmd['sender'] == envelope)
+    return (cmd.code is CommandCode.OK and cmd.confirm == 0
+            and cmd.sender == envelope)
 
 
 class SeqMemory:

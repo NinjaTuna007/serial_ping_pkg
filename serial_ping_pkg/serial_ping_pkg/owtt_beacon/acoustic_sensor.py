@@ -9,11 +9,21 @@ vehicle is another entry, not another yaml line.
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, fields
+from enum import Enum
 
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 
 DOCUMENT_TYPE = 'AcousticContacts'
+
+
+class SoundVelocitySource(Enum):
+    """Where a range's sound velocity came from. The value is ``sound_velocity_src`` on MQTT."""
+
+    BEACON = 'beacon'   # the beacon's in-situ value, sent in its telemetry
+    LOCAL = 'local'     # the surface unit's own sound velocity topic or default
+
 
 _STICK_TOPIC = re.compile(
     r'([^/]+)/unit/(air|surface|subsurface|command)/(real|simulation|command)/([^/]+)(/.*)$'
@@ -47,30 +57,40 @@ class RangeReport:
     offset_us: float
     offset_src: OffsetSource | None   # None from a contact, which does not carry it
     sound_velocity: float             # m/s
-    sound_velocity_src: str | None    # 'beacon' or 'local'; None from a contact
+    sound_velocity_src: SoundVelocitySource | None    # None from a contact
     telemetry: dict                   # decoded beacon telemetry, keys as the beacon sent them
 
     def to_json(self) -> str:
         """The MQTT range payload."""
         payload = {field.name: getattr(self, field.name) for field in fields(self)}
-        payload['offset_src'] = None if self.offset_src is None else self.offset_src.value
+        # The two sources go on the wire as their string values.
+        for name in ('offset_src', 'sound_velocity_src'):
+            source = payload[name]
+            payload[name] = None if source is None else source.value
         return json.dumps(payload)
 
     @classmethod
     def from_json(cls, text: str) -> 'RangeReport':
-        """Parse an MQTT range payload. Raises ``ValueError`` when it is not JSON or misses a key."""
+        """Parse an MQTT range payload. Raises ``ValueError`` when it is not JSON or not a report."""
         try:
             data = json.loads(text)
         except (TypeError, ValueError) as e:
             raise ValueError(f'range report is not JSON: {e}') from e
+        return cls.from_dict(data)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> 'RangeReport':
+        """Build from a parsed MQTT range payload. Raises ``ValueError`` on a missing key or bad source."""
         if not isinstance(data, dict):
-            raise ValueError(f'range report is not a JSON object: {text!r}')
+            raise ValueError(f'range report is not a JSON object: {data!r}')
         missing = [field.name for field in fields(cls) if field.name not in data]
         if missing:
             raise ValueError(f'range report misses {missing}')
         values = {field.name: data[field.name] for field in fields(cls)}
-        src = values['offset_src']
-        values['offset_src'] = None if src is None else OffsetSource(src)
+        offset_src = values['offset_src']
+        values['offset_src'] = None if offset_src is None else OffsetSource(offset_src)
+        velocity_src = values['sound_velocity_src']
+        values['sound_velocity_src'] = None if velocity_src is None else SoundVelocitySource(velocity_src)
         values['telemetry'] = values['telemetry'] or {}
         return cls(**values)
 
@@ -123,12 +143,18 @@ def report_from_contact(contact: dict) -> RangeReport:
         raise ValueError(f'acoustic contact misses {e}') from e
 
 
-def expand_mqtt_reports(payload: str, beacon_name: str) -> list[RangeReport] | None:
+def expand_mqtt_reports(
+    payload: str,
+    beacon_name: str,
+    warn: Callable[[str], None],
+) -> list[RangeReport] | None:
     """Range reports for ``beacon_name`` inside one MQTT payload.
 
-    A stick ``AcousticContacts`` document can carry several agents. A
-    ``<prefix>/<beacon>/range/<unit>`` payload is one report. ``None`` means
-    the payload was not JSON or a report in it was malformed.
+    A stick ``AcousticContacts`` document can carry several agents. One
+    malformed contact in it is skipped and reported through ``warn``; the
+    other contacts still count. A ``<prefix>/<beacon>/range/<unit>`` payload
+    is one report. ``None`` means the payload was not JSON, or was a single
+    report that is malformed.
     """
     try:
         data = json.loads(payload)
@@ -145,14 +171,14 @@ def expand_mqtt_reports(payload: str, beacon_name: str) -> list[RangeReport] | N
                 continue
             try:
                 reports.append(report_from_contact(contact))
-            except ValueError:
-                return None
+            except ValueError as e:
+                warn(f'Skipping a malformed acoustic contact: {e}')
         return reports
     beacon = data.get('beacon')
     if beacon_name and beacon not in (None, '', beacon_name):
         return []
     try:
-        return [RangeReport.from_json(payload)]
+        return [RangeReport.from_dict(data)]
     except ValueError:
         return None
 

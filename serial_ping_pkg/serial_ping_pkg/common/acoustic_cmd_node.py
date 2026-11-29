@@ -28,6 +28,7 @@ off the air.
 import json
 import random
 import threading
+from dataclasses import dataclass
 
 import rclpy
 from rcl_interfaces.msg import ParameterDescriptor
@@ -44,6 +45,7 @@ from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     REQUEST_CODES,
     CommandCode,
+    CommandFrame,
     SeqMemory,
     abort_applies,
     ack_matches,
@@ -63,6 +65,16 @@ from serial_ping_pkg.common.acoustic_command import (
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.common.node_clock import wait_on_node_clock
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+
+
+@dataclass
+class _PendingAck:
+    """The addressed command the service is waiting on an OK for."""
+
+    seq: int
+    expect: int                   # the modem it was sent to; only its OK counts
+    acked_by: int | None = None   # who acked, once someone has
+
 
 # The telemetry codes. Their names are what the beacon reads on ACOUSTIC_TELEMETRY.
 _TELEMETRY_CODES = (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY)
@@ -115,7 +127,7 @@ class AcousticCmdNode(Node):
         self._seq = random.randint(0, 65534)
         self._lock = threading.Lock()
         self._ack_event = threading.Event()
-        self._pending = None
+        self._pending: _PendingAck | None = None
 
         group = ReentrantCallbackGroup()
         self.driver = DriverClient(self, on_frame=self._on_frame, callback_group=group)
@@ -156,8 +168,8 @@ class AcousticCmdNode(Node):
         self.driver.write_bytes(ti.build_broadcast_command(blob))
 
     def _send_ok(self, cmd):
-        blob = pack_command(
-            CommandCode.OK, dest=cmd['sender'], sender=self._own, seq=cmd['seq'])
+        blob = pack_command(CommandFrame(
+            CommandCode.OK, dest=cmd.sender, sender=self._own, seq=cmd.seq))
         self._send_blob(blob)
 
     def _on_frame(self, data, stamp):
@@ -169,16 +181,16 @@ class AcousticCmdNode(Node):
         cmd = unpack_command(payload)
         if cmd is None:
             return
-        if modem_int(modem_id) != cmd['sender']:
+        if modem_int(modem_id) != cmd.sender:
             return
-        if cmd['code'] is CommandCode.OK:
+        if cmd.code is CommandCode.OK:
             self._note_ok(cmd)
             return
         self._accept_from_air(cmd)
 
     def _applies(self, cmd):
         """Is this frame addressed to this modem, with the right confirm?"""
-        code = cmd['code']
+        code = cmd.code
         if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
             return abort_applies(cmd, self._own)
         if code is CommandCode.ENOUGH:
@@ -187,7 +199,7 @@ class AcousticCmdNode(Node):
             return enough_task_applies(cmd, self._own)
         if code in _TELEMETRY_CODES:
             return (self._handle_telemetry
-                    and beacon_verb(cmd, self._own, cmd['sender']) is not None)
+                    and beacon_verb(cmd, self._own, cmd.sender) is not None)
         return False
 
     def _accept_from_air(self, cmd):
@@ -199,27 +211,27 @@ class AcousticCmdNode(Node):
         """
         if self._own is None or not self._applies(cmd):
             return
-        telemetry = cmd['code'] in _TELEMETRY_CODES
+        telemetry = cmd.code in _TELEMETRY_CODES
         allow = self._telemetry_allow if telemetry else self._allow
-        if not sender_allowed(cmd['sender'], allow):
+        if not sender_allowed(cmd.sender, allow):
             self.get_logger().info(
-                f"Ignoring {cmd['code'].name} "
-                f"from {cmd['sender']:03d} (not allowed).",
+                f"Ignoring {cmd.code.name} "
+                f"from {cmd.sender:03d} (not allowed).",
                 throttle_duration_sec=5.0)
             return
         with self._lock:
-            fresh = not self._seqs.already_acted(cmd['sender'], cmd['seq'])
+            fresh = not self._seqs.already_acted(cmd.sender, cmd.seq)
             if fresh:
-                self._seqs.remember(cmd['sender'], cmd['seq'])
+                self._seqs.remember(cmd.sender, cmd.seq)
         if fresh:
             self._act(cmd)
-        if cmd['code'] is CommandCode.ABORT_ALL:
+        if cmd.code is CommandCode.ABORT_ALL:
             return
         try:
             self._send_ok(cmd)
         except Exception as exc:
             self.get_logger().error(
-                f"Failed to ack {cmd['code'].name}: {exc}")
+                f"Failed to ack {cmd.code.name}: {exc}")
 
     def _act(self, cmd):
         """Do what the command asks on this vehicle. No gate and no ack.
@@ -227,15 +239,15 @@ class AcousticCmdNode(Node):
         Returns False when there was nothing to do (enough_task with no
         running task), so a local caller can say so.
         """
-        code = cmd['code']
-        origin = f"{code.name} from {cmd['sender']:03d} seq {cmd['seq']}"
+        code = cmd.code
+        origin = f"{code.name} from {cmd.sender:03d} seq {cmd.seq}"
         if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
             self._abort_pub.publish(Empty())
             self.get_logger().warn(f"{origin}; published {self._abort_pub.topic_name}.")
             return True
         if code is CommandCode.ENOUGH:
             body = enough_tst_body(self._robot_name)
-            body['com-uuid'] = f"acoustic-enough-{cmd['sender']:03d}-{cmd['seq']}"
+            body['com-uuid'] = f"acoustic-enough-{cmd.sender:03d}-{cmd.seq}"
             msg = String()
             msg.data = json.dumps(body)
             self._enough_pub.publish(msg)
@@ -249,7 +261,7 @@ class AcousticCmdNode(Node):
                 return False
             body = enough_task_exec_body(task_uuid)
             body['com-uuid'] = (
-                f"acoustic-enough-task-{cmd['sender']:03d}-{cmd['seq']}")
+                f"acoustic-enough-task-{cmd.sender:03d}-{cmd.seq}")
             msg = String()
             msg.data = json.dumps(body)
             self._exec_pub.publish(msg)
@@ -271,15 +283,14 @@ class AcousticCmdNode(Node):
             pending = self._pending
             if pending is None or self._own is None:
                 return
-            if not ack_matches(
-                    cmd, cmd['sender'], pending['seq'], self._own, pending['expect']):
+            if not ack_matches(cmd, cmd.sender, pending.seq, self._own, pending.expect):
                 return
-            pending['acked_by'] = cmd['sender']
+            pending.acked_by = cmd.sender
         self._ack_event.set()
 
     def _arm(self, seq, expect_sender):
         with self._lock:
-            self._pending = {'seq': seq, 'expect': expect_sender, 'acked_by': None}
+            self._pending = _PendingAck(seq=seq, expect=expect_sender)
         self._ack_event.clear()
 
     def _on_command(self, request, response):
@@ -305,24 +316,21 @@ class AcousticCmdNode(Node):
     def _addressed(self, code, dest, response):
         for attempt in range(1, self._max_attempts + 1):
             seq = self._next_seq()
-            cmd = {
-                'code': code, 'dest': dest, 'sender': self._own,
-                'seq': seq, 'confirm': 0,
-            }
+            cmd = CommandFrame(code, dest=dest, sender=self._own, seq=seq)
             # Addressed to this modem: nobody else acts on it, so do not
             # spend air time on it.
             if dest == self._own:
                 return self._apply_locally(code, cmd, response)
             self._arm(seq, dest)
             try:
-                self._send_blob(pack_command(**cmd))
+                self._send_blob(pack_command(cmd))
             except Exception as exc:
                 response.success = False
                 response.message = f'not sent: {exc}'
                 return response
             if wait_on_node_clock(self, self._ack_event, self._ack_timeout_s):
                 with self._lock:
-                    who = self._pending['acked_by'] if self._pending else dest
+                    who = self._pending.acked_by if self._pending else dest
                 response.success = True
                 response.message = (
                     f"ack from {who:03d} for {code.name} {dest:03d} "
@@ -354,9 +362,9 @@ class AcousticCmdNode(Node):
         for shout in range(self._panic_shouts):
             seq = self._next_seq()
             try:
-                blob = pack_command(
+                blob = pack_command(CommandFrame(
                     CommandCode.ABORT_ALL, dest=self._own, sender=self._own,
-                    seq=seq, confirm=CONFIRM_ALL)
+                    seq=seq, confirm=CONFIRM_ALL))
                 self._send_blob(blob)
             except Exception as exc:
                 response.success = False

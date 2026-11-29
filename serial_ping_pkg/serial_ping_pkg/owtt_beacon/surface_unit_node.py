@@ -41,11 +41,17 @@ from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, acoustic_document, make_contact
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
+    RangeReport,
+    SoundVelocitySource,
+    acoustic_document,
+    make_contact,
+)
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.common.acoustic_command import (
     CommandCode,
+    CommandFrame,
     is_beacon_ok,
     modem_int,
     pack_command,
@@ -276,7 +282,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             return
         self._cmd_seq = 1 if self._cmd_seq >= 65535 else self._cmd_seq + 1
         try:
-            blob = pack_command(code, dest=dest, sender=own, seq=self._cmd_seq)
+            blob = pack_command(CommandFrame(code, dest=dest, sender=own, seq=self._cmd_seq))
             self.send_command(ti.build_broadcast_command(blob))
             self.get_logger().info(
                 f"[commander] transmitting {command} to modem {dest:03d} "
@@ -388,11 +394,11 @@ class SurfaceUnitNode(WireSafeSerialNode):
         telemetry = self.pending['telemetry']
         # Prefer the beacon's broadcast in-situ sound velocity over our own
         # sound velocity topic / frozen default.
-        c, c_src = self.sound_velocity, 'local'
+        c, c_src = self.sound_velocity, SoundVelocitySource.LOCAL
         telem_svs = telemetry.get('svs')
         if telem_svs is not None:
             try:
-                c, c_src = float(telem_svs), 'beacon'
+                c, c_src = float(telem_svs), SoundVelocitySource.BEACON
             except (TypeError, ValueError):
                 pass
 
@@ -458,7 +464,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 "not received yet); report has null position.", throttle_duration_sec=5.0)
         self.get_logger().info(
             f"[{self.unit_name}] beacon '{beacon_label}' delta={delta_us} us, "
-            f"offset={offset_us:.0f} us ({offset_src.value}), c={c:.1f} m/s ({c_src}) "
+            f"offset={offset_us:.0f} us ({offset_src.value}), c={c:.1f} m/s ({c_src.value}) "
             f"-> range={rng:.2f} m")
         self.pending = None
 
