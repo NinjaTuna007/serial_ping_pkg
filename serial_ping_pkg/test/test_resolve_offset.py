@@ -1,4 +1,6 @@
-"""The nodes' ``_resolve_offset`` glue and the modem position helper, without a ROS graph.
+"""The follower's ``_resolve_offset`` glue and the modem position helper, without a ROS graph.
+
+The surface unit's side is pure now and tested in ``test_surface_unit.py``.
 
 Each test calls the real unbound method with a stand-in ``self`` that carries
 only the attributes the method reads and a logger that records lines.
@@ -13,7 +15,6 @@ from smarc_georef_cpp import TransformException
 
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
-from serial_ping_pkg.owtt_beacon.surface_unit_node import SurfaceUnitNode
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
 from serial_ping_pkg.tuper_owtt.owtt_follower_node import OwttFollowerNode
 
@@ -60,19 +61,6 @@ class _FakeGeoref:
         return GeoPoint(latitude=HERE[0], longitude=HERE[1])
 
 
-def _surface_unit(auto_calibrate: bool = True) -> SimpleNamespace:
-    """Return a stand-in surface unit at HERE that locks after 2 samples."""
-    logger = _RecordingLogger()
-    return SimpleNamespace(
-        auto_calibrate=auto_calibrate,
-        unit_position=HERE,
-        own_modem_id='001',
-        offset_calibrator=OffsetCalibrator(CONFIGURED_US, min_samples=2),
-        get_logger=lambda: logger,
-        logger=logger,
-    )
-
-
 def _follower(auto_calibrate: bool = True) -> SimpleNamespace:
     """Return a stand-in follower whose modem is at HERE and that locks after 2 samples."""
     logger = _RecordingLogger()
@@ -89,56 +77,9 @@ def _follower(auto_calibrate: bool = True) -> SimpleNamespace:
     )
 
 
-def _resolve_surface(node: SimpleNamespace, telemetry: dict) -> tuple[float, OffsetSource]:
-    """Call SurfaceUnitNode._resolve_offset for beacon 069 at DELTA_US."""
-    return SurfaceUnitNode._resolve_offset(node, '069', DELTA_US, C_MPS, telemetry)
-
-
 def _resolve_follower(node: SimpleNamespace, leader_pos: tuple[float, float] | None) -> tuple[float, OffsetSource]:
     """Call OwttFollowerNode._resolve_offset for leader 069 at DELTA_US."""
     return OwttFollowerNode._resolve_offset(node, '069', DELTA_US, leader_pos)
-
-
-def test_surface_unit_provisional_then_locked() -> None:
-    """Seeded beacon GPS: provisional on sample 1, locked on 2, then silent."""
-    node = _surface_unit()
-    seeded = {'position': THERE, 'depth': 0.0}
-    offset_us, source = _resolve_surface(node, seeded)
-    assert offset_us == pytest.approx(TRUE_OFFSET_US, abs=1e-3)
-    assert source is OffsetSource.AUTO_PROVISIONAL
-    assert 'Calibrating offset for beacon 069: 1/2' in node.logger.lines[-1]
-    assert _resolve_surface(node, seeded)[1] is OffsetSource.AUTO_LOCKED
-    assert 'Locked.' in node.logger.lines[-1]
-    lines_at_lock = len(node.logger.lines)
-    assert _resolve_surface(node, seeded)[1] is OffsetSource.AUTO_LOCKED
-    assert len(node.logger.lines) == lines_at_lock
-
-
-def test_surface_unit_uses_slant_range_with_depth() -> None:
-    """The beacon's depth makes the true range a slant: 500 m horizontal at 1200 m depth is 1300 m."""
-    node = _surface_unit()
-    delta_us = TRUE_OFFSET_US + 1300.0 / C_MPS * 1e6
-    offset_us, _ = SurfaceUnitNode._resolve_offset(
-        node,
-        '069',
-        delta_us,
-        C_MPS,
-        {'position': THERE, 'depth': 1200.0},
-    )
-    assert offset_us == pytest.approx(TRUE_OFFSET_US, abs=1e-3)
-
-
-def test_surface_unit_without_seed_uses_configured_offset() -> None:
-    """No beacon position in telemetry: nothing to calibrate against."""
-    node = _surface_unit()
-    assert _resolve_surface(node, {}) == (CONFIGURED_US, OffsetSource.CONFIG)
-    assert node.logger.lines == []
-
-
-def test_surface_unit_auto_cal_off_uses_configured_offset() -> None:
-    """auto_calibrate false ignores even a seeded position."""
-    node = _surface_unit(auto_calibrate=False)
-    assert _resolve_surface(node, {'position': THERE}) == (CONFIGURED_US, OffsetSource.CONFIG)
 
 
 def test_follower_provisional_then_locked() -> None:
