@@ -33,12 +33,13 @@ from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
-from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
+from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, acoustic_document, make_contact
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
@@ -530,7 +531,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
 
 def main(args=None):
-    run_node(SurfaceUnitNode, args=args)
+    # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
+    run_node(SurfaceUnitNode, args=args, before_shutdown=SurfaceUnitNode.to_wire_mode)
 
 
 if __name__ == '__main__':

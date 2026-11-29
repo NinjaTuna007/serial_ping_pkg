@@ -10,9 +10,11 @@ a SIGTERM -- by publishing the wire-mode command to the driver before exit.
 The guard is installed in three layers so it survives every exit path we can
 intercept:
 
-  * ``run_node`` wraps spin in try/except/finally,
+  * ``common.spin.run_node`` calls ``to_wire_mode`` as its ``before_shutdown``
+    hook, after the spin ends and while rclpy can still publish,
   * an ``atexit`` hook fires on normal interpreter exit (incl. crashes),
-  * a SIGTERM handler raises ``KeyboardInterrupt`` so the finally block runs.
+  * a SIGTERM handler raises ``KeyboardInterrupt`` while the node is being
+    built, before ``run_node`` installs its own stop handler.
 
 Because the driver owns the port persistently, the wire-mode command still
 reaches the Teensy as long as the driver stays up; we give DDS a brief moment to
@@ -26,8 +28,6 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.executors import ExternalShutdownException
-from rclpy.signals import SignalHandlerOptions
 
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
@@ -182,7 +182,7 @@ class WireSafeSerialNode(Node):
         try:
             signal.signal(signal.SIGTERM, self._on_sigterm)
         except (ValueError, OSError):
-            # Not running in the main thread; run_node's finally still covers us.
+            # Not running in the main thread; run_node's before_shutdown still covers us.
             pass
 
     def _on_sigterm(self, signum, frame):
@@ -216,61 +216,3 @@ class WireSafeSerialNode(Node):
         except Exception:
             pass
 
-
-def spin_wire_safe(node, executor=None):
-    """Spin until SIGINT/SIGTERM, leaving the rclpy context alive on return.
-
-    The default rclpy signal handlers shut the context down the instant a signal
-    arrives, which would make the wire-mode command published from
-    ``to_wire_mode`` un-deliverable (the publisher and DDS are already torn
-    down). Instead we install our own handlers that merely set a stop flag and
-    drive the executor manually, so the caller can still publish + flush the
-    wire-mode command *before* shutting rclpy down.
-
-    Pass ``executor`` to drive a custom (e.g. ``MultiThreadedExecutor``) spin;
-    otherwise the node is spun directly.
-
-    Requires that ``rclpy.init`` was called with
-    ``signal_handler_options=SignalHandlerOptions.NO``.
-    """
-    stop = {'stop': False}
-
-    def _handler(signum, frame):
-        stop['stop'] = True
-
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            signal.signal(sig, _handler)
-        except (ValueError, OSError):
-            # Not on the main thread; the executor's own handling still applies.
-            pass
-
-    try:
-        while rclpy.ok() and not stop['stop']:
-            if executor is not None:
-                executor.spin_once(timeout_sec=0.1)
-            else:
-                rclpy.spin_once(node, timeout_sec=0.1)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-
-
-def run_node(node_factory, args=None):
-    """Init rclpy, spin the node, and always leave the Teensy in WIRE mode."""
-    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    node = None
-    try:
-        node = node_factory()
-        if getattr(node, 'driver', None) is not None:
-            spin_wire_safe(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        if node is not None:
-            node.to_wire_mode()
-            try:
-                node.destroy_node()
-            except Exception:
-                pass
-        if rclpy.ok():
-            rclpy.shutdown()

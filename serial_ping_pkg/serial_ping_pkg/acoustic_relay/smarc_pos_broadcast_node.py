@@ -20,7 +20,7 @@ Subscribed topics:
 """
 from rclpy.node import Node
 
-from serial_ping_pkg.common.spin import run_simple_node
+from serial_ping_pkg.common.spin import run_node
 from geographic_msgs.msg import GeoPoint
 from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32
@@ -81,7 +81,7 @@ class SmarcPosBroadcastNode(Node):
             self.get_logger().error(f"Failed to broadcast: {e}")
 
 def main(args=None):
-    run_simple_node(SmarcPosBroadcastNode, args=args)
+    run_node(SmarcPosBroadcastNode, args=args)
 
 if __name__ == '__main__':
     main()

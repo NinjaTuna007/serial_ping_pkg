@@ -30,11 +30,12 @@ from smarc_georef_cpp import GeorefUtils
 from smarc_msgs.msg import Topics
 
 from serial_ping_interfaces.msg import Links
+from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.common.dccl_codec import pack_pose
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
-from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
+from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 
 
 class OwttLeaderNode(WireSafeSerialNode):
@@ -199,7 +200,8 @@ class OwttLeaderNode(WireSafeSerialNode):
 
 
 def main(args=None):
-    run_node(OwttLeaderNode, args=args)
+    # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
+    run_node(OwttLeaderNode, args=args, before_shutdown=OwttLeaderNode.to_wire_mode)
 
 
 if __name__ == '__main__':

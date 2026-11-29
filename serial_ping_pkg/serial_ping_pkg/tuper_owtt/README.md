@@ -102,9 +102,10 @@ shutdown, Ctrl-C, an unhandled crash, or SIGTERM. The `succorfish_driver` owns
 the port, so this is covered by **two complementary mechanisms**, whichever
 process dies first:
 
-1. **Node-side (node exits, driver stays up).** `owtt_base.py` disables rclpy's
-   default signal handlers and drives the node from a manual spin loop, so on a
-   signal the wire-mode command is **published to the driver** (`$Y<id>W` on
+1. **Node-side (node exits, driver stays up).** `common/spin.py` (`run_node`)
+   disables rclpy's default signal handlers and drives the node from a manual
+   spin loop, then calls the node's `to_wire_mode`, so on a signal the
+   wire-mode command is **published to the driver** (`$Y<id>W` on
    `succorfish/tx`) and flushed *before* the context is torn down.
 2. **Driver-side (driver exits, or both are torn down together).** At startup the
    node **registers** `$Y<id>W` with the driver via

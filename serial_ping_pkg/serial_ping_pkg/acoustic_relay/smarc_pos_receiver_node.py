@@ -29,7 +29,7 @@ from std_msgs.msg import Float32
 
 from serial_ping_pkg.acoustic_relay.pos_protocol import parse_pos_broadcast
 from serial_ping_pkg.common.driver_client import DriverClient
-from serial_ping_pkg.common.spin import run_simple_node
+from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.tuper_owtt.teensy_interface import normalize_modem_id
 from serial_ping_pkg.utils import load_yaml_config
 
@@ -88,7 +88,7 @@ class SmarcPosReceiverNode(Node):
 
 
 def main(args=None):
-    run_simple_node(SmarcPosReceiverNode, args=args)
+    run_node(SmarcPosReceiverNode, args=args)
 
 
 if __name__ == '__main__':
