@@ -27,11 +27,22 @@ _OVER_SPEED_WEIGHT = 4.0
 # track starts with (see track). It decays like any cost, so after ~18 epochs
 # motion evidence decides again.
 _SEED_PENALTY = 1.0e4
+# A move further than this many times the speed budget is a jump, not motion.
+# Used for a candidate that moved (its velocity is not believed) and for a
+# pairing that would need one. 1.0, no margin for range noise: on the recorded
+# golden run a margin of 1.5 let noisy near-cap candidate moves set the velocity
+# again and gave back the velocity fix's gain (two-receiver max 3.18 -> 4.57 m).
+_JUMP_FACTOR = 1.0
 # Cost the non-preferred side starts with on a first two-candidate fix: enough
 # to order the branches, small enough that the first real evidence overrules it.
 _FIRST_FIX_SIDE_COST = 1.0
-# Branches closer than this are one (>=3 receivers, or converged): keep the cheaper.
+# Branches closer than this are one (converged): keep the cheaper.
 _MERGE_DISTANCE_M = 3.0
+# A branch left without a candidate this many epochs in a row is retired:
+# single-candidate epochs (three or more receivers) leave no mirror to track,
+# and a stale branch kept frozen would pair badly when two candidates return,
+# where the anchored spawn puts a fresh one on the actual mirror.
+_RETIRE_AFTER_UNMATCHED_EPOCHS = 3
 
 
 @dataclass
@@ -49,6 +60,8 @@ class _Hypothesis:
     # The candidate it followed last (lat, lon); its velocity comes from how
     # that moves. None until the first update, when it is where the branch was born.
     followed: tuple[float, float] | None = None
+    # Single-candidate epochs in a row in which the other branch took the candidate.
+    unmatched: int = 0
 
 
 class MirrorTracker:
@@ -91,6 +104,9 @@ class MirrorTracker:
             # Read before this epoch's update overwrites it.
             known_track = len(self._hyps) == 1 and self._hyps[0].unambiguous
             self._associate_and_update(sols, now)
+            if len(self._hyps) == 2:
+                kept = [h for h in self._hyps if h.unmatched < _RETIRE_AFTER_UNMATCHED_EPOCHS]
+                self._hyps = kept or self._hyps[:1]
             # If we only had one hypothesis but now see two branches, spawn the
             # second so both are tracked from here on.
             if len(self._hyps) == 1 and len(sols) == 2:
@@ -108,8 +124,9 @@ class MirrorTracker:
                 if h is not best:
                     h.cost += _SEED_PENALTY
 
-        # Collapse near-duplicate hypotheses (e.g. once >=3 receivers make the
-        # fix unique, or the branches converge).
+        # Collapse near-duplicate hypotheses (the branches converged). A
+        # branch left behind by single-candidate epochs does not move, so it
+        # is retired by count above rather than merged here.
         if len(self._hyps) == 2 and geodesic_m(
                 self._hyps[0].lat,
                 self._hyps[0].lon,
@@ -146,12 +163,40 @@ class MirrorTracker:
         if len(self._hyps) == 2 and len(sols) == 2:
             ident = geodesic_m(*preds[0], *sols[0]) + geodesic_m(*preds[1], *sols[1])
             swap = geodesic_m(*preds[0], *sols[1]) + geodesic_m(*preds[1], *sols[0])
-            pairs = [(0, 0), (1, 1)] if ident <= swap else [(0, 1), (1, 0)]
+            # The pairing that needs fewer jumps (a branch handed a candidate
+            # it cannot reach in time) wins, whatever the distances add up to:
+            # one far-off branch can make the swap's total the smaller while
+            # it moves the near branch onto the mirror. Equal jumps: distance.
+            ident_jumps = (not self._reachable(0, sols[0], now)) + (not self._reachable(1, sols[1], now))
+            swap_jumps = (not self._reachable(0, sols[1], now)) + (not self._reachable(1, sols[0], now))
+            if ident_jumps != swap_jumps:
+                use_ident = ident_jumps < swap_jumps
+            else:
+                use_ident = ident <= swap
+            pairs = [(0, 0), (1, 1)] if use_ident else [(0, 1), (1, 0)]
+        elif len(self._hyps) == 2 and len(sols) == 1:
+            # One candidate (three receivers, or two circles that just miss)
+            # belongs to one branch. Pulling the other onto it too would drag
+            # the mirror branch across the baseline, so it stays where it was
+            # and predicts on from there. It is still charged its miss, as a
+            # matched branch is charged its innovation: otherwise a frozen
+            # cost could keep a stale mirror primary through unambiguous fixes.
+            nearer = min(range(2), key=lambda i: geodesic_m(*preds[i], *sols[0]))
+            other = self._hyps[1 - nearer]
+            other.cost = _COST_DECAY * other.cost + geodesic_m(*preds[1 - nearer], *sols[0]) ** 2
+            other.unmatched += 1
+            pairs = [(nearer, 0)]
         else:
             pairs = [(i, min(range(len(sols)), key=lambda j: geodesic_m(*preds[i], *sols[j])))
                      for i in range(len(self._hyps))]
         for hi, sj in pairs:
             self._update_hyp(self._hyps[hi], preds[hi], sols[sj], now)
+
+    def _reachable(self, index: int, cand: tuple[float, float], now: float) -> bool:
+        """True when branch ``index`` can get to ``cand`` by ``now`` without a jump."""
+        h = self._hyps[index]
+        budget = self.max_speed_mps * max(1e-3, now - h.t)
+        return geodesic_m(h.lat, h.lon, *cand) <= _JUMP_FACTOR * budget
 
     def _update_hyp(
         self,
@@ -181,9 +226,10 @@ class MirrorTracker:
         # not motion either, so the velocity stays as it was.
         followed = h.followed if h.followed is not None else (h.lat, h.lon)
         fe, fn = enu_from_latlon(*followed, *cand)
-        if math.hypot(fe, fn) <= max_dist:
+        if math.hypot(fe, fn) <= _JUMP_FACTOR * max_dist:
             h.v_east_mps, h.v_north_mps = fe / dt, fn / dt
         h.followed = cand
+        h.unmatched = 0
         h.lat, h.lon, h.t = new_lat, new_lon, now
 
     @staticmethod
