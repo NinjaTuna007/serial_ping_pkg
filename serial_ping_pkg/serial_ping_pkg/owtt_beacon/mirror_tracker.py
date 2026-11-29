@@ -46,6 +46,9 @@ class _Hypothesis:
     cost: float          # accumulated motion inconsistency, lower is better
     # Its last update had one candidate or a reported GPS: no mirror to confuse.
     unambiguous: bool = False
+    # The candidate it followed last (lat, lon); its velocity comes from how
+    # that moves. None until the first update, when it is where the branch was born.
+    followed: tuple[float, float] | None = None
 
 
 class MirrorTracker:
@@ -170,7 +173,17 @@ class MirrorTracker:
             scale = max_dist / dist
             ce, cn = ce * scale, cn * scale
         new_lat, new_lon = offset_latlon(h.lat, h.lon, ce, cn)
-        h.v_east_mps, h.v_north_mps = ce / dt, cn / dt
+        # Velocity from how the followed candidate moved, not from the
+        # branch's own step: after a clamped step the branch is still catching
+        # up, and its step is always the full budget, so it would read as the
+        # top speed whatever the beacon does. A candidate that moved faster
+        # than the budget jumped (a mirror swap, a bad-geometry epoch); that is
+        # not motion either, so the velocity stays as it was.
+        followed = h.followed if h.followed is not None else (h.lat, h.lon)
+        fe, fn = enu_from_latlon(*followed, *cand)
+        if math.hypot(fe, fn) <= max_dist:
+            h.v_east_mps, h.v_north_mps = fe / dt, fn / dt
+        h.followed = cand
         h.lat, h.lon, h.t = new_lat, new_lon, now
 
     @staticmethod

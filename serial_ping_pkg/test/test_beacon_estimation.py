@@ -108,15 +108,19 @@ def test_tracker_takes_the_branch_nearest_a_reported_gps_at_once() -> None:
 
 
 def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
-    """A candidate 100 m away after 1 s moves the branch 2 m, and its velocity is 2 m/s."""
+    """A candidate 100 m away after 1 s moves the branch 2 m; a jump that fast is not motion.
+
+    The velocity is what feasible candidate motion said before: 1 m/s east.
+    """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    start = _at(0.0, 0.0)
-    tracker.track([start], now=0.0, reported=None)
-    primary, mirror = tracker.track([_at(100.0, 0.0)], now=1.0, reported=None)
+    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None)
+    start = _at(1.0, 0.0)
+    tracker.track([start], now=1.0, reported=None)
+    primary, mirror = tracker.track([_at(101.0, 0.0)], now=2.0, reported=None)
     assert geodesic_m(*primary, *start) == pytest.approx(2.0, abs=1e-6)
     assert mirror is None
     v_east, v_north = tracker.primary_velocity()
-    assert v_east == pytest.approx(2.0, abs=1e-6) and v_north == pytest.approx(0.0, abs=1e-6)
+    assert v_east == pytest.approx(1.0, abs=1e-6) and v_north == pytest.approx(0.0, abs=1e-6)
 
 
 def test_tracker_merges_branches_that_converge_and_resets() -> None:
@@ -146,6 +150,28 @@ def test_tracker_keeps_the_continuation_after_a_jump_just_over_budget() -> None:
         primary, other = tracker.track([mirror, beacon], now=float(k), reported=None)
         assert geodesic_m(*primary, *beacon) < 5.0, f'epoch {k}: primary is the mirror'
         assert other is not None and geodesic_m(*other, *mirror) < 5.0
+
+
+def test_tracker_velocity_is_the_beacons_while_a_branch_catches_up() -> None:
+    """After a jump the branch must take steps at the full budget; its velocity must not.
+
+    Candidates move 1 m/s east, then sit 10 m further north from one epoch
+    on (a re-anchored fix) and keep moving 1 m/s east. The branch needs
+    several clamped 2 m steps to catch up. From two epochs after the jump its
+    velocity is the candidates' 1 m/s east, not the 2 m/s cap toward them,
+    and it has caught up within 8 epochs.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    for k in range(10):
+        tracker.track([_at(float(k), 0.0)], now=float(k), reported=None)
+    for k in range(10, 22):
+        cand = _at(float(k), 10.0)
+        primary, _ = tracker.track([cand], now=float(k), reported=None)
+        if k >= 12:
+            v_east, v_north = tracker.primary_velocity()
+            assert math.hypot(v_east - 1.0, v_north) < 0.2, f'epoch {k}: velocity ({v_east:.2f}, {v_north:.2f})'
+        if k >= 18:
+            assert geodesic_m(*primary, *cand) < 0.5, f'epoch {k}: {geodesic_m(*primary, *cand):.1f} m behind'
 
 
 @pytest.mark.parametrize('side, expected_north', [('north', 50.0), ('south', -50.0)])
