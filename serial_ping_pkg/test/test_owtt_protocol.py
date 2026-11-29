@@ -371,6 +371,62 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     assert ranges[0].data == pytest.approx(225.0, rel=1e-3)
 
 
+@_skip_owtt
+def test_owtt_follower_pairs_each_range_with_the_broadcast_before_it():
+    """Back-to-back #B/#I from two leaders: every range lands on its own leader's topic.
+
+    The Teensy writes each #I right after the #B it times. The follower pairs an
+    #I with the last broadcast it handled, so if the two came on different
+    topics an #I could overtake its #B and be charged to the other leader.
+    """
+    from geographic_msgs.msg import GeoPoint
+    from std_msgs.msg import Float32
+
+    st = Stack(responder=teensy_responder, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st.start_probe()
+    ranges = {
+        modem_id: st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id),
+                                   depth=100)
+        for modem_id in ('007', '067')
+    }
+    positions = {
+        modem_id: st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id))
+        for modem_id in ('007', '067')
+    }
+    st.start_node(exe('owtt_follower_node'),
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', 'owtt.offset_us:=0.0',
+                   '-p', 'owtt.auto_calibrate:=false'])
+    assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
+    time.sleep(0.5)
+
+    # 007 at 225 m (#I150000), 067 at 150 m (#I100000). Open both leaders'
+    # topics first, so discovery cannot cost the burst any messages.
+    def both_leaders(n):
+        return (_leader_frames('007', 59.1 + n * LAT_STEP, 18.8, '#I150000')
+                + _leader_frames('067', 59.2 + n * LAT_STEP, 18.1, '#I100000'))
+
+    opened = inject_until(st.fake, both_leaders,
+                          lambda: all(ranges.values()) and all(positions.values()), timeout=10.0)
+    warmup = {modem_id: len(got) for modem_id, got in ranges.items()}
+    pairs = 40
+    for n in range(100, 100 + pairs):
+        for frame in both_leaders(n):
+            st.fake.inject(frame)
+        # A pause between rounds, none between a #B and its #I, as on the wire.
+        time.sleep(0.02)
+    wait_until(lambda: sum(len(got) - warmup[m] for m, got in ranges.items()) >= 2 * pairs, timeout=5.0)
+    node_out, _ = st.stop()
+
+    assert opened, f"leaders' topics never opened; out:\n{node_out}"
+    expected_m = {'007': 225.0, '067': 150.0}
+    for modem_id, got in ranges.items():
+        burst = [msg.data for msg in got[warmup[modem_id]:]]
+        assert len(burst) >= pairs // 2, f"{modem_id}: only {len(burst)} ranges; out:\n{node_out}"
+        wrong = [r for r in burst if r != pytest.approx(expected_m[modem_id], rel=1e-3)]
+        assert not wrong, f"{modem_id}: {len(wrong)}/{len(burst)} ranges paired with the other leader: {wrong}"
+
+
 @pytest.mark.skipif(not DRIVER_AVAILABLE or exe('owtt_leader_node') is None,
                     reason="serial_ping_pkg / succorfish_driver not built/sourced")
 def test_leader_waits_for_ack():

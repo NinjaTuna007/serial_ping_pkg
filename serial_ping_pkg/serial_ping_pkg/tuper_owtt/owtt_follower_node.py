@@ -147,10 +147,9 @@ class OwttFollowerNode(WireSafeSerialNode):
         self._ready = False
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
-        self.connect_driver(
-            on_line=self._on_serial_line,
-            on_frame=self._on_serial_frame,
-            wait_timeout=5.0)
+        # Everything comes on the one frames topic, text lines included, so an
+        # #I arrives after the #B it follows on the wire (see _on_serial_frame).
+        self.connect_driver(on_frame=self._on_serial_frame, wait_timeout=5.0)
 
         # Always leave the Teensy as a tame wire when this process exits.
         self.install_shutdown_guard()
@@ -212,20 +211,24 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data, stamp):
-        """``#B``/``#U`` frames, including binary payloads, arrive here."""
-        del stamp
-        if not data.startswith(b'#B') and not data.startswith(b'#U'):
-            return
-        if not getattr(self, '_ready', False):
-            return
-        self.handle_broadcast_frame(data)
+    def _on_serial_frame(self, data: bytes, stamp) -> None:
+        """Every serial record in wire order: ``#B``/``#U`` as bytes, the rest as text.
 
-    def _on_serial_line(self, line):
+        An ``#I`` pairs with the last broadcast heard, so both must come on the
+        driver's one frames topic. On the text topic an ``#I`` could overtake
+        the ``#B`` sent just before it, since two topics keep no order.
+        """
+        del stamp
+        if data.startswith(b'#B') or data.startswith(b'#U'):
+            if getattr(self, '_ready', False):
+                self.handle_broadcast_frame(data)
+            return
+        # The driver's own decoding of a text line.
+        self._on_serial_line(data.decode('utf-8', 'replace'))
+
+    def _on_serial_line(self, line: str) -> None:
         line = line.strip()
         if not line:
-            return
-        if line.startswith('#B') or line.startswith('#U'):
             return
         # Config ACKs must be handled even before _ready (fast #Y,OK during init).
         if self.handle_config_line(line):

@@ -49,7 +49,9 @@ class DriverClient:
     on_frame:
         Optional ``callable(data: bytes, stamp)`` invoked for every inbound
         frame on ``RX_BYTES_TOPIC`` (text and binary). When ``None`` no bytes
-        subscription is created.
+        subscription is created. Two topics keep no order between them, so a
+        node that pairs a text line with a frame (``#I`` with the ``#B`` before
+        it) takes both from here, in serial order, and leaves ``on_line`` None.
     on_status:
         Optional ``callable(connected: bool)`` invoked on link-state changes
         (latched, so it fires once on startup with the current state).
