@@ -13,6 +13,8 @@ This wraps paho-mqtt so that:
 
 import paho.mqtt.client as mqtt
 
+from serial_ping_pkg.common.node_logger import NodeLogger
+
 
 def _make_client(client_id):
     """Construct an mqtt.Client using the v1 callback API on paho 1.x or 2.x."""
@@ -26,8 +28,9 @@ def _make_client(client_id):
 class MqttClient:
     """Thin convenience wrapper around an auto-reconnecting paho client."""
 
-    def __init__(self, host, port, keepalive=30, username=None, password=None,
-                 client_id="", logger=None):
+    def __init__(self, host: str, port: int, keepalive: int = 30, username: str | None = None,
+                 password: str | None = None, client_id: str = "", *, logger: NodeLogger) -> None:
+        """Set up the paho client for ``host:port``; nothing connects until ``start``. Logs go to ``logger``."""
         self.host = host
         self.port = int(port)
         self.keepalive = int(keepalive)
@@ -44,25 +47,6 @@ class MqttClient:
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
 
-    # ------------------------------------------------------------------ logging
-    def _log(self, msg, level='info'):
-        if self.logger is None:
-            return
-        text = f"[mqtt] {msg}"
-        # NOTE: rclpy loggers key on the *caller location*, and refuse to change
-        # severity for a given location ("Logger severity cannot be changed
-        # between calls"). Route each severity through its own line so info/warn/
-        # error get distinct call sites; otherwise a warn from a disconnect
-        # callback throws and kills the paho client thread (no auto-reconnect).
-        if level == 'warn':
-            self.logger.warning(text)
-        elif level == 'error':
-            self.logger.error(text)
-        elif level == 'debug':
-            self.logger.debug(text)
-        else:
-            self.logger.info(text)
-
     # ------------------------------------------------------------------ lifecycle
     def set_message_handler(self, handler):
         """Register ``handler(topic: str, payload: str)`` for incoming messages."""
@@ -76,11 +60,14 @@ class MqttClient:
 
     def start(self):
         """Begin connecting (non-blocking) and run the network loop in a thread."""
-        self._log(f"connecting to {self.host}:{self.port}")
+        # Each message logs from its own line: rclpy keys a logger call on its
+        # caller location and raises if one location changes severity, which
+        # in a paho callback would kill the client thread (no auto-reconnect).
+        self.logger.info(f"[mqtt] connecting to {self.host}:{self.port}")
         try:
             self._client.connect_async(self.host, self.port, self.keepalive)
         except Exception as e:  # pragma: no cover - DNS/socket setup
-            self._log(f"connect_async failed: {e}", 'warn')
+            self.logger.warn(f"[mqtt] connect_async failed: {e}")
         self._client.loop_start()
 
     def stop(self):
@@ -100,15 +87,15 @@ class MqttClient:
     def _on_connect(self, client, userdata, flags, rc):
         self.connected = (rc == 0)
         if rc == 0:
-            self._log("connected")
+            self.logger.info("[mqtt] connected")
             for topic, qos in self._subscriptions:
                 client.subscribe(topic, qos)
         else:
-            self._log(f"connect failed (rc={rc})", 'warn')
+            self.logger.warn(f"[mqtt] connect failed (rc={rc})")
 
     def _on_disconnect(self, client, userdata, rc):
         self.connected = False
-        self._log(f"disconnected (rc={rc}); will auto-reconnect", 'warn')
+        self.logger.warn(f"[mqtt] disconnected (rc={rc}); will auto-reconnect")
 
     def _on_message(self, client, userdata, msg):
         if self._message_handler is None:
@@ -120,4 +107,4 @@ class MqttClient:
         try:
             self._message_handler(msg.topic, payload)
         except Exception as e:  # never let a bad message kill the loop thread
-            self._log(f"message handler error on {msg.topic}: {e}", 'error')
+            self.logger.error(f"[mqtt] message handler error on {msg.topic}: {e}")

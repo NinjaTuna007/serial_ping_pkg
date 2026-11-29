@@ -109,19 +109,26 @@ def estimate_speed(args, samples=720):
 
 
 class _StdoutLogger:
-    """Minimal logger shim so MqttClient can report connection state."""
+    """A ``NodeLogger`` that prints, for this script and the MqttClient it runs (no ROS node here)."""
 
-    def _emit(self, level, msg):
-        print(f"[{time.strftime('%H:%M:%S')}] {level}: {msg}", flush=True)
+    def _print(self, label: str, message: str) -> None:
+        print(f"[{time.strftime('%H:%M:%S')}] {label}: {message}", flush=True)
 
-    def info(self, msg):
-        self._emit('INFO', msg)
+    def debug(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
+        """Print a debug line; nothing here repeats fast enough to throttle."""
+        self._print('DEBUG', message)
 
-    def warn(self, msg):
-        self._emit('WARN', msg)
+    def info(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
+        """Print an info line."""
+        self._print('INFO', message)
 
-    def error(self, msg):
-        self._emit('ERROR', msg)
+    def warn(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
+        """Print a warning."""
+        self._print('WARN', message)
+
+    def error(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
+        """Print an error line."""
+        self._print('ERROR', message)
 
 
 def parse_args(argv=None):
