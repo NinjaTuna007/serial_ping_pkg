@@ -38,7 +38,11 @@ _JUMP_FACTOR = 1.0
 _FIRST_FIX_SIDE_COST = 1.0
 # Branches closer than this are one (converged): keep the cheaper.
 _MERGE_DISTANCE_M = 3.0
-# A branch left without a candidate this many epochs in a row is retired:
+# Three circles meet in one point: a single candidate from this many receivers
+# is the beacon, with no mirror. A single candidate from two is the radical
+# foot of two circles that just miss, still ambiguous.
+_SETTLING_RECEIVERS = 3
+# A branch left without a candidate for this many settled epochs since it last took one is retired:
 # single-candidate epochs (three or more receivers) leave no mirror to track,
 # and a stale branch kept frozen would pair badly when two candidates return,
 # where the anchored spawn puts a fresh one on the actual mirror.
@@ -60,7 +64,7 @@ class _Hypothesis:
     # The candidate it followed last (lat, lon); its velocity comes from how
     # that moves. None until the first update, when it is where the branch was born.
     followed: tuple[float, float] | None = None
-    # Single-candidate epochs in a row in which the other branch took the candidate.
+    # Settled single-candidate epochs, since this branch last took a candidate, in which the other branch took it.
     unmatched: int = 0
 
 
@@ -88,11 +92,16 @@ class MirrorTracker:
         sols: list[tuple[float, float]],
         now: float,
         reported: tuple[float, float] | None,
+        receiver_count: int,
     ) -> tuple[tuple[float, float], tuple[float, float] | None]:
         """Fold this epoch's 1-2 candidate fixes in; return (beacon, mirror or None).
 
+        ``receiver_count`` is how many receivers' ranges made the candidates.
         The mirror is only returned when there are two candidates this epoch.
         """
+        # Settled: no mirror this epoch. A reported GPS names the beacon; a
+        # single candidate from three or more receivers has no mirror.
+        settled = reported is not None or (len(sols) == 1 and receiver_count >= _SETTLING_RECEIVERS)
         if not self._hyps:
             # A first two-candidate fix has no history to choose by: the
             # configured side leads until evidence says otherwise.
@@ -103,7 +112,7 @@ class MirrorTracker:
         else:
             # Read before this epoch's update overwrites it.
             known_track = len(self._hyps) == 1 and self._hyps[0].unambiguous
-            self._associate_and_update(sols, now)
+            self._associate_and_update(sols, now, settled)
             if len(self._hyps) == 2:
                 kept = [h for h in self._hyps if h.unmatched < _RETIRE_AFTER_UNMATCHED_EPOCHS]
                 self._hyps = kept or self._hyps[:1]
@@ -135,9 +144,8 @@ class MirrorTracker:
             self._hyps.sort(key=lambda h: h.cost)
             self._hyps = self._hyps[:1]
 
-        unambiguous = len(sols) == 1 or reported is not None
         for h in self._hyps:
-            h.unambiguous = unambiguous
+            h.unambiguous = settled
 
         self._hyps.sort(key=lambda h: h.cost)
         primary = (self._hyps[0].lat, self._hyps[0].lon)
@@ -156,7 +164,7 @@ class MirrorTracker:
     def _new_hyp(latlon: tuple[float, float], now: float, cost: float) -> _Hypothesis:
         return _Hypothesis(lat=latlon[0], lon=latlon[1], v_east_mps=0.0, v_north_mps=0.0, t=now, cost=cost)
 
-    def _associate_and_update(self, sols: list[tuple[float, float]], now: float) -> None:
+    def _associate_and_update(self, sols: list[tuple[float, float]], now: float, settled: bool) -> None:
         # Pair branches with candidates by the cheapest total distance from
         # where each branch predicts itself to be.
         preds = [self._predict(h, now) for h in self._hyps]
@@ -184,7 +192,10 @@ class MirrorTracker:
             nearer = min(range(2), key=lambda i: geodesic_m(*preds[i], *sols[0]))
             other = self._hyps[1 - nearer]
             other.cost = _COST_DECAY * other.cost + geodesic_m(*preds[1 - nearer], *sols[0]) ** 2
-            other.unmatched += 1
+            # Only a settled epoch says there is no mirror: a radical foot
+            # from two receivers is no evidence against the other branch.
+            if settled:
+                other.unmatched += 1
             pairs = [(nearer, 0)]
         else:
             pairs = [(i, min(range(len(sols)), key=lambda j: geodesic_m(*preds[i], *sols[j])))

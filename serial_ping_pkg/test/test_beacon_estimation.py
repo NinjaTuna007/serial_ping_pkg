@@ -94,7 +94,7 @@ def test_tracker_keeps_the_still_beacon_and_drops_the_jumping_mirror() -> None:
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for epoch in range(8):
         ghost = _at(100.0 + (300.0 if epoch % 2 else -300.0), 100.0)
-        primary, mirror = tracker.track([ghost, beacon], now=float(epoch), reported=None)
+        primary, mirror = tracker.track([ghost, beacon], now=float(epoch), reported=None, receiver_count=2)
     assert geodesic_m(*primary, *beacon) < 1.0
     assert mirror is not None and geodesic_m(*mirror, *beacon) > 100.0
 
@@ -103,7 +103,7 @@ def test_tracker_takes_the_branch_nearest_a_reported_gps_at_once() -> None:
     """One reported position decides the branch on the first epoch."""
     beacon, ghost = _at(0.0, 50.0), _at(0.0, -50.0)
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    primary, mirror = tracker.track([ghost, beacon], now=0.0, reported=_at(1.0, 49.0))
+    primary, mirror = tracker.track([ghost, beacon], now=0.0, reported=_at(1.0, 49.0), receiver_count=2)
     assert primary == beacon and mirror == ghost
 
 
@@ -113,10 +113,10 @@ def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
     The velocity is what feasible candidate motion said before: 1 m/s east.
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None)
+    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None, receiver_count=3)
     start = _at(1.0, 0.0)
-    tracker.track([start], now=1.0, reported=None)
-    primary, mirror = tracker.track([_at(101.0, 0.0)], now=2.0, reported=None)
+    tracker.track([start], now=1.0, reported=None, receiver_count=3)
+    primary, mirror = tracker.track([_at(101.0, 0.0)], now=2.0, reported=None, receiver_count=3)
     assert geodesic_m(*primary, *start) == pytest.approx(2.0, abs=1e-6)
     assert mirror is None
     v_east, v_north = tracker.primary_velocity()
@@ -126,8 +126,8 @@ def test_tracker_moves_a_branch_no_faster_than_the_speed_budget() -> None:
 def test_tracker_merges_branches_that_converge_and_resets() -> None:
     """Branches closer than the merge distance become one; reset forgets them."""
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=0.0, reported=None)
-    _, mirror = tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=1.0, reported=None)
+    tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=0.0, reported=None, receiver_count=2)
+    _, mirror = tracker.track([_at(0.0, 0.0), _at(1.0, 0.0)], now=1.0, reported=None, receiver_count=2)
     assert mirror is None
     tracker.reset()
     assert tracker.primary_velocity() == (0.0, 0.0)
@@ -143,11 +143,11 @@ def test_tracker_keeps_the_continuation_after_a_jump_just_over_budget() -> None:
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for k in range(10):
-        tracker.track([_at(float(k), 50.0)], now=float(k), reported=None)
+        tracker.track([_at(float(k), 50.0)], now=float(k), reported=None, receiver_count=3)
     for k in range(10, 26):
         east = float(k) + (1.5 if k == 10 else 0.0)
         beacon, mirror = _at(east, 50.0), _at(east, -50.0)
-        primary, other = tracker.track([mirror, beacon], now=float(k), reported=None)
+        primary, other = tracker.track([mirror, beacon], now=float(k), reported=None, receiver_count=2)
         assert geodesic_m(*primary, *beacon) < 5.0, f'epoch {k}: primary is the mirror'
         assert other is not None and geodesic_m(*other, *mirror) < 5.0
 
@@ -163,10 +163,10 @@ def test_tracker_velocity_is_the_beacons_while_a_branch_catches_up() -> None:
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for k in range(10):
-        tracker.track([_at(float(k), 0.0)], now=float(k), reported=None)
+        tracker.track([_at(float(k), 0.0)], now=float(k), reported=None, receiver_count=3)
     for k in range(10, 22):
         cand = _at(float(k), 10.0)
-        primary, _ = tracker.track([cand], now=float(k), reported=None)
+        primary, _ = tracker.track([cand], now=float(k), reported=None, receiver_count=3)
         if k >= 12:
             v_east, v_north = tracker.primary_velocity()
             assert math.hypot(v_east - 1.0, v_north) < 0.2, f'epoch {k}: velocity ({v_east:.2f}, {v_north:.2f})'
@@ -184,9 +184,9 @@ def test_one_candidate_epoch_does_not_drag_the_far_branch() -> None:
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for k in range(6):
-        tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None)
-    tracker.track([_at(6.0, 15.0)], now=6.0, reported=None)
-    primary, mirror = tracker.track([_at(7.0, 15.0), _at(7.0, -15.0)], now=7.0, reported=None)
+        tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
+    tracker.track([_at(6.0, 15.0)], now=6.0, reported=None, receiver_count=3)
+    primary, mirror = tracker.track([_at(7.0, 15.0), _at(7.0, -15.0)], now=7.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *_at(7.0, 15.0)) < 0.1
     assert geodesic_m(*mirror, *_at(7.0, -15.0)) < 0.1, f'{geodesic_m(*mirror, *_at(7.0, -15.0)):.2f} m off'
 
@@ -200,11 +200,11 @@ def test_lone_candidates_make_the_updated_branch_primary_over_a_cheaper_mirror()
     follows the candidate.
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    primary, _ = tracker.track([_at(0.0, -15.0), _at(0.0, 15.0)], now=0.0, reported=None)
+    primary, _ = tracker.track([_at(0.0, -15.0), _at(0.0, 15.0)], now=0.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *_at(0.0, 15.0)) < 1e-6        # the mirror leads at first
     for k in (1, 2, 3):
         cand = _at(float(k), -15.0)
-        primary, mirror = tracker.track([cand], now=float(k), reported=None)
+        primary, mirror = tracker.track([cand], now=float(k), reported=None, receiver_count=3)
         assert mirror is None
         if k >= 2:
             assert geodesic_m(*primary, *cand) < 0.1, f'epoch {k}: primary {geodesic_m(*primary, *cand):.1f} m off'
@@ -221,15 +221,47 @@ def test_mirror_branch_is_retired_by_a_three_receiver_stretch() -> None:
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
     for k in range(5):
-        tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None)
+        tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
     for k in range(5, 11):
-        primary, mirror = tracker.track([_at(float(k), 15.0)], now=float(k), reported=None)
+        primary, mirror = tracker.track([_at(float(k), 15.0)], now=float(k), reported=None, receiver_count=3)
         assert mirror is None
         assert len(tracker._hyps) == (2 if k < 7 else 1), f'epoch {k}: {len(tracker._hyps)} branches'
     beacon, ghost = _at(11.0, 15.0), _at(11.0, -15.0)
-    primary, mirror = tracker.track([ghost, beacon], now=11.0, reported=None)
+    primary, mirror = tracker.track([ghost, beacon], now=11.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *beacon) < 0.1
     assert mirror is not None and geodesic_m(*mirror, *ghost) < 0.1
+
+
+def test_just_miss_singles_from_two_receivers_settle_nothing() -> None:
+    """A radical foot from two receivers is still ambiguous: no strike, no anchor.
+
+    Two branches, then three single candidates from two receivers whose
+    circles just miss (the beacon's side): neither branch is retired, and
+    neither is marked unambiguous (the branch list is read directly; nothing
+    in the output shows it).
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    for k in range(3):
+        tracker.track([_at(float(k), 15.0), _at(float(k), -15.0)], now=float(k), reported=None, receiver_count=2)
+    for k in range(3, 6):
+        tracker.track([_at(float(k), 15.0)], now=float(k), reported=None, receiver_count=2)
+        assert len(tracker._hyps) == 2, f'epoch {k}: a branch was retired'
+        assert not any(h.unambiguous for h in tracker._hyps), f'epoch {k}: marked unambiguous'
+
+
+def test_mirror_after_just_miss_singles_is_not_spawned_as_settled() -> None:
+    """One branch built only from two-receiver singles anchors nothing.
+
+    When two candidates appear, the new mirror branch starts one cost unit
+    behind, not a reported-GPS penalty behind: nothing proved there was no mirror.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
+    for k in range(4):
+        tracker.track([_at(float(k), 15.0)], now=float(k), reported=None, receiver_count=2)
+    tracker.track([_at(4.0, 15.0), _at(4.0, -15.0)], now=4.0, reported=None, receiver_count=2)
+    costs = sorted(h.cost for h in tracker._hyps)
+    assert len(costs) == 2
+    assert costs[1] - costs[0] < 100.0, f'mirror spawned {costs[1] - costs[0]:.0f} behind'
 
 
 def test_pairing_that_needs_a_jump_is_refused() -> None:
@@ -240,10 +272,10 @@ def test_pairing_that_needs_a_jump_is_refused() -> None:
     both branches land on their candidates; the swap would leave one 0.3 m short.
     """
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side='north')
-    tracker.track([_at(0.0, 0.0), _at(6.0, 0.0)], now=0.0, reported=None)
+    tracker.track([_at(0.0, 0.0), _at(6.0, 0.0)], now=0.0, reported=None, receiver_count=2)
     # 3.9 / 3.0 m and 4.3 / 3.9 m from the branches at (0, 0) / (6, 0).
     cand_a, cand_b = _at(3.518, 1.684), _at(3.273, -2.789)
-    primary, mirror = tracker.track([cand_a, cand_b], now=2.0, reported=None)
+    primary, mirror = tracker.track([cand_a, cand_b], now=2.0, reported=None, receiver_count=2)
     assert mirror is not None
     got = sorted([primary, mirror])
     want = sorted([cand_a, cand_b])
@@ -254,9 +286,9 @@ def test_pairing_that_needs_a_jump_is_refused() -> None:
 def test_first_two_candidate_fix_after_reset_takes_the_configured_side(side: str, expected_north: float) -> None:
     """With no history, the configured side leads, whatever order the candidates come in."""
     tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=side)
-    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None)
+    tracker.track([_at(0.0, 0.0)], now=0.0, reported=None, receiver_count=3)
     tracker.reset()
-    primary, mirror = tracker.track([_at(0.0, -50.0), _at(0.0, 50.0)], now=1.0, reported=None)
+    primary, mirror = tracker.track([_at(0.0, -50.0), _at(0.0, 50.0)], now=1.0, reported=None, receiver_count=2)
     assert geodesic_m(*primary, *_at(0.0, expected_north)) < 1e-6
     assert geodesic_m(*mirror, *_at(0.0, -expected_north)) < 1e-6
 

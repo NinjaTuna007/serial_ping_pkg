@@ -179,7 +179,7 @@ class BeaconLocator:
         epoch = max(r.meas_time for r in fresh)
         reported = self._reported_position(fresh) if self.use_reported_position else None
         if self.motion_model:
-            primary, mirror = self.tracker.track(sols, epoch, reported)
+            primary, mirror = self.tracker.track(sols, epoch, reported, receiver_count=len(fresh))
             velocity = self.tracker.primary_velocity()
         else:
             primary, mirror = self._pick_memoryless(sols, reported)
