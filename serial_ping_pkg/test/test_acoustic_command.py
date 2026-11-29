@@ -223,6 +223,17 @@ _skip = pytest.mark.skipif(
     not DRIVER_AVAILABLE, reason="succorfish_driver not built/sourced")
 
 
+# How long _inject_until_heard keeps trying; how long what it has heard must
+# stay unchanged before it returns, so acts from earlier tries still in flight
+# are counted; and the most it waits for that.
+_HEAR_TIMEOUT_S = 8.0
+_SETTLE_S = 0.5
+_SETTLE_MAX_S = 3.0
+# Seqs a test uses after _inject_until_heard sit this far above its first_seq,
+# well clear of the fresh seq each try takes (at most ~30 in _HEAR_TIMEOUT_S).
+_LATER_SEQ_OFFSET = 1000
+
+
 def _start_cmd(**params):
     args = [
         '-p', 'robot_name:=lolo',
@@ -237,72 +248,150 @@ def _start_cmd(**params):
     st = Stack(responder=teensy_responder, profile='teensy').start_driver()
     st.start_probe()
     st.start_node(exe('acoustic_cmd_node'), args)
+    assert _wait_until_on_air(st), 'acoustic_cmd_node never acked over the driver'
     return st
 
 
-def _commands(st):
-    return [unpack_command(blob) for blob in _payloads(st.fake.raw_bytes())]
+# The warm-up sender: not 67, so its seqs and acks stay apart from the test's.
+_WARM_UP_SENDER = 100
+
+
+def _wait_until_on_air(st):
+    """Prove pty -> driver -> node -> driver -> pty works before a test starts.
+
+    The node acks an ENOUGH_TASK even when no task is running and then does
+    nothing else, so this publishes nothing a test counts. Without it, the
+    node's first act or ack can go out before the node and driver have
+    matched each other and be lost. Every try uses a fresh seq.
+    """
+    seq = 1
+    deadline = time.time() + _HEAR_TIMEOUT_S
+    while time.time() < deadline:
+        blob = pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=7, sender=_WARM_UP_SENDER, seq=seq))
+        ok = _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=_WARM_UP_SENDER, sender=7, seq=seq)))
+        st.fake.inject(_frame(_WARM_UP_SENDER, blob))
+        if wait_until(lambda: ok in st.fake.raw_bytes(), timeout=0.3):
+            return True
+        seq += 1
+    return False
+
+
+def _commands(st, since=0):
+    """Every Command the node put on the air, from byte ``since`` of the pty on."""
+    return [unpack_command(blob) for blob in _payloads(st.fake.raw_bytes()[since:])]
+
+
+def _ok_for(seq):
+    """The OK this node (007) sends back to modem 67 for ``seq``."""
+    return _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=seq)))
+
+
+def _wait_until_quiet(heard):
+    """Return once ``heard`` has not grown for _SETTLE_S, or after _SETTLE_MAX_S."""
+    end = time.time() + _SETTLE_MAX_S
+    count, since = len(heard), time.time()
+    while time.time() < end:
+        time.sleep(0.05)
+        if len(heard) != count:
+            count, since = len(heard), time.time()
+        elif time.time() - since >= _SETTLE_S:
+            return
+
+
+def _inject_until_heard(st, frame_for_seq, heard, first_seq, acked=True, each_try=None):
+    """Inject ``frame_for_seq(seq)`` from modem 67 until the probe has heard the node act.
+
+    The node acts once per (sender, seq) and only re-acks a repeat. If its
+    first publish went out before the probe's subscription matched, repeating
+    that seq would never publish again, so every try uses a fresh seq. Returns
+    the seq of the try that was heard (and, with ``acked``, whose OK is on the
+    air), or None on timeout.
+
+    Assumes an act lands within _SETTLE_S of the one before it: the caller
+    counts what was heard once nothing new has arrived for _SETTLE_S (at most
+    _SETTLE_MAX_S), so a later arrival would look like an extra act.
+    """
+    seq = first_seq
+    deadline = time.time() + _HEAR_TIMEOUT_S
+    while time.time() < deadline:
+        if each_try is not None:
+            each_try()
+        st.fake.inject(_frame(67, frame_for_seq(seq)))
+        if wait_until(
+                lambda: len(heard) >= 1 and (not acked or _ok_for(seq) in st.fake.raw_bytes()),
+                timeout=0.3):
+            # Let any act from an earlier try that was still in flight land
+            # before the caller counts what was heard.
+            _wait_until_quiet(heard)
+            return seq
+        seq += 1
+    return None
 
 
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_targeted_abort_acks_and_publishes():
-    """An abort for this modem publishes Empty and answers with OK."""
+    """An abort for this modem publishes Empty and answers with OK, once per seq."""
     from std_msgs.msg import Empty
 
     st = _start_cmd()
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CommandFrame(CommandCode.ABORT, dest=7, sender=67, seq=9))
-    ok = pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=9))
-    # The first frames can be published before the rx subscription matches.
-    deadline = time.time() + 8
-    while time.time() < deadline and not (
-            _dollar_b(ok) in st.fake.raw_bytes() and len(aborts) >= 1):
-        st.fake.inject(_frame(67, blob))
-        time.sleep(0.3)
-    saw = _dollar_b(ok) in st.fake.raw_bytes()
-    got_abort = len(aborts) >= 1
+
+    def abort(seq):
+        return pack_command(CommandFrame(CommandCode.ABORT, dest=7, sender=67, seq=seq))
+
+    first_seq = 9
+    seq = _inject_until_heard(st, abort, aborts, first_seq=first_seq)
+    heard = len(aborts)
     # A repeat of the same seq acks again and does not publish a second abort.
-    st.fake.inject(_frame(67, blob))
-    wait_until(
-        lambda: st.fake.raw_bytes().count(_dollar_b(ok)) >= 2, timeout=4)
+    if seq is not None:
+        st.fake.inject(_frame(67, abort(seq)))
+        wait_until(lambda: st.fake.raw_bytes().count(_ok_for(seq)) >= 2, timeout=4)
     # Someone else's abort is ignored.
-    other = pack_command(CommandFrame(CommandCode.ABORT, dest=5, sender=67, seq=10))
+    other_seq = first_seq + _LATER_SEQ_OFFSET
+    other = pack_command(CommandFrame(CommandCode.ABORT, dest=5, sender=67, seq=other_seq))
     st.fake.inject(_frame(67, other))
     time.sleep(0.4)
     node_out, _ = st.stop()
-    assert saw and got_abort, node_out
-    assert len(aborts) == 1
+    assert seq is not None, node_out
+    assert st.fake.raw_bytes().count(_ok_for(seq)) == 2, node_out
+    assert len(aborts) == heard, f'heard {heard} by seq {seq}\n{node_out}'
+    assert _ok_for(other_seq) not in st.fake.raw_bytes()
 
 
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_panic_from_someone_else_aborts_without_ack():
+    """Another modem's ABORT_ALL aborts this vehicle with no ack; our own shout and a bad confirm do not."""
     from std_msgs.msg import Empty
 
     st = _start_cmd()
+    start = len(st.fake.raw_bytes())   # after the warm-up's own ack
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CommandFrame(
-        CommandCode.ABORT_ALL, dest=67, sender=67, seq=2, confirm=CONFIRM_ALL))
-    deadline = time.time() + 8
-    while time.time() < deadline and len(aborts) < 1:
-        st.fake.inject(_frame(67, blob))
-        time.sleep(0.3)
+
+    def shout(seq):
+        return pack_command(CommandFrame(
+            CommandCode.ABORT_ALL, dest=67, sender=67, seq=seq, confirm=CONFIRM_ALL))
+
+    first_seq = 2
+    seq = _inject_until_heard(st, shout, aborts, first_seq=first_seq, acked=False)
+    heard = len(aborts)
     # Our own shout must not abort us.
     mine = pack_command(CommandFrame(
-        CommandCode.ABORT_ALL, dest=7, sender=7, seq=3, confirm=CONFIRM_ALL))
+        CommandCode.ABORT_ALL, dest=7, sender=7, seq=first_seq + _LATER_SEQ_OFFSET,
+        confirm=CONFIRM_ALL))
     st.fake.inject(_frame(7, mine))
-    bad = pack_command(CommandFrame(CommandCode.ABORT_ALL, dest=7, sender=67, seq=4, confirm=0))
+    bad = pack_command(CommandFrame(
+        CommandCode.ABORT_ALL, dest=7, sender=67, seq=first_seq + _LATER_SEQ_OFFSET + 1, confirm=0))
     st.fake.inject(_frame(67, bad))
-    got = wait_until(lambda: len(aborts) == 1, timeout=4)
-    time.sleep(0.4)
+    time.sleep(0.8)
     node_out, _ = st.stop()
-    assert got, node_out
-    assert len(aborts) == 1
+    assert seq is not None, node_out
+    assert len(aborts) == heard
     assert not any(
-        cmd and cmd.code == CommandCode.OK for cmd in _commands(st))
+        cmd and cmd.code == CommandCode.OK for cmd in _commands(st, since=start))
 
 
 @_skip
@@ -411,7 +500,8 @@ def test_abort_for_own_modem_is_local_and_not_transmitted():
     from std_msgs.msg import Empty
     from serial_ping_interfaces.srv import AcousticCommand
 
-    st = _start_cmd(allowed_senders='"100"')
+    st = _start_cmd(allowed_senders=f'"{_WARM_UP_SENDER}"')
+    start = len(st.fake.raw_bytes())   # after the warm-up's own ack
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     time.sleep(1.0)
     client = st.probe.node.create_client(
@@ -425,7 +515,7 @@ def test_abort_for_own_modem_is_local_and_not_transmitted():
     assert wait_until(lambda: fut.done(), timeout=8)
     result = fut.result()
     wait_until(lambda: len(aborts) >= 1, timeout=3)
-    wire = _commands(st)
+    wire = _commands(st, since=start)
     node_out, _ = st.stop()
 
     assert result is not None and result.success, node_out
@@ -443,14 +533,14 @@ def test_stop_telemetry_acks_and_service_waits():
     st = _start_cmd(handle_telemetry='true')
     verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=11))
-    ok = pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=11))
-    deadline = time.time() + 8
-    while time.time() < deadline and not (
-            _dollar_b(ok) in st.fake.raw_bytes() and len(verbs) >= 1):
-        st.fake.inject(_frame(67, blob))
-        time.sleep(0.3)
-    other = pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=5, sender=67, seq=12))
+
+    def stop_telemetry(seq):
+        return pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=seq))
+
+    first_seq = 11
+    seq = _inject_until_heard(st, stop_telemetry, verbs, first_seq=first_seq)
+    other_seq = first_seq + _LATER_SEQ_OFFSET
+    other = pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=5, sender=67, seq=other_seq))
     st.fake.inject(_frame(67, other))
     time.sleep(0.3)
 
@@ -484,10 +574,9 @@ def test_stop_telemetry_acks_and_service_waits():
     thread.join(timeout=1)
     result = future.result()
     node_out, _ = st.stop()
-    assert _dollar_b(ok) in st.fake.raw_bytes(), node_out
+    assert seq is not None and _ok_for(seq) in st.fake.raw_bytes(), node_out
     assert verbs and all(msg.data == 'STOP_TELEMETRY' for msg in verbs), verbs
-    stray = pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=12))
-    assert _dollar_b(stray) not in st.fake.raw_bytes()
+    assert _ok_for(other_seq) not in st.fake.raw_bytes()
     assert result is not None and result.success, f'{result}\n{node_out}'
     assert 'ack from 005' in result.message
     assert 'STOP_TELEMETRY' in result.message
@@ -496,29 +585,37 @@ def test_stop_telemetry_acks_and_service_waits():
 @_skip
 @pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
 def test_stop_telemetry_is_ignored_without_the_telemetry_flag():
+    """Without handle_telemetry, a STOP_TELEMETRY for this modem gets no ack and no publish.
+
+    An acked abort goes first, so the telemetry frame reaches a node that is
+    already listening, and the probe is already matched on acoustic_telemetry.
+    """
+    from std_msgs.msg import Empty, String
+
     st = _start_cmd()
+    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
+    verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
     time.sleep(0.5)
-    blob = pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=6))
+
+    def abort(seq):
+        return pack_command(CommandFrame(CommandCode.ABORT, dest=7, sender=67, seq=seq))
+
+    first_seq = 6
+    listening = _inject_until_heard(st, abort, aborts, first_seq=first_seq)
+    telemetry_seq = first_seq + _LATER_SEQ_OFFSET
+    blob = pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=telemetry_seq))
     st.fake.inject(_frame(67, blob))
     time.sleep(0.6)
     node_out, _ = st.stop()
-    assert not any(
-        cmd and cmd.code == CommandCode.OK for cmd in _commands(st)), node_out
+    assert listening is not None, node_out
+    assert _ok_for(telemetry_seq) not in st.fake.raw_bytes(), node_out
+    assert verbs == []
 
 
-def _send_until_acked(st, blob, ok, published):
-    """Inject ``blob`` from modem 67 until its OK is on the air and something was published."""
-    deadline = time.time() + 8
-    while time.time() < deadline and not (
-            _dollar_b(ok) in st.fake.raw_bytes() and len(published) >= 1):
-        st.fake.inject(_frame(67, blob))
-        time.sleep(0.3)
-
-
-def _repeat_then_other_modem(st, blob, ok, other):
-    """Repeat ``blob`` (re-acked, not re-acted), then send ``other``, addressed elsewhere."""
-    st.fake.inject(_frame(67, blob))
-    wait_until(lambda: st.fake.raw_bytes().count(_dollar_b(ok)) >= 2, timeout=4)
+def _repeat_then_other_modem(st, frame_for_seq, seq, other):
+    """Repeat ``seq`` (re-acked, not re-acted), then send ``other``, addressed elsewhere."""
+    st.fake.inject(_frame(67, frame_for_seq(seq)))
+    wait_until(lambda: st.fake.raw_bytes().count(_ok_for(seq)) >= 2, timeout=4)
     st.fake.inject(_frame(67, other))
     time.sleep(0.5)
 
@@ -538,25 +635,35 @@ def test_enough_publishes_tst_signal_and_acks():
     aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
     enoughs = st.probe.collect(String, Topics.WARA_PS_TST_COMMAND_TOPIC)
     time.sleep(0.8)
-    blob = pack_command(CommandFrame(CommandCode.ENOUGH, dest=7, sender=67, seq=11))
-    ok = pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=11))
-    _send_until_acked(st, blob, ok, enoughs)
+
+    def enough(seq):
+        return pack_command(CommandFrame(CommandCode.ENOUGH, dest=7, sender=67, seq=seq))
+
+    first_seq = 11
+    other_seq = first_seq + _LATER_SEQ_OFFSET
+    seq = _inject_until_heard(st, enough, enoughs, first_seq=first_seq)
+    assert seq is not None
+    heard = len(enoughs)
     _repeat_then_other_modem(
-        st, blob, ok, pack_command(CommandFrame(CommandCode.ENOUGH, dest=5, sender=67, seq=12)))
+        st, enough, seq, pack_command(CommandFrame(CommandCode.ENOUGH, dest=5, sender=67, seq=other_seq)))
     node_out, _ = st.stop()
     raw = st.fake.raw_bytes()
     # Acked once and again for the repeat; the frame for modem 5 gets no ack.
-    assert raw.count(_dollar_b(ok)) == 2, node_out
-    assert _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=12))) not in raw
-    assert len(enoughs) == 1, node_out
+    assert raw.count(_ok_for(seq)) == 2, node_out
+    assert _ok_for(other_seq) not in raw
+    # The repeat and the other modem's frame publish nothing; each try that
+    # was heard is its own seq, so no com-uuid appears twice.
+    assert len(enoughs) == heard, node_out
+    uuids = [json.loads(msg.data)['com-uuid'] for msg in enoughs]
+    assert len(set(uuids)) == len(uuids), uuids
     assert len(aborts) == 0
-    body = json.loads(enoughs[0].data)
+    body = json.loads(enoughs[-1].data)
     assert body['unit'] == '/lolo'
     assert 'task-uuid' not in body and 'tst-uuid' not in body
     parsed = commands.parse_tst(body)
     assert isinstance(parsed, commands.SignalUnit), parsed
     assert parsed.signal == '$enough'
-    assert parsed.com_uuid == 'acoustic-enough-067-11'
+    assert parsed.com_uuid == f'acoustic-enough-067-{seq}'
 
 
 @_skip
@@ -583,29 +690,36 @@ def test_enough_task_signals_only_the_running_task():
     for _ in range(8):
         pub.publish(listed)
         time.sleep(0.05)
-    blob = pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=7, sender=67, seq=21))
-    ok = pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=21))
-    deadline = time.time() + 8
-    while time.time() < deadline and not (
-            _dollar_b(ok) in st.fake.raw_bytes() and len(signals) >= 1):
-        st.fake.inject(_frame(67, blob))
-        pub.publish(listed)
-        time.sleep(0.3)
+
+    def enough_task(seq):
+        return pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=7, sender=67, seq=seq))
+
+    # The executing-task list is re-published each try: the node may not have
+    # matched it yet either.
+    first_seq = 21
+    other_seq = first_seq + _LATER_SEQ_OFFSET
+    seq = _inject_until_heard(
+        st, enough_task, signals, first_seq=first_seq, each_try=lambda: pub.publish(listed))
+    assert seq is not None
+    heard = len(signals)
     _repeat_then_other_modem(
-        st, blob, ok, pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=5, sender=67, seq=22)))
+        st, enough_task, seq,
+        pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=5, sender=67, seq=other_seq)))
     node_out, _ = st.stop()
     raw = st.fake.raw_bytes()
-    assert raw.count(_dollar_b(ok)) == 2, node_out
-    assert _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=22))) not in raw
-    assert len(signals) == 1, node_out
+    assert raw.count(_ok_for(seq)) == 2, node_out
+    assert _ok_for(other_seq) not in raw
+    assert len(signals) == heard, node_out
+    uuids = [json.loads(msg.data)['com-uuid'] for msg in signals]
+    assert len(set(uuids)) == len(uuids), uuids
     assert len(aborts) == 0
-    body = json.loads(signals[0].data)
+    body = json.loads(signals[-1].data)
     parsed = commands.parse_exec_command(body)
     assert isinstance(parsed, commands.SignalTask), parsed
     # Only the running task; 'two' stays queued.
     assert parsed.task_uuid == 'one'
     assert parsed.signal == '$enough'
-    assert parsed.com_uuid == 'acoustic-enough-task-067-21'
+    assert parsed.com_uuid == f'acoustic-enough-task-067-{seq}'
 
 
 @_skip

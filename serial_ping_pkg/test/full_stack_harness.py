@@ -202,13 +202,13 @@ class FakeSerialPort:
     def write_line(self, line):
         """Push a single line to the driver (the harness adds CRLF).
 
-        ``bytes`` are written as-is plus CRLF (binary ``#B`` frames). Do not
-        rstrip: a DCCL CRC byte can be ``0x0A``/``0x0D``.
+        ``bytes`` are written as-is plus CRLF (binary ``#B`` frames). Always
+        append, never test the last byte: a DCCL CRC byte can be ``0x0A``, and
+        a frame ending in it would otherwise go out unterminated and swallow
+        the next frame as its trailer.
         """
         if isinstance(line, (bytes, bytearray)):
-            payload = bytes(line)
-            if not payload.endswith(b'\n'):
-                payload += b'\r\n'
+            payload = bytes(line) + b'\r\n'
         else:
             payload = (line + '\r\n').encode()
         try:
