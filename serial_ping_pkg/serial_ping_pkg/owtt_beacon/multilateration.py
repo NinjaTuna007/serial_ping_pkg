@@ -113,9 +113,28 @@ def refine(
     lat0: float,
     lon0: float,
 ) -> tuple[float, float]:
-    """Least-squares fix over all anchors, started from ``seed``, as (lat, lon)."""
-    x, y = multilaterate(anchors, ranges, enu_from_latlon(lat0, lon0, *seed))
+    """Least-squares fix over all anchors, started from ``seed``, as (lat, lon).
+
+    Returns ``seed`` itself when the solver's answer fits the ranges worse.
+    """
+    start = enu_from_latlon(lat0, lon0, *seed)
+    x, y = multilaterate(anchors, ranges, start)
+    # Near-singular case: when two circles just miss, the seed is the radical
+    # foot on the baseline, where both Jacobian rows are parallel and one
+    # Gauss-Newton step can throw the point thousands of km across the
+    # baseline. A refine is only kept if it fits the ranges better.
+    if _squared_residuals(anchors, ranges, (x, y)) >= _squared_residuals(anchors, ranges, start):
+        return seed
     return offset_latlon(lat0, lon0, x, y)
+
+
+def _squared_residuals(
+    anchors: list[tuple[float, float]],
+    ranges: list[float],
+    point: tuple[float, float],
+) -> float:
+    """Sum over anchors of (distance from ``point`` - measured range) squared, m^2."""
+    return sum((math.hypot(point[0] - a[0], point[1] - a[1]) - r) ** 2 for a, r in zip(anchors, ranges))
 
 
 # First-fix choice between two candidates, by the configured side.

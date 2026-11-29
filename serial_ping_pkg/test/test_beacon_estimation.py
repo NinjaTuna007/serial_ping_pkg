@@ -9,7 +9,12 @@ from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
-from serial_ping_pkg.owtt_beacon.multilateration import circle_intersections, multilaterate
+from serial_ping_pkg.owtt_beacon.multilateration import (
+    circle_intersections,
+    multilaterate,
+    pair_solutions,
+    refine,
+)
 from serial_ping_pkg.owtt_beacon.range_only_ekf import RangeOnlyEkf
 
 ORIGIN = (58.8, 17.6)
@@ -64,6 +69,21 @@ def test_multilaterate_recovers_known_point() -> None:
     x, y = multilaterate(anchors, ranges, init=(0.0, 0.0))
     assert x == pytest.approx(3.0, abs=1e-3)
     assert y == pytest.approx(4.0, abs=1e-3)
+
+
+def test_refine_keeps_the_seed_when_the_circles_just_miss() -> None:
+    """Two receivers 700 m apart, ranges summing to 698.7 m: the radical foot stands.
+
+    On the baseline both Jacobian rows are parallel, and Gauss-Newton used to
+    step 8,600 km across it.
+    """
+    anchors, ranges = [(-350.0, 0.0), (350.0, 0.0)], [382.4, 316.3]
+    seeds = pair_solutions(anchors, ranges, *ORIGIN)
+    lat, lon = refine(anchors, ranges, seeds[0], *ORIGIN)
+    east, north = enu_from_latlon(*ORIGIN, lat, lon)
+    assert math.hypot(east - 32.99, north) < 1.0
+    for (ae, an), r in zip(anchors, ranges):
+        assert abs(math.hypot(east - ae, north - an) - r) < 1.0
 
 
 # -------------------------------------------------------------- MirrorTracker
