@@ -92,7 +92,8 @@ def test_parse_broadcast_latlon():
     """ASCII lat,lon is not an OWTT position. The payload text is still returned."""
     data = '59.12345678,18.87654321'
     frame = '#B007%02d%s' % (len(data), data)
-    assert ti.parse_broadcast_position(frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(frame)
     assert ti.parse_broadcast_payload(frame) == ('007', data)
 
 
@@ -101,37 +102,28 @@ def test_parse_broadcast_timestamped_gps():
     app = '59.34837037,18.07220699'
     payload = f'T04|003A|P|{app}'
     frame = f'#B002{len(payload):02d}{payload}'
-    assert ti.parse_broadcast_position(frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(frame)
     modem_id, data = ti.parse_broadcast_payload(frame)
     assert modem_id == '002'
     assert data == app
 
 
-def test_unwrap_timestamp_envelope_meta():
-    """Envelope meta is available; a non-envelope buffer is left alone."""
-    payload = 'T04|003A|P|59.1,18.2'
-    meta, app = ti.unwrap_timestamp_envelope(payload)
-    assert app == '59.1,18.2'
-    assert meta == {
-        'tx_ss': 4,
-        'tx_fraction_us': 0,
-        'tx_time_us': 4_000_000,
-        'sequence': 0x3A,
-        'timing_mode': 'P',
-        'holdover_age_s': 0,
-    }
-    assert ti.unwrap_timestamp_envelope('59.1,18.2') == (None, '59.1,18.2')
-    assert ti.unwrap_timestamp_envelope('TEL:P1,2') == (None, 'TEL:P1,2')
+def test_unwrap_timestamp_envelope():
+    """The envelope is stripped; a non-envelope or malformed buffer is left alone."""
+    assert ti.unwrap_timestamp_envelope('T04|003A|P|59.1,18.2') == '59.1,18.2'
+    assert ti.unwrap_timestamp_envelope('59.1,18.2') == '59.1,18.2'
+    assert ti.unwrap_timestamp_envelope('TEL:P1,2') == 'TEL:P1,2'
+    # TX second over 59 and a sequence over 0xFFFF are not envelopes.
+    assert ti.unwrap_timestamp_envelope('T60|003A|P|x') == 'T60|003A|P|x'
+    assert ti.unwrap_timestamp_envelope('T04|10000|P|x') == 'T04|10000|P|x'
 
 
 def test_unwrap_timestamp_envelope_holdover():
     """holdover field present only when TX is free-running."""
-    payload = 'T04|003A|H|0000000B|59.1,18.2'
-    meta, app = ti.unwrap_timestamp_envelope(payload)
-    assert app == '59.1,18.2'
-    assert meta['timing_mode'] == 'H'
-    assert meta['holdover_age_s'] == 0xB
-    assert meta['tx_ss'] == 4
+    assert ti.unwrap_timestamp_envelope('T04|003A|H|0000000B|59.1,18.2') == '59.1,18.2'
+    # H without its holdover field is not an envelope.
+    assert ti.unwrap_timestamp_envelope('T04|003A|H|59.1') == 'T04|003A|H|59.1'
 
 
 def test_parse_broadcast_timestamped_telemetry_not_gps():
@@ -139,7 +131,8 @@ def test_parse_broadcast_timestamped_telemetry_not_gps():
     app = 'P58.8,17.6;D1.0'
     payload = f'T04|0001|H|0000000B|{app}'
     frame = f'#B101{len(payload):02d}{payload}'
-    assert ti.parse_broadcast_position(frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(frame)
     assert ti.parse_broadcast_payload(frame) == ('101', app)
 
 
@@ -151,6 +144,7 @@ def test_parse_broadcast_bad_length():
 def test_parse_broadcast_non_broadcast():
     """Non-``#B`` lines are not treated as broadcasts."""
     assert ti.parse_broadcast_payload('#I123') is None
+    assert ti.parse_broadcast_position('#I123') is None
 
 
 def test_parse_broadcast_bytes_and_binary_application():
@@ -158,14 +152,16 @@ def test_parse_broadcast_bytes_and_binary_application():
     gps = '59.1234567,18.7654321'
     payload = f'T04|003A|P|{gps}'
     frame = f'#B007{len(payload):02d}{payload}'.encode('ascii')
-    assert ti.parse_broadcast_position(frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(frame)
     modem_id, app = ti.parse_broadcast_payload(frame)
     assert modem_id == '007'
     assert app == gps
 
     blob = b'T04|0001|P|' + b'\xff\x00\x0a\x7f'
     framed = b'#B002' + f'{len(blob):02d}'.encode('ascii') + blob
-    assert ti.parse_broadcast_position(framed) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(framed)
     modem_id, app = ti.parse_broadcast_payload(framed)
     assert modem_id == '002'
     assert app == b'\xff\x00\x0a\x7f'
@@ -188,12 +184,14 @@ def test_parse_broadcast_position_dccl_pose():
 
     prefixed = b'T04|003A|P|' + b'TEL:' + blob
     prefixed_frame = b'#B002' + f'{len(prefixed):02d}'.encode('ascii') + prefixed
-    assert ti.parse_broadcast_position(prefixed_frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(prefixed_frame)
 
     from serial_ping_pkg.owtt_beacon.beacon_telemetry import encode_telemetry
     telem = encode_telemetry(['position'], position=(59.0, 18.0))
     telem_frame = b'#B101' + f'{len(telem):02d}'.encode('ascii') + telem
-    assert ti.parse_broadcast_position(telem_frame) is None
+    with pytest.raises(ValueError):
+        ti.parse_broadcast_position(telem_frame)
 
 
 def test_build_broadcast_command_bytes():

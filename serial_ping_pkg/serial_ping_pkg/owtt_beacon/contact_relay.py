@@ -10,6 +10,7 @@ While the vehicle's own heartbeat is fresh, the vehicle owns those topics.
 """
 
 import json
+from dataclasses import dataclass
 
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import vehicle_namespace
 
@@ -51,13 +52,21 @@ def sensor_payloads(telemetry):
     return out
 
 
+@dataclass
+class _OpenBroadcast:
+    """The broadcast last written for a vehicle: copies inside the window are the same ping."""
+
+    time: float      # s, when it was written, on the caller's clock
+    cluster: str     # cluster_id of its payload
+
+
 class ContactRelay:
     def __init__(self, agents_by_name, stale_s=10.0, cluster_window_s=1.5):
         self.agents_by_name = agents_by_name
         self.stale_s = float(stale_s)
         self.cluster_window_s = float(cluster_window_s)
         self._heartbeat = {}
-        self._open = {}
+        self._open: dict[str, _OpenBroadcast] = {}   # by vehicle namespace
 
     def note_heartbeat(self, topic, payload, now):
         if not topic.endswith('/heartbeat'):
@@ -105,13 +114,13 @@ class ContactRelay:
                 continue
             cluster = contact.get('cluster') or ''
             event = self._open.get(namespace)
-            if event is not None and (now - event['time']) <= self.cluster_window_s:
-                if event['cluster'] == cluster:
+            if event is not None and (now - event.time) <= self.cluster_window_s:
+                if event.cluster == cluster:
                     continue
                 warnings.append(
                     f'{name} broadcast disagreed inside {self.cluster_window_s:.1f}s; kept the first')
                 continue
-            self._open[namespace] = {'time': now, 'cluster': cluster}
+            self._open[namespace] = _OpenBroadcast(time=now, cluster=cluster)
             for suffix, payload in sensor_payloads(contact.get('telemetry')):
                 publishes.append((f'{namespace}/{suffix}', payload))
         return publishes, warnings

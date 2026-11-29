@@ -74,13 +74,28 @@ from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlo
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
+from serial_ping_pkg.owtt_beacon.command_channel import (
+    ACK_STATUS_OK,
+    BeaconCommandAck,
+    BeaconCommandRequest,
+)
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
+
 
 @dataclass
 class _HeardReport(RangeReport):
     """A RangeReport as this node stored it, with when it was measured on this node's clock."""
 
     meas_time: float = field(kw_only=True)
+
+
+@dataclass
+class _InFlightCommand:
+    """The START/STOP service call waiting for a unit to relay the beacon's OK."""
+
+    request: BeaconCommandRequest
+    event: threading.Event          # set by the MQTT thread when the ack arrives
+    acked_by: str | None = None     # the unit that relayed it
 
 
 def circle_intersections(p1, r1, p2, r2):
@@ -281,7 +296,7 @@ class InferenceNode(Node):
         self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
         self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/cmd_ack"
         self._cmd_lock = threading.Lock()     # one command in flight at a time
-        self._pending_cmd = None              # {'command','request_id','event','unit'}
+        self._pending_cmd: _InFlightCommand | None = None
 
         self.sub_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/range/+"
         self.mqtt = MqttClient(
@@ -367,19 +382,20 @@ class InferenceNode(Node):
     def _on_cmd_ack(self, payload):
         """A surface unit relayed the beacon's OK for the in-flight command."""
         try:
-            ack = json.loads(payload)
-        except ValueError:
+            ack = BeaconCommandAck.from_dict(json.loads(payload))
+        except ValueError as e:
+            self.get_logger().warn(f"Ignoring command ack: {e}", throttle_duration_sec=5.0)
             return
         pend = self._pending_cmd
         if pend is None:
             return
-        if ack.get('request_id') == pend['request_id'] \
-                and str(ack.get('command', '')).upper() == pend['command'] \
-                and ack.get('status') == 'OK':
-            pend['unit'] = ack.get('unit')
-            pend['event'].set()
+        if (ack.request_id == pend.request.request_id
+                and ack.command == pend.request.command
+                and ack.status == ACK_STATUS_OK):
+            pend.acked_by = ack.unit
+            pend.event.set()
             self.get_logger().info(
-                f"{pend['command']} acked by '{ack.get('unit')}' (request {pend['request_id']}).")
+                f"{pend.request.command} acked by '{ack.unit}' (request {pend.request.request_id}).")
 
     # ------------------------------------------------------------------ services
 
@@ -399,8 +415,9 @@ class InferenceNode(Node):
         try:
             request_id = uuid.uuid4().hex[:8]
             event = threading.Event()
-            self._pending_cmd = {'command': command, 'request_id': request_id,
-                                 'event': event, 'unit': None}
+            in_flight = _InFlightCommand(
+                BeaconCommandRequest(command, request_id, beacon=self.beacon_name), event)
+            self._pending_cmd = in_flight
             self.get_logger().info(
                 f"Service {command}: request {request_id}, timeout {self.command_timeout_s:.0f}s.")
 
@@ -408,16 +425,16 @@ class InferenceNode(Node):
             # times the command the way the world sees it.
             deadline = node_seconds(self) + self.command_timeout_s
             while node_seconds(self) < deadline:
-                self._publish_cmd(command, request_id)
+                self._publish_cmd(in_flight.request)
                 remaining = deadline - node_seconds(self)
                 if wait_on_node_clock(self, event, min(self.command_repeat_s, remaining)):
                     break
 
             pend = self._pending_cmd
             self._pending_cmd = None
-            if pend is not None and pend['event'].is_set():
+            if pend is not None and pend.event.is_set():
                 response.success = True
-                response.message = f"{command} acknowledged by '{pend['unit']}' (beacon OK)."
+                response.message = f"{command} acknowledged by '{pend.acked_by}' (beacon OK)."
                 # A fresh START means a new run: drop all stale tracker state and
                 # buffered reports so the filter re-initialises from scratch. A
                 # STOP halts estimation: clear state so the estimate stops being
@@ -452,14 +469,12 @@ class InferenceNode(Node):
             self._smooth = None
         self.get_logger().info("Filter re-initialised (hypotheses, last fix, EKF, and reports cleared).")
 
-    def _publish_cmd(self, command, request_id):
-        payload = json.dumps({
-            'command': command, 'request_id': request_id,
-            'beacon': self.beacon_name, 'ts': node_seconds(self),
-        })
+    def _publish_cmd(self, request: BeaconCommandRequest) -> None:
+        # Each repeat carries the time it was sent.
+        request.ts = node_seconds(self)
         if self.mqtt is not None:
-            self.mqtt.publish(self.cmd_topic, payload, qos=1)
-        self.get_logger().info(f"-> {command} (request {request_id}) on '{self.cmd_topic}'",
+            self.mqtt.publish(self.cmd_topic, request.to_json(), qos=1)
+        self.get_logger().info(f"-> {request.command} (request {request.request_id}) on '{self.cmd_topic}'",
                                throttle_duration_sec=1.0)
 
     # ------------------------------------------------------------------ ROS timer

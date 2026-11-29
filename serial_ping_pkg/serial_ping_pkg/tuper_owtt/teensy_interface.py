@@ -125,23 +125,21 @@ def application_as_text(data):
 def unwrap_timestamp_envelope(data):
     """Strip a stick-v1 TX timestamp envelope if present.
 
-    Returns ``(meta, application)``. When ``data`` is not enveloped (a control
-    word, raw DCCL, …), ``meta`` is ``None`` and ``application`` is ``data``
-    unchanged.
+    Returns the application. When ``data`` is not enveloped (a control
+    word, raw DCCL, …), it is returned unchanged.
 
     ``data`` may be ``str`` or ``bytes``. A binary application slot (DCCL)
     is returned as ``bytes``; ASCII application is returned as ``str``.
 
-    ``meta`` keys: ``tx_ss`` (int, 0-59), ``tx_fraction_us`` (int, always 0 for
-    the compact form), ``tx_time_us`` (``tx_ss*1e6``), ``sequence``,
-    ``timing_mode``, ``holdover_age_s`` (0 when the field is omitted).
+    The envelope fields (TX second, sequence, timing mode, holdover age) are
+    checked for shape but not returned: nothing reads them on the host.
     """
     raw = _as_bytes(data)
     if not raw or raw[0] != ord('T'):
         if isinstance(data, str):
-            return None, data
+            return data
         text = application_as_text(raw)
-        return None, text if text is not None else raw
+        return text if text is not None else raw
 
     # T<ss>|<seq:hex>|<P|H|W>[|<holdover:hex>]|<application>
     i = 1
@@ -149,66 +147,57 @@ def unwrap_timestamp_envelope(data):
         i += 1
     if i == 1 or i >= len(raw) or raw[i] != ord('|'):
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
     try:
-        tx_ss = int(raw[1:i])
+        tx_second = int(raw[1:i])
     except ValueError:
         app = application_as_text(raw)
-        return None, app if app is not None else data
-    if tx_ss > 59:
+        return app if app is not None else data
+    if tx_second > 59:
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
 
     rest = raw[i + 1:]
     j = rest.find(b'|')
     if j < 0:
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
     try:
         sequence = int(rest[:j], 16)
     except ValueError:
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
     if sequence > 0xFFFF:
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
 
     rest = rest[j + 1:]
     if len(rest) < 2 or rest[0] not in (ord('P'), ord('H'), ord('W')) or rest[1] != ord('|'):
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
     timing_mode = chr(rest[0])
     rest = rest[2:]
 
-    holdover_age_s = 0
     if timing_mode == 'H':
         k = rest.find(b'|')
         if k < 0:
             app = application_as_text(raw)
-            return None, app if app is not None else data
+            return app if app is not None else data
         try:
-            holdover_age_s = int(rest[:k], 16)
+            int(rest[:k], 16)   # holdover age, hex: checked, not used
         except ValueError:
             app = application_as_text(raw)
-            return None, app if app is not None else data
+            return app if app is not None else data
         application = rest[k + 1:]
     else:
         application = rest
 
     if not application:
         app = application_as_text(raw)
-        return None, app if app is not None else data
+        return app if app is not None else data
 
-    meta = {
-        'tx_ss': tx_ss,
-        'tx_fraction_us': 0,
-        'tx_time_us': tx_ss * 1_000_000,
-        'sequence': sequence,
-        'timing_mode': timing_mode,
-        'holdover_age_s': holdover_age_s,
-    }
     text = application_as_text(application)
-    return meta, text if text is not None else application
+    return text if text is not None else application
 
 
 def build_telemetry_command(payload, prefix="$K"):
@@ -268,7 +257,7 @@ def parse_broadcast_payload(line, prefix="#B"):
     want = 'unicast' if prefix in ('#U', b'#U') else 'broadcast'
     if msg.kind != want:
         return None
-    _, application = unwrap_timestamp_envelope(msg.payload)
+    application = unwrap_timestamp_envelope(msg.payload)
     if msg.kind == 'broadcast':
         return msg.source_id, application
     return '000', application
@@ -304,45 +293,36 @@ def delta_to_range_m(delta_us, offset_us, sound_velocity_mps):
     return (float(delta_us) - float(offset_us)) * 1e-6 * float(sound_velocity_mps)
 
 
-_POSE_DECODE_ERROR = None
-
-
-def _pose_from_application(data):
-    """Decode a DCCL ``Pose`` from application bytes."""
-    global _POSE_DECODE_ERROR
-    _POSE_DECODE_ERROR = None
+def _pose_from_application(data: str | bytes) -> tuple[float, float]:
+    """Decode a DCCL ``Pose`` from application bytes. Raises ``ValueError`` saying why it is not one."""
     raw = _as_bytes(data)
     if len(raw) < 2:
-        _POSE_DECODE_ERROR = 'short application'
-        return None
+        raise ValueError('short application')
     try:
         from serial_ping_pkg.common.dccl_codec import unpack
         msg = unpack(raw)
     except Exception as exc:
-        _POSE_DECODE_ERROR = f'{type(exc).__name__}: {exc}'
-        return None
+        raise ValueError(f'{type(exc).__name__}: {exc}') from exc
     # libdccl may return a dynamically loaded class, not dccl_acoustic_pb2.Pose.
     name = getattr(getattr(msg, 'DESCRIPTOR', None), 'name', None)
     if name != 'Pose':
-        _POSE_DECODE_ERROR = f'not Pose ({name!r})'
-        return None
+        raise ValueError(f'not Pose ({name!r})')
     return float(msg.lat), float(msg.lon)
 
 
 def parse_broadcast_position(line, prefix="#B"):
     """Leader position from a relayed ``#B``: DCCL ``Pose`` only.
 
-    Stick GPS on air is packed ``Pose`` after the envelope. ASCII ``lat,lon``
-    is not a position. ``BeaconTelemetry`` returns ``None`` here (the surface
-    unit owns that message).
+    Stick GPS on air is packed ``Pose`` after the envelope. Returns
+    ``(modem_id, lat, lon)``, or ``None`` when ``line`` is not a broadcast.
+    A broadcast that carries something else (ASCII ``lat,lon``, a
+    ``BeaconTelemetry`` the surface unit owns, garbage) raises ``ValueError``
+    saying why.
     """
     parsed = parse_broadcast_payload(line, prefix=prefix)
     if parsed is None:
         return None
     modem_id, data = parsed
-    pose = _pose_from_application(data)
-    if pose is None:
-        return None
-    lat, lon = pose
+    lat, lon = _pose_from_application(data)
     return modem_id, lat, lon
 

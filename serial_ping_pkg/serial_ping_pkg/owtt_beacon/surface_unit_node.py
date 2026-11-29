@@ -26,6 +26,7 @@ reset to WIRE mode on exit.
 
 import json
 import math
+from dataclasses import dataclass
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
@@ -48,6 +49,11 @@ from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
     make_contact,
 )
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
+from serial_ping_pkg.owtt_beacon.command_channel import (
+    ACK_STATUS_OK,
+    BeaconCommandAck,
+    BeaconCommandRequest,
+)
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.common.acoustic_command import (
     CommandCode,
@@ -68,6 +74,22 @@ _MQTT_CODES = (
     CommandCode.ENOUGH,
     CommandCode.ENOUGH_TASK,
 )
+
+
+@dataclass
+class _RelayingCommand:
+    """A command request this unit relays an ack for once it hears the beacon's OK."""
+
+    command: str        # the MQTT word, echoed in the ack
+    request_id: str
+
+
+@dataclass
+class _AwaitingDelta:
+    """A decoded beacon broadcast waiting for the Teensy's #I delta that times it."""
+
+    modem_id: str
+    telemetry: dict     # decoded beacon telemetry, keys as the beacon sent them
 
 
 class SurfaceUnitNode(WireSafeSerialNode):
@@ -165,10 +187,10 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         self.sound_velocity = self.default_sound_velocity
         self.unit_position = None     # (lat, lon) of this surface unit
-        self.pending = None           # telemetry dict awaiting its #I delta
+        self.pending: _AwaitingDelta | None = None
         # Latest START/STOP command relayed from the inference node over MQTT,
         # awaiting the beacon's OK so we can relay the ack back.
-        self.pending_cmd = None       # {'command', 'request_id'}
+        self.pending_cmd: _RelayingCommand | None = None
         self._acked_request_ids = set()
 
         # Lines are ignored until the node is fully initialised (guards against an
@@ -255,18 +277,17 @@ class SurfaceUnitNode(WireSafeSerialNode):
         The inference node re-publishes until acked, so we de-dup by request_id.
         """
         try:
-            cmd = json.loads(payload)
-        except ValueError:
+            request = BeaconCommandRequest.from_dict(json.loads(payload))
+        except ValueError as e:
+            self.get_logger().warn(f"Ignoring MQTT command on {topic}: {e}", throttle_duration_sec=5.0)
             return
-        command = str(cmd.get('command', '')).upper()
-        request_id = cmd.get('request_id')
-        if parse_command(command) not in _MQTT_CODES or request_id is None:
+        if parse_command(request.command) not in _MQTT_CODES:
             return
-        if request_id in self._acked_request_ids:
+        if request.request_id in self._acked_request_ids:
             return  # already handled this request
-        self.pending_cmd = {'command': command, 'request_id': request_id}
+        self.pending_cmd = _RelayingCommand(request.command, request.request_id)
         if self.is_commander:
-            self._transmit_telemetry_command(command, request_id)
+            self._transmit_telemetry_command(request.command, request.request_id)
 
     def _transmit_telemetry_command(self, command, request_id):
         """Addressed DCCL start/stop. No beacon id means nothing is sent."""
@@ -296,24 +317,24 @@ class SurfaceUnitNode(WireSafeSerialNode):
             self.get_logger().debug("Heard OK with no pending command; ignoring.")
             return
         pend = self.pending_cmd
-        ack = {
-            'command': pend['command'],
-            'status': 'OK',
-            'unit': self.unit_name,
-            'beacon': self.beacon_name,
-            'beacon_modem_id': modem_id,
-            'request_id': pend['request_id'],
-            'stamp': node_seconds(self),
-        }
+        ack = BeaconCommandAck(
+            command=pend.command,
+            status=ACK_STATUS_OK,
+            unit=self.unit_name,
+            beacon=self.beacon_name,
+            beacon_modem_id=modem_id,
+            request_id=pend.request_id,
+            stamp=node_seconds(self),
+        )
         if self.mqtt is not None:
-            self.mqtt.publish(self.cmd_ack_topic, json.dumps(ack), qos=1)
-        self._acked_request_ids.add(pend['request_id'])
+            self.mqtt.publish(self.cmd_ack_topic, ack.to_json(), qos=1)
+        self._acked_request_ids.add(pend.request_id)
         if len(self._acked_request_ids) > 256:          # bound the memory
             self._acked_request_ids = set(list(self._acked_request_ids)[-128:])
         self.pending_cmd = None
         self.get_logger().info(
-            f"Beacon OK heard -> relayed {ack['command']} ack (request "
-            f"{ack['request_id']}) to '{self.cmd_ack_topic}'.")
+            f"Beacon OK heard -> relayed {ack.command} ack (request "
+            f"{ack.request_id}) to '{self.cmd_ack_topic}'.")
 
     # ------------------------------------------------------------------ runtime
 
@@ -359,7 +380,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
                     throttle_duration_sec=5.0)
                 self.pending = None
                 return
-            self.pending = {'modem_id': modem_id, 'telemetry': telemetry}
+            self.pending = _AwaitingDelta(modem_id, telemetry)
             self._publish_telemetry(telemetry)
             return
 
@@ -390,8 +411,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 "Got OWTT delta with no preceding telemetry frame, ignoring.",
                 throttle_duration_sec=5.0)
             return
-        modem_id = self.pending['modem_id']
-        telemetry = self.pending['telemetry']
+        modem_id = self.pending.modem_id
+        telemetry = self.pending.telemetry
         # Prefer the beacon's broadcast in-situ sound velocity over our own
         # sound velocity topic / frozen default.
         c, c_src = self.sound_velocity, SoundVelocitySource.LOCAL
@@ -430,13 +451,13 @@ class SurfaceUnitNode(WireSafeSerialNode):
         range_msg.data = float(rng)
         self._range_publisher(beacon_label).publish(range_msg)
 
-        telem = self._jsonable_telemetry(self.pending['telemetry'])
+        telem = self._jsonable_telemetry(self.pending.telemetry)
         # Node clock: the inference node compares this with its own node clock.
         stamp = node_seconds(self)
         report = RangeReport(
             surface_unit=self.unit_name,
             beacon=beacon_label,
-            beacon_modem_id=self.pending['modem_id'],
+            beacon_modem_id=self.pending.modem_id,
             stamp=stamp,
             unit_lat=self.unit_position[0] if self.unit_position else None,
             unit_lon=self.unit_position[1] if self.unit_position else None,

@@ -61,13 +61,29 @@ Examples:
 import argparse
 import json
 import math
+from dataclasses import dataclass
 import random
 import time
 
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
+from serial_ping_pkg.owtt_beacon.command_channel import (
+    ACK_STATUS_OK,
+    BeaconCommandAck,
+    BeaconCommandRequest,
+)
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
+
+
+@dataclass
+class _FakeBeaconState:
+    """Whether the fake beacon broadcasts, and how long it keeps seeding its position."""
+
+    broadcasting: bool
+    seed_until: float        # s, wall clock: seed position until then...
+    seed_remaining: int      # ...and for at least this many more reports
+
 
 def beacon_enu(phase, args):
     """Beacon ENU position (m) at trajectory ``phase`` in [0, 2*pi).
@@ -236,45 +252,53 @@ def main(argv=None):
     cmd_topic = f"{args.topic_prefix}/{args.beacon_name}/cmd"
     cmd_ack_topic = f"{args.topic_prefix}/{args.beacon_name}/cmd_ack"
     ack_unit = buoys[0]['name']
-    # Dict so the paho-thread handler can mutate it (atomic in CPython). Seeding is
-    # (re)armed on each START: position is reported until both seed_until (wall
-    # clock) and seed_remaining (report count) have elapsed.
+    # Shared with the paho-thread handler, which mutates it (attribute writes are
+    # atomic in CPython). Seeding is (re)armed on each START: position is reported
+    # until both seed_until (wall clock) and seed_remaining (report count) have elapsed.
     started = args.autostart or args.ignore_commands
-    now0 = time.time()
-    state = {'broadcasting': started,
-             'seed_until': (now0 + args.seed_seconds) if started else 0.0,
-             'seed_remaining': args.seed_count if started else 0}
+    state = _FakeBeaconState(
+        broadcasting=started,
+        seed_until=(time.time() + args.seed_seconds) if started else 0.0,
+        seed_remaining=args.seed_count if started else 0,
+    )
 
     def on_cmd(topic, payload):
         if not topic.endswith('/cmd'):
             return
         try:
-            d = json.loads(payload)
-        except ValueError:
+            request = BeaconCommandRequest.from_dict(json.loads(payload))
+        except ValueError as e:
+            log.warn(f"ignoring command: {e}")
             return
-        command = str(d.get('command', '')).upper()
-        rid = d.get('request_id')
-        if command not in ('START', 'STOP') or rid is None:
+        command, rid = request.command, request.request_id
+        if command not in ('START', 'STOP'):
             return
         # Toggle the broadcast lifecycle, like a real beacon.
         want = (command == 'START')
-        if want != state['broadcasting']:
+        if want != state.broadcasting:
             log.info(f"{command} (req {rid}) -> {'begin' if want else 'stop'} broadcasting.")
-        state['broadcasting'] = want
+        state.broadcasting = want
         # Each START re-arms position seeding (beacon re-announces its GPS, then
         # drops position once seeded) -- exactly what the real beacon does.
         if want:
-            state['seed_until'] = time.time() + args.seed_seconds
-            state['seed_remaining'] = args.seed_count
+            state.seed_until = time.time() + args.seed_seconds
+            state.seed_remaining = args.seed_count
             if args.seed_seconds > 0 or args.seed_count > 0:
                 log.info(f"seeding position for the next {args.seed_seconds:.0f} s "
                          f"(and >= {args.seed_count} reports).")
         # Relay the beacon's OK (idempotent: ack every valid command).
         if not args.no_command_ack:
             time.sleep(max(0.0, args.command_ack_delay))   # fake acoustic round-trip
-            ack = {'command': command, 'status': 'OK', 'unit': ack_unit,
-                   'beacon': args.beacon_name, 'request_id': rid, 'stamp': time.time()}
-            mqtt.publish(cmd_ack_topic, json.dumps(ack), qos=1)
+            ack = BeaconCommandAck(
+                command=command,
+                status=ACK_STATUS_OK,
+                unit=ack_unit,
+                beacon=args.beacon_name,
+                beacon_modem_id=args.beacon_modem_id,
+                request_id=rid,
+                stamp=time.time(),
+            )
+            mqtt.publish(cmd_ack_topic, ack.to_json(), qos=1)
             log.info(f"beacon OK for {command} (req {rid}) -> {cmd_ack_topic}")
 
     if not args.ignore_commands:
@@ -283,7 +307,7 @@ def main(argv=None):
         ack_note = (f"relaying OK on {cmd_ack_topic} (ack unit '{ack_unit}')"
                     if not args.no_command_ack else "NOT relaying OK (real unit will)")
         log.info(f"command channel <- {cmd_topic}; {ack_note}.")
-        if not state['broadcasting']:
+        if not state.broadcasting:
             log.info("Silent until START (call the inference /start service).")
     else:
         log.info("Ignoring the command channel; broadcasting immediately.")
@@ -295,7 +319,7 @@ def main(argv=None):
     prev_pt = None        # (be, bn, t) for finite-difference ground speed
     try:
         while True:
-            if not state['broadcasting']:
+            if not state.broadcasting:
                 # Beacon is "off" — emit nothing, just wait for a START.
                 prev_pt = None
                 time.sleep(0.1)
@@ -315,7 +339,7 @@ def main(argv=None):
                 speed = 0.0
             prev_pt = (be, bn, now)
 
-            seeding = (now < state['seed_until']) or (state['seed_remaining'] > 0)
+            seeding = (now < state.seed_until) or (state.seed_remaining > 0)
             patrol_w = 2.0 * math.pi / max(1e-6, args.buoy_patrol_period)
             ranges_dbg = []
             for b in buoys:
@@ -363,14 +387,14 @@ def main(argv=None):
                 ranges_dbg.append(f"{b['name']}={rng:.1f}m")
 
             sent += 1
-            if state['seed_remaining'] > 0:
-                state['seed_remaining'] -= 1
+            if state.seed_remaining > 0:
+                state.seed_remaining -= 1
             # Log the transition when seeding ends (both gates elapsed).
-            if seeding and not ((now < state['seed_until']) or (state['seed_remaining'] > 0)):
+            if seeding and not ((now < state.seed_until) or (state.seed_remaining > 0)):
                 log.info("position seeding done; dropping position from telemetry.")
             if sent % 5 == 1:
                 if seeding:
-                    secs_left = max(0.0, state['seed_until'] - now)
+                    secs_left = max(0.0, state.seed_until - now)
                     seed_note = f" [seeding {secs_left:.0f}s left]"
                 else:
                     seed_note = ""

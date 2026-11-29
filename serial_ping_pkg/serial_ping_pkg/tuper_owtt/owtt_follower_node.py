@@ -345,16 +345,15 @@ class OwttFollowerNode(WireSafeSerialNode):
             return
         modem_id, app = parsed
         self.pending_modem_id = modem_id
-        gps = ti.parse_broadcast_position(frame)
-        if gps is not None:
-            _, lat, lon = gps
-            self.publish_position(modem_id, lat, lon)
+        try:
+            _, lat, lon = ti.parse_broadcast_position(frame)
+        except ValueError as why:
+            preview = app if isinstance(app, str) else bytes(app)[:24]
+            self.get_logger().warn(
+                f"No Pose in broadcast from {modem_id} ({preview!r}): {why}",
+                throttle_duration_sec=5.0)
             return
-        preview = app if isinstance(app, str) else bytes(app)[:24]
-        why = ti._POSE_DECODE_ERROR or 'not Pose'
-        self.get_logger().warn(
-            f"No Pose in broadcast from {modem_id} ({preview!r}): {why}",
-            throttle_duration_sec=5.0)
+        self.publish_position(modem_id, lat, lon)
 
     def handle_line(self, line):
         # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
