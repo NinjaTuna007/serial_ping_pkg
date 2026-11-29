@@ -66,6 +66,7 @@ import time
 
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
 def beacon_enu(phase, args):
@@ -340,25 +341,25 @@ def main(argv=None):
                 if seeding:
                     telemetry['position'] = {'lat': beacon_lat, 'lon': beacon_lon}
 
-                report = {
-                    'surface_unit': b['name'],
-                    'beacon': args.beacon_name,
-                    'beacon_modem_id': args.beacon_modem_id,
-                    'stamp': now,
-                    'unit_lat': unit_lat,
-                    'unit_lon': unit_lon,
-                    'range_m': round(rng, 2),
-                    'delta_us': round(rng / svs * 1e6 + args.offset_us, 1),
-                    'offset_us': args.offset_us,
+                report = RangeReport(
+                    surface_unit=b['name'],
+                    beacon=args.beacon_name,
+                    beacon_modem_id=args.beacon_modem_id,
+                    stamp=now,
+                    unit_lat=unit_lat,
+                    unit_lon=unit_lon,
+                    range_m=round(rng, 2),
+                    delta_us=round(rng / svs * 1e6 + args.offset_us, 1),
+                    offset_us=args.offset_us,
                     # Fake ranges come straight from geometry, i.e. as if the unit
                     # had already auto-calibrated its per-pair offset.
-                    'offset_src': OffsetSource.AUTO_LOCKED.value,
-                    'sound_velocity': round(svs, 1),
-                    'sound_velocity_src': 'beacon',
-                    'telemetry': telemetry,
-                }
+                    offset_src=OffsetSource.AUTO_LOCKED,
+                    sound_velocity=round(svs, 1),
+                    sound_velocity_src='beacon',
+                    telemetry=telemetry,
+                )
                 topic = f"{args.topic_prefix}/{args.beacon_name}/range/{b['name']}"
-                mqtt.publish(topic, json.dumps(report))
+                mqtt.publish(topic, report.to_json())
                 ranges_dbg.append(f"{b['name']}={rng:.1f}m")
 
             sent += 1

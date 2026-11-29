@@ -257,11 +257,28 @@ def test_safe_token_sanitises_names():
 
 
 @requires_inference
-def test_meas_time_fallback_order():
-    """meas_time wins; else recv_time; else 0.0."""
-    assert inference.InferenceNode._meas_time({'meas_time': 100.0}) == 100.0
-    assert inference.InferenceNode._meas_time({'recv_time': 5.0}) == 5.0
-    assert inference.InferenceNode._meas_time({}) == 0.0
+def test_measurement_time_trusts_the_stamp_only_within_the_skew():
+    """The unit's stamp is the measurement time unless it is too far from arrival or turned off."""
+    from types import SimpleNamespace
+
+    from serial_ping_pkg.common.offset_calibration import OffsetSource
+    from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
+
+    class _Log:
+        def warn(self, *args, **kwargs):
+            return None
+
+    node = SimpleNamespace(use_report_stamp=True, max_clock_skew_s=5.0, get_logger=lambda: _Log())
+    report = RangeReport(
+        surface_unit='stick_2', beacon='lolo', beacon_modem_id='007', stamp=100.0,
+        unit_lat=58.8, unit_lon=17.6, range_m=40.0, delta_us=1.0, offset_us=1.0,
+        offset_src=OffsetSource.CONFIG, sound_velocity=1500.0, sound_velocity_src='local',
+        telemetry={})
+    measured = inference.InferenceNode._measurement_time
+    assert measured(node, report, 102.0) == 100.0
+    assert measured(node, report, 110.0) == 110.0
+    node.use_report_stamp = False
+    assert measured(node, report, 102.0) == 102.0
 
 
 # --------------------------------------------------------------------------- #

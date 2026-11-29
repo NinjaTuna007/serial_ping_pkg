@@ -40,7 +40,7 @@ from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode, run_node
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document, make_contact
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, acoustic_document, make_contact
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.common.acoustic_command import (
@@ -426,38 +426,30 @@ class SurfaceUnitNode(WireSafeSerialNode):
         telem = self._jsonable_telemetry(self.pending['telemetry'])
         # Node clock: the inference node compares this with its own node clock.
         stamp = node_seconds(self)
-        unit_lat = self.unit_position[0] if self.unit_position else None
-        unit_lon = self.unit_position[1] if self.unit_position else None
-        contact = make_contact(
-            self.unit_name, beacon_label, self.pending['modem_id'], stamp,
-            unit_lat, unit_lon, float(rng), float(delta_us), float(offset_us),
-            float(c), telem)
-        self._acoustic_contacts[beacon_label] = contact
+        report = RangeReport(
+            surface_unit=self.unit_name,
+            beacon=beacon_label,
+            beacon_modem_id=self.pending['modem_id'],
+            stamp=stamp,
+            unit_lat=self.unit_position[0] if self.unit_position else None,
+            unit_lon=self.unit_position[1] if self.unit_position else None,
+            range_m=float(rng),
+            delta_us=float(delta_us),
+            offset_us=float(offset_us),
+            offset_src=offset_src,
+            sound_velocity=float(c),
+            sound_velocity_src=c_src,
+            telemetry=telem,
+        )
+        self._acoustic_contacts[beacon_label] = make_contact(report)
         acoustic_msg = String()
         acoustic_msg.data = json.dumps(acoustic_document(self._acoustic_contacts.values()))
         if getattr(self, 'acoustic_pub', None) is not None:
             self.acoustic_pub.publish(acoustic_msg)
 
-        report = {
-            'surface_unit': self.unit_name,
-            'beacon': beacon_label,
-            'beacon_modem_id': self.pending['modem_id'],
-            'stamp': stamp,
-            'unit_lat': unit_lat,
-            'unit_lon': unit_lon,
-            'range_m': float(rng),
-            'delta_us': float(delta_us),
-            'offset_us': float(offset_us),
-            'offset_src': offset_src.value,
-            'sound_velocity': float(c),
-            'sound_velocity_src': c_src,
-            'telemetry': telem,
-        }
-        report_json = json.dumps(report)
-
         if self.mqtt is not None:
             topic = f"{self.mqtt_topic_prefix}/{beacon_label}/range/{self.unit_name}"
-            self.mqtt.publish(topic, report_json, qos=self.mqtt_qos)
+            self.mqtt.publish(topic, report.to_json(), qos=self.mqtt_qos)
 
         if self.unit_position is None:
             self.get_logger().warn(

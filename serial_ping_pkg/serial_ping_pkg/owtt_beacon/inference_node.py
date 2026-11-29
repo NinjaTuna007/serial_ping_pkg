@@ -53,6 +53,8 @@ show up on the same map as the beacon estimate.
 
 import json
 import math
+from operator import attrgetter
+from dataclasses import dataclass, field
 import re
 import threading
 import uuid
@@ -71,8 +73,15 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
+
+@dataclass
+class _HeardReport(RangeReport):
+    """A RangeReport as this node stored it, with when it was measured on this node's clock."""
+
+    meas_time: float = field(kw_only=True)
+
 
 def circle_intersections(p1, r1, p2, r2):
     """Return up to two intersection points of two circles in the plane.
@@ -230,7 +239,7 @@ class InferenceNode(Node):
 
         # Latest report per surface unit, guarded for the MQTT thread.
         self._lock = threading.Lock()
-        self._reports = {}            # unit_name -> report dict (+ 'recv_time')
+        self._reports: dict[str, _HeardReport] = {}   # latest report per surface unit
         self._prev_estimate = None    # (lat, lon) of the published primary fix
 
         # Two-hypothesis branch tracker state. Each hypothesis is a dict with
@@ -324,12 +333,13 @@ class InferenceNode(Node):
         now = node_seconds(self)
         with self._lock:
             for report in reports:
-                unit = report.get('surface_unit') or topic.rsplit('/', 1)[-1]
-                report['recv_time'] = now
-                report['meas_time'] = self._measurement_time(report, unit)
-                self._reports[unit] = report
+                # A unit that left its name out is named by its MQTT topic.
+                if not report.surface_unit:
+                    report.surface_unit = topic.rsplit('/', 1)[-1]
+                self._reports[report.surface_unit] = _HeardReport(
+                    **vars(report), meas_time=self._measurement_time(report, now))
 
-    def _measurement_time(self, report, unit):
+    def _measurement_time(self, report: RangeReport, recv: float) -> float:
         """Epoch (s, this host's clock) at which the range was actually measured.
 
         Prefers the surface unit's local 'stamp' so MQTT/network delay does not
@@ -337,25 +347,19 @@ class InferenceNode(Node):
         stamp sits more than ``max_clock_skew_s`` away from the arrival time, it
         is deemed untrustworthy and the arrival time is used instead.
         """
-        recv = report['recv_time']
         if not self.use_report_stamp:
             return recv
-        stamp = report.get('stamp')
+        stamp = report.stamp
         if not isinstance(stamp, (int, float)):
             return recv
         skew = recv - float(stamp)      # transport latency (+) plus clock offset
         if -self.max_clock_skew_s <= skew <= self.max_clock_skew_s:
             return float(stamp)
         self.get_logger().warn(
-            f"Report from '{unit}' has stamp {skew:.1f}s from arrival "
+            f"Report from '{report.surface_unit}' has stamp {skew:.1f}s from arrival "
             f"(> max_clock_skew_s {self.max_clock_skew_s:.0f}s); clock likely "
             "unsynced -- using arrival time.", throttle_duration_sec=10.0)
         return recv
-
-    @staticmethod
-    def _meas_time(report):
-        """Measurement epoch for a stored report (falls back to arrival time)."""
-        return report.get('meas_time', report.get('recv_time', 0.0))
 
     def _on_cmd_ack(self, payload):
         """A surface unit relayed the beacon's OK for the in-flight command."""
@@ -463,9 +467,9 @@ class InferenceNode(Node):
             # Reports with a known position (regardless of range): used for the
             # receiver NavSatFix re-publish and the telemetry passthrough.
             located = [r for r in self._reports.values()
-                       if (now - self._meas_time(r)) <= self.freshness_window_s
-                       and r.get('unit_lat') is not None
-                       and r.get('unit_lon') is not None]
+                       if (now - r.meas_time) <= self.freshness_window_s
+                       and r.unit_lat is not None
+                       and r.unit_lon is not None]
 
         # Always re-publish each surface receiver's own GPS (read from MQTT) as a
         # NavSatFix, plus the latest beacon telemetry -- independent of whether a
@@ -474,14 +478,14 @@ class InferenceNode(Node):
         self._publish_latest_telemetry(located)
 
         # Reports that also carry a usable range -> drive the localisation.
-        fresh = [r for r in located if r.get('range_m') is not None]
+        fresh = [r for r in located if r.range_m is not None]
 
         need = max(2, self.min_units)
         if len(fresh) < need:
             # Not enough for triangulation. With exactly one receiver we can still
             # track via the range-only EKF (known initial pos + vehicle model).
             if len(fresh) == 1 and self.single_receiver:
-                self._run_single_receiver(fresh[0], self._meas_time(fresh[0]))
+                self._run_single_receiver(fresh[0], fresh[0].meas_time)
             else:
                 self.get_logger().info(
                     f"Need >={need} fresh surface-unit reports to triangulate; "
@@ -495,7 +499,7 @@ class InferenceNode(Node):
         # Epoch of this fix = the freshest range measurement feeding it (sender
         # clock), so the filter dt and the smooth extrapolation reflect when the
         # ranges were actually taken, not when MQTT happened to deliver them.
-        epoch = max(self._meas_time(r) for r in fresh)
+        epoch = max(r.meas_time for r in fresh)
         reported = self._reported_position(fresh) if self.use_reported_position else None
         primary, mirror = self._estimate(sols, epoch, reported)
         lat, lon = primary
@@ -508,7 +512,7 @@ class InferenceNode(Node):
         vE, vN = self._primary_velocity()
         self._set_smooth_target(lat, lon, vE, vN, epoch)
 
-        units = ', '.join(f"{r['surface_unit']}={r['range_m']:.1f}m" for r in fresh)
+        units = ', '.join(f"{r.surface_unit}={r.range_m:.1f}m" for r in fresh)
         if not (self.publish_both and len(sols) == 2):
             mirror = None
         if mirror is not None:
@@ -531,10 +535,10 @@ class InferenceNode(Node):
         (distinct) for the genuinely two-fold 2-receiver case, one for the
         unique >=3-receiver least-squares fix, or ``[]`` if degenerate.
         """
-        lat0 = sum(r['unit_lat'] for r in fresh) / len(fresh)
-        lon0 = sum(r['unit_lon'] for r in fresh) / len(fresh)
-        anchors = [enu_from_latlon(lat0, lon0, r['unit_lat'], r['unit_lon']) for r in fresh]
-        ranges = [self._horizontal_range(float(r['range_m']), fresh) for r in fresh]
+        lat0 = sum(r.unit_lat for r in fresh) / len(fresh)
+        lon0 = sum(r.unit_lon for r in fresh) / len(fresh)
+        anchors = [enu_from_latlon(lat0, lon0, r.unit_lat, r.unit_lon) for r in fresh]
+        ranges = [self._horizontal_range(float(r.range_m), fresh) for r in fresh]
 
         geos = self._pair_solutions(anchors, ranges, lat0, lon0)
         if not geos:
@@ -571,13 +575,11 @@ class InferenceNode(Node):
 
     def _beacon_depth(self, fresh):
         """Beacon depth (m, +down): newest telemetry depth, else assumed default."""
-        with_depth = [r for r in fresh
-                      if isinstance(r.get('telemetry'), dict)
-                      and r['telemetry'].get('depth') is not None]
+        with_depth = [r for r in fresh if r.telemetry.get('depth') is not None]
         if with_depth:
-            newest = max(with_depth, key=self._meas_time)
+            newest = max(with_depth, key=attrgetter('meas_time'))
             try:
-                return max(0.0, float(newest['telemetry']['depth']))
+                return max(0.0, float(newest.telemetry['depth']))
             except (TypeError, ValueError):
                 pass
         return max(0.0, self.assumed_depth_m)
@@ -595,8 +597,8 @@ class InferenceNode(Node):
         self._set_smooth_target(lat, lon, vE, vN, now)
         self.get_logger().info(
             f"Beacon '{self.beacon_name}' single-receiver estimate: lat={lat:.7f}, "
-            f"lon={lon:.7f} (range-only EKF from '{report.get('surface_unit')}'="
-            f"{float(report['range_m']):.1f}m).", throttle_duration_sec=2.0)
+            f"lon={lon:.7f} (range-only EKF from '{report.surface_unit}'="
+            f"{float(report.range_m):.1f}m).", throttle_duration_sec=2.0)
 
     def _single_init_position(self, report):
         """Known initial position to bootstrap the range-only filter, or None.
@@ -618,9 +620,9 @@ class InferenceNode(Node):
         constant-velocity model, then correct with the measured (depth-corrected)
         range to the receiver's current position.
         """
-        slant = float(report['range_m'])
+        slant = float(report.range_m)
         rng = self._horizontal_range(slant, [report])
-        rlat, rlon = float(report['unit_lat']), float(report['unit_lon'])
+        rlat, rlon = float(report.unit_lat), float(report.unit_lon)
 
         if self._sr_state is None:
             init = self._single_init_position(report)
@@ -832,14 +834,13 @@ class InferenceNode(Node):
     def _reported_position(self, fresh):
         """Newest beacon-reported GPS (lat, lon) from telemetry, or None."""
         with_pos = [r for r in fresh
-                    if isinstance(r.get('telemetry'), dict)
-                    and isinstance(r['telemetry'].get('position'), dict)
-                    and r['telemetry']['position'].get('lat') is not None
-                    and r['telemetry']['position'].get('lon') is not None]
+                    if isinstance(r.telemetry.get('position'), dict)
+                    and r.telemetry['position'].get('lat') is not None
+                    and r.telemetry['position'].get('lon') is not None]
         if not with_pos:
             return None
-        newest = max(with_pos, key=self._meas_time)
-        p = newest['telemetry']['position']
+        newest = max(with_pos, key=attrgetter('meas_time'))
+        p = newest.telemetry['position']
         try:
             return (float(p['lat']), float(p['lon']))
         except (TypeError, ValueError):
@@ -890,9 +891,7 @@ class InferenceNode(Node):
         """Re-publish each surface unit's own GPS as a NavSatFix on
         ``owtt_beacon/<beacon>/receiver/<unit>`` (publishers created lazily)."""
         for r in fresh:
-            unit = r.get('surface_unit')
-            if not unit:
-                continue
+            unit = r.surface_unit
             pub = self._receiver_pubs.get(unit)
             if pub is None:
                 pub = self.create_publisher(
@@ -903,7 +902,7 @@ class InferenceNode(Node):
                 self._receiver_pubs[unit] = pub
                 self.get_logger().info(
                     f"Publishing receiver '{unit}' position on {pub.topic_name}")
-            self._publish_fix(pub, float(r['unit_lat']), float(r['unit_lon']))
+            self._publish_fix(pub, float(r.unit_lat), float(r.unit_lon))
 
     @staticmethod
     def _safe_token(name):
@@ -917,8 +916,8 @@ class InferenceNode(Node):
         """Republish the newest report's telemetry dict as JSON (Foxglove)."""
         if not fresh:
             return
-        latest = max(fresh, key=self._meas_time)
-        telem = latest.get('telemetry') or {}
+        latest = max(fresh, key=attrgetter('meas_time'))
+        telem = latest.telemetry
         msg = String()
         msg.data = json.dumps(telem)
         self.telemetry_pub.publish(msg)
