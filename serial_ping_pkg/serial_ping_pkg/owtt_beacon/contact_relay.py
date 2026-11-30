@@ -37,14 +37,16 @@ def sensor_payloads(telemetry: dict | None) -> list[tuple[str, str]]:
     elif isinstance(position, (list, tuple)) and len(position) >= 2:
         lat = _float_or_none(position[0])
         lon = _float_or_none(position[1])
+    depth = _float_or_none(telemetry.get('depth'))
     if lat is not None and lon is not None:
         out.append(('sensor/position', json.dumps({
             'latitude': lat,
             'longitude': lon,
-            'altitude': 0,
+            # GeoPoint altitude is up from the surface and depth is down from
+            # it; 0 when the broadcast carried no depth.
+            'altitude': 0 if depth is None else -depth,
             'type': 'GeoPoint',
         })))
-    depth = _float_or_none(telemetry.get('depth'))
     if depth is not None:
         out.append(('sensor/depth', json.dumps(depth)))
     speed = _float_or_none(telemetry.get('speed'))

@@ -21,7 +21,7 @@ from serial_ping_pkg.owtt_beacon.agent_map import (
     build_agent_tables,
     resolve_acoustic_goal,
 )
-from serial_ping_pkg.owtt_beacon.contact_relay import ContactRelay
+from serial_ping_pkg.owtt_beacon.contact_relay import ContactRelay, sensor_payloads
 
 
 def test_beacon_launch_arg_overwrites_the_yaml_modem():
@@ -160,6 +160,14 @@ def test_same_payload_clusters_together_and_a_second_agent_is_filtered():
     assert expand_mqtt_reports(_report(beacon='sam').to_json(), 'lolo', _no_warning) == []
 
 
+def test_sensor_position_altitude_is_minus_depth_or_zero_without_depth():
+    """A heard depth of 2.5 m puts the GeoPoint 2.5 m below the surface; no depth leaves altitude 0."""
+    with_depth = dict(sensor_payloads({'position': [58.8, 17.6], 'depth': 2.5}))
+    assert json.loads(with_depth['sensor/position'])['altitude'] == -2.5
+    without = dict(sensor_payloads({'position': {'lat': 58.8, 'lon': 17.6}}))
+    assert json.loads(without['sensor/position'])['altitude'] == 0
+
+
 def test_relay_writes_once_per_broadcast_and_stops_when_the_vehicle_is_alive():
     agent = Agent('lolo', '007')
     relay = ContactRelay({'lolo': agent}, stale_s=10.0, cluster_window_s=1.5)
@@ -175,6 +183,8 @@ def test_relay_writes_once_per_broadcast_and_stops_when_the_vehicle_is_alive():
         'tuper/unit/subsurface/real/totallynotsmarc_lolo/sensor/depth',
         'tuper/unit/subsurface/real/totallynotsmarc_lolo/sensor/speed',
     ]
+    position = json.loads(first[0][1])
+    assert (position['latitude'], position['longitude'], position['altitude']) == (58.8, 17.6, -2.5)
     again, _warnings = relay.observe(topic, document, now=100.4)
     assert again == []
 
