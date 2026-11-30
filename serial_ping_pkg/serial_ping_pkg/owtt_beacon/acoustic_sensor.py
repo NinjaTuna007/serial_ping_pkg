@@ -6,25 +6,17 @@ The bridge forwards that one topic. Each contact names the agent, so a new
 vehicle is another entry, not another yaml line.
 """
 
-import hashlib
 import json
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields
 from enum import Enum
 
 from serial_ping_pkg.common.offset_calibration import OffsetSource
-from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
 DOCUMENT_TYPE = 'AcousticContacts'
 
-# MQTT subscriptions: every stick's acoustic document, and every agent's heartbeat.
+# MQTT subscription: every stick's acoustic document.
 STICK_ACOUSTIC_SUBSCRIPTION = '+/unit/surface/+/+/sensor/acoustic'
-HEARTBEAT_SUBSCRIPTION = '+/unit/+/+/+/heartbeat'
-
-# Hex digits kept of a payload's SHA-1: 48 bits, so two different broadcasts
-# inside one cluster window never share an id, while a log line stays short.
-_CLUSTER_ID_HEX_DIGITS = 12
 
 
 class SoundVelocitySource(Enum):
@@ -32,18 +24,6 @@ class SoundVelocitySource(Enum):
 
     BEACON = 'beacon'   # the beacon's in-situ value, sent in its telemetry
     LOCAL = 'local'     # the surface unit's own sound velocity topic or default
-
-
-_STICK_TOPIC = re.compile(
-    r'([^/]+)/unit/(air|surface|subsurface|command)/(real|simulation|command)/([^/]+)(/.*)$'
-)
-
-
-def cluster_id(modem_id: str, telemetry: dict | None) -> str:
-    """Stable id for one decoded payload. The same broadcast hashes the same on every stick."""
-    body = json.dumps(telemetry or {}, sort_keys=True, separators=(',', ':'), default=str)
-    digest = hashlib.sha1(f'{modem_id}|{body}'.encode('utf-8')).hexdigest()
-    return digest[:_CLUSTER_ID_HEX_DIGITS]
 
 
 @dataclass
@@ -117,7 +97,6 @@ def make_contact(report: RangeReport) -> dict:
         'delta_us': report.delta_us,
         'offset_us': report.offset_us,
         'sound_velocity': report.sound_velocity,
-        'cluster': cluster_id(report.beacon_modem_id, report.telemetry),
         'telemetry': report.telemetry,
     }
 
@@ -192,30 +171,3 @@ def expand_mqtt_reports(
     except ValueError:
         return None
 
-
-def vehicle_namespace(stick_topic: str | None, surface_unit: str, agent: Agent | None) -> str | None:
-    """WARA-PS namespace of the underwater agent, copied from the stick topic's user prefix.
-
-    ``tuper/unit/surface/real/totallynotsmarc_stick_2/sensor/acoustic`` and
-    agent ``lolo`` become ``tuper/unit/subsurface/real/totallynotsmarc_lolo``.
-    ``agent.mqtt_name`` replaces that last segment when the vehicle was
-    launched under a different account.
-    """
-    match = _STICK_TOPIC.match(stick_topic or '')
-    if match is None or agent is None:
-        return None
-    context, _domain, realsim, mqtt_agent, _rest = match.groups()
-    if agent.mqtt_name:
-        segment = agent.mqtt_name
-    else:
-        prefix = ''
-        if surface_unit and mqtt_agent.endswith('_' + surface_unit):
-            prefix = mqtt_agent[:-(len(surface_unit))]
-        elif surface_unit and mqtt_agent == surface_unit:
-            prefix = ''
-        else:
-            prefix = ''
-        segment = f'{prefix}{agent.name}'
-    domain = agent.domain or 'subsurface'
-    mode = agent.realsim or realsim
-    return f'{context}/unit/{domain}/{mode}/{segment}'
