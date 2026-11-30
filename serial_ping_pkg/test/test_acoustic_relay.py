@@ -11,6 +11,7 @@ import time
 import pytest
 
 from smarc_msgs.msg import Topics
+from succorfish_msgs.msg import Topics as DriverTopics
 from serial_ping_pkg.acoustic_relay.pos_protocol import (
     build_pos_broadcast,
     parse_pos_broadcast,
@@ -174,7 +175,7 @@ def test_smarc_pos_receiver_node_publishes_position():
     # under load a fixed wait can end before its driver subscription and its
     # three publishers exist, and the one injected frame is then lost.
     graph = st.probe.node
-    ready = wait_until(lambda: graph.count_subscribers('succorfish/rx') > 0
+    ready = wait_until(lambda: graph.count_subscribers(DriverTopics.RX_TOPIC) > 0
                        and all(graph.count_publishers(topic) > 0 for topic in (
                            Topics.POS_LATLON_TOPIC, Topics.DEPTH_TOPIC, Topics.HEADING_TOPIC)),
                        timeout=15)

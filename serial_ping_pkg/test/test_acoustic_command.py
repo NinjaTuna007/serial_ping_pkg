@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -292,7 +293,8 @@ _skip = pytest.mark.skipif(
     not DRIVER_AVAILABLE, reason="succorfish_driver not built/sourced")
 
 
-# How long _start_cmd waits for the node on the graph before the warm-up.
+# How long a test waits for acoustic_cmd_node on the graph: on its driver
+# topics before the warm-up, and matched with each probe subscription.
 _GRAPH_TIMEOUT_S = 15.0
 # How long _inject_until_heard keeps trying; how long what it has heard must
 # stay unchanged before it returns, so acts from earlier tries still in flight
@@ -323,11 +325,24 @@ def _start_cmd(**params):
     # before the warm-up: under load the node can take longer to start than
     # the warm-up's injection window, and frames injected before then are lost.
     graph = st.probe.node
-    assert wait_until(lambda: graph.count_subscribers(DriverTopics.RX_BYTES_TOPIC) > 0
-                      and graph.count_publishers(DriverTopics.TX_BYTES_TOPIC) > 0,
-                      timeout=_GRAPH_TIMEOUT_S), 'acoustic_cmd_node never joined the driver topics'
-    assert _wait_until_on_air(st), 'acoustic_cmd_node never acked over the driver'
+    joined = wait_until(lambda: graph.count_subscribers(DriverTopics.RX_BYTES_TOPIC) > 0
+                        and graph.count_publishers(DriverTopics.TX_BYTES_TOPIC) > 0,
+                        timeout=_GRAPH_TIMEOUT_S)
+    on_air = joined and _wait_until_on_air(st)
+    if not on_air:
+        node_out, _ = st.stop()
+        assert joined, f'acoustic_cmd_node never joined the driver topics; out:\n{node_out}'
+        assert on_air, f'acoustic_cmd_node never acked over the driver; out:\n{node_out}'
     return st
+
+
+def _collect_matched(st: Stack, msg_type: type, topic: str) -> list[Any]:
+    """``st.probe.collect_matched``, stopping the stack and showing the node's output if nothing matches."""
+    try:
+        return st.probe.collect_matched(msg_type, topic, timeout=_GRAPH_TIMEOUT_S)
+    except TimeoutError as why:
+        node_out, _ = st.stop()
+        raise AssertionError(f'{why}; out:\n{node_out}') from why
 
 
 # The warm-up sender: not 67, so its seqs and acks stay apart from the test's.
@@ -416,8 +431,7 @@ def test_targeted_abort_acks_and_publishes():
     from std_msgs.msg import Empty
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    time.sleep(0.5)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
 
     def abort(seq):
         return pack_command(CommandFrame(CommandCode.ABORT, dest=7, sender=67, seq=seq))
@@ -449,8 +463,7 @@ def test_panic_from_someone_else_aborts_without_ack():
 
     st = _start_cmd()
     start = len(st.fake.raw_bytes())   # after the warm-up's own ack
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    time.sleep(0.5)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
 
     def shout(seq):
         return pack_command(CommandFrame(
@@ -530,8 +543,7 @@ def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
     from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    time.sleep(1.0)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
     client = st.probe.node.create_client(
         AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
     assert wait_until(client.service_is_ready, timeout=8)
@@ -583,8 +595,7 @@ def test_abort_for_own_modem_is_local_and_not_transmitted():
 
     st = _start_cmd(allowed_senders=f'"{_WARM_UP_SENDER}"')
     start = len(st.fake.raw_bytes())   # after the warm-up's own ack
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    time.sleep(1.0)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
     client = st.probe.node.create_client(
         AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
     assert wait_until(client.service_is_ready, timeout=8)
@@ -612,8 +623,7 @@ def test_stop_telemetry_acks_and_service_waits():
     from serial_ping_interfaces.srv import AcousticCommand
 
     st = _start_cmd(handle_telemetry='true')
-    verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
-    time.sleep(0.5)
+    verbs = _collect_matched(st, String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
 
     def stop_telemetry(seq):
         return pack_command(CommandFrame(CommandCode.STOP_TELEMETRY, dest=7, sender=67, seq=seq))
@@ -674,9 +684,8 @@ def test_stop_telemetry_is_ignored_without_the_telemetry_flag():
     from std_msgs.msg import Empty, String
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    verbs = st.probe.collect(String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
-    time.sleep(0.5)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
+    verbs = _collect_matched(st, String, PackageTopics.ACOUSTIC_TELEMETRY_TOPIC)
 
     def abort(seq):
         return pack_command(CommandFrame(CommandCode.ABORT, dest=7, sender=67, seq=seq))
@@ -713,9 +722,8 @@ def test_enough_publishes_tst_signal_and_acks():
         'waraps_officer.commands', reason='smarc2 waraps_officer (the tst command parser) not built')
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    enoughs = st.probe.collect(String, Topics.WARA_PS_TST_COMMAND_TOPIC)
-    time.sleep(0.8)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
+    enoughs = _collect_matched(st, String, Topics.WARA_PS_TST_COMMAND_TOPIC)
 
     def enough(seq):
         return pack_command(CommandFrame(CommandCode.ENOUGH, dest=7, sender=67, seq=seq))
@@ -759,15 +767,15 @@ def test_enough_task_signals_only_the_running_task():
         'waraps_officer.commands', reason='smarc2 waraps_officer (the exec command parser) not built')
 
     st = _start_cmd()
-    aborts = st.probe.collect(Empty, Topics.ABORT_TOPIC)
-    signals = st.probe.collect(String, Topics.WARA_PS_EXEC_COMMAND_TOPIC)
+    aborts = _collect_matched(st, Empty, Topics.ABORT_TOPIC)
+    signals = _collect_matched(st, String, Topics.WARA_PS_EXEC_COMMAND_TOPIC)
     pub = st.probe.node.create_publisher(String, Topics.WARA_PS_SENSOR_EXECUTING_TASKS_TOPIC, 10)
     listed = String()
     listed.data = json.dumps([
         {'task-uuid': 'one', 'status': 'running'},
         {'task-uuid': 'two', 'status': 'started'},
     ])
-    time.sleep(0.6)
+    assert wait_until(lambda: pub.get_subscription_count() > 0, timeout=_GRAPH_TIMEOUT_S)
     for _ in range(8):
         pub.publish(listed)
         time.sleep(0.05)

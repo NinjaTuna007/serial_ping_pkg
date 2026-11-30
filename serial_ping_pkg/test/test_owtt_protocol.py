@@ -35,6 +35,7 @@ from full_stack_harness import (
 )
 
 if TYPE_CHECKING:
+    from google.protobuf.message import Message
     from tf2_ros import StaticTransformBroadcaster
 
 
@@ -510,8 +511,8 @@ def _publish_modem_in_utm(probe: RosProbe, robot: str) -> StaticTransformBroadca
     return broadcaster
 
 
-def _pushed_poses(raw: bytes) -> list:
-    """Decode every ``$K<nn><DCCL Pose>`` the leader wrote to the Teensy."""
+def _pushed_poses(raw: bytes) -> list[Message]:
+    """Decode every ``$K<nn><DCCL Pose>`` the leader wrote to the Teensy, as DCCL ``Pose`` messages."""
     from serial_ping_pkg.common.dccl_codec import unpack
     poses = []
     start = raw.find(b'$K')

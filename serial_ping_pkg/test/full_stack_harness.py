@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from typing import Any
 
 try:
     from ament_index_python.packages import get_package_prefix
@@ -316,6 +317,10 @@ def stop(proc, sig=signal.SIGINT, timeout=8):
 
 _PROBE_SEQ = [0]
 
+# Humble only: how long collect_matched lets a publisher that is on the graph
+# match the new subscription, since Humble cannot report the match itself.
+_HUMBLE_MATCH_SETTLE_S = 1.0
+
 
 class RosProbe:
     """A spun-up rclpy node in the test process to observe/drive node topics."""
@@ -343,6 +348,26 @@ class RosProbe:
         received = []
         self.node.create_subscription(
             msg_type, topic, lambda m: received.append(m), depth)
+        return received
+
+    def collect_matched(self, msg_type: type, topic: str, timeout: float = 10.0) -> list[Any]:
+        """``collect``, returned once a publisher of ``topic`` has matched the subscription.
+
+        A node that publishes an act once loses it if the subscription has not
+        matched yet. Raises ``TimeoutError`` naming ``topic`` when nothing matches.
+        """
+        received = []
+        sub = self.node.create_subscription(msg_type, topic, received.append, 10)
+        # Humble's rclpy has no Subscription.get_publisher_count (Iron added
+        # it): there the best is a publisher on the graph and a short settle.
+        if hasattr(sub, 'get_publisher_count'):
+            matched = wait_until(lambda: sub.get_publisher_count() > 0, timeout=timeout)
+        else:
+            matched = wait_until(lambda: self.node.count_publishers(topic) > 0, timeout=timeout)
+            if matched:
+                time.sleep(_HUMBLE_MATCH_SETTLE_S)
+        if not matched:
+            raise TimeoutError(f'no publisher matched {topic} within {timeout} s')
         return received
 
     def publisher(self, msg_type, topic, depth=10):
