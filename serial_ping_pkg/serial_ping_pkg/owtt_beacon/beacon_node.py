@@ -77,10 +77,6 @@ class BeaconNode(WireSafeSerialNode):
         # after one PPS epoch, so this stays well under a second.
         self.send_period_s = self.declare_parameter('beacon.send_period_s', 0.2).get_parameter_value().double_value
         self.name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
-        # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64). The
-        # encoded application is trimmed to this; the Teensy adds the envelope.
-        self.max_onair_bytes = self.declare_parameter('beacon.max_onair_bytes', 64).get_parameter_value().integer_value
-        self._max_payload_len = max(0, self.max_onair_bytes)
 
         # Telemetry is gated by START/STOP commands (unless autostart is set).
         self.broadcasting = self.autostart
@@ -200,24 +196,12 @@ class BeaconNode(WireSafeSerialNode):
             depth=self.latest_depth,
             svs=self.latest_svs,
             speed=self.latest_speed,
-            max_payload_len=self._max_payload_len,
         )
         if not payload:
             self.get_logger().info(
                 "No telemetry available yet for the enabled fields; nothing to send.",
                 throttle_duration_sec=5.0)
             return
-
-        if self._max_payload_len:
-            full = bt_codec.encode_telemetry(
-                fields, position=self.latest_position, depth=self.latest_depth,
-                svs=self.latest_svs, speed=self.latest_speed)
-            if len(full) > self._max_payload_len:
-                self.get_logger().warning(
-                    f"Telemetry payload {len(full)}B exceeds the "
-                    f"{self.max_onair_bytes}B on-air limit; trimmed to {len(payload)}B. "
-                    f"Drop fields (beacon.telemetry_fields).",
-                    throttle_duration_sec=10.0)
 
         try:
             self.send_command(ti.build_telemetry_command(payload))

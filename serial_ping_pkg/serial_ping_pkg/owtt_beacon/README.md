@@ -55,9 +55,9 @@ inference hop consumes the same object inside the MQTT range-report JSON.
 START_TELEMETRY, STOP_TELEMETRY, abort, enough, and OK are DCCL `Command` (id 126). Enough asks that vehicle to drop its current WARAPS mission. It is not an abort.
 
 Keep it small — the Succorfish NM3 caps a packet at **64 bytes** (timestamp
-envelope + DCCL + CRC-8). The beacon enforces this via
-`max_onair_bytes`; over it, speed, then depth, then svs are dropped, and
-position stays. The default field set is position, depth, svs and speed.
+envelope + DCCL + CRC-8). Every field together packs to 16 bytes, well under
+it; the encoder raises if a packet would not fit. The default field set is
+position, depth, svs and speed.
 
 > Firmware note: `$K` is the host→Teensy command prefix (it would collide with
 > the modem's own `$T`). The Teensy shunts those opaque bytes on air (envelope
@@ -338,9 +338,6 @@ with `--ros-args -p`.
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |
 | `autostart`                                      | `false`                                                | begin broadcasting without waiting for `START`                       |
 
-
-`beacon.max_onair_bytes` (`64`, the modem packet cap the encoded payload is
-trimmed to) has no launch argument; set it with `--ros-args -p` when needed.
 
 > The on-air cadence is `broadcast_interval_s` (PPS-locked, set on the Teensy).
 > `send_period_s` is how often the host pushes a new `$K` over the cable. The

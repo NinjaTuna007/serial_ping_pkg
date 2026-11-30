@@ -82,7 +82,7 @@ def test_full_packet_keeps_position_and_fits_the_modem():
     payload = encode_telemetry(
         ['position', 'depth', 'svs', 'speed'],
         position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2)
-    assert len(payload) <= 64
+    assert len(payload) <= 64 - 20   # the modem packet less the Teensy's longest envelope
     again = encode_telemetry(
         ['position', 'depth', 'svs', 'speed'],
         position=(58.823300, 17.636100), depth=12.4, svs=1481.6, speed=1.2)
@@ -131,13 +131,12 @@ def test_envelope_unwrap_returns_application():
     assert data == app.encode()
 
 
-def test_payload_budget_keeps_position():
-    """Over budget, everything but position is dropped; DCCL bit-packing may leave it the same size."""
-    fields = ['position', 'depth', 'svs', 'speed']
-    full = encode_telemetry(fields, position=(1.0, 2.0), depth=3.0, svs=1480.0, speed=0.5)
-    payload = encode_telemetry(
-        fields, position=(1.0, 2.0), depth=3.0, svs=1480.0, speed=0.5, max_payload_len=len(full) - 1)
-    assert decode_telemetry(payload) == {'position': (1.0, 2.0)}
+def test_a_packet_over_the_modem_limit_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over the application limit the encoder raises and says the size, instead of dropping fields."""
+    from serial_ping_pkg.owtt_beacon import beacon_telemetry
+    monkeypatch.setattr(beacon_telemetry, '_MAX_APPLICATION_BYTES', 4)
+    with pytest.raises(ValueError, match='over the 4-byte'):
+        encode_telemetry(['position', 'depth'], position=(1.0, 2.0), depth=3.0)
 
 
 def test_dccl_mode_rejects_ascii():

@@ -10,8 +10,11 @@ from serial_ping_pkg.common.dccl_codec import _depth_in_field, pack, unpack
 # After dccl_codec: it registers the dccl options this generated module imports.
 from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
-# Over the on-air budget, these go first, in this order; position stays.
-_TRIM_ORDER = ('speed', 'depth', 'svs')
+# The longest application a $K may carry: the NM3 sends at most 64 bytes, and
+# the Teensy puts up to 20 bytes of envelope in front (T<ss>|<seq>|H|<age>| in
+# holdover). Every BeaconTelemetry DCCL packs is far shorter, so a packet over
+# it is a schema change, not a field to drop.
+_MAX_APPLICATION_BYTES = 64 - 20
 
 
 def telemetry_fields(enabled_fields: Iterable[str], sent_count: int, position_seed_count: int) -> list[str]:
@@ -27,63 +30,37 @@ def telemetry_fields(enabled_fields: Iterable[str], sent_count: int, position_se
     return fields
 
 
-def _encode_dccl(
-    enabled_fields: Iterable[str],
-    position: tuple[float, float] | None,
-    depth: float | None,
-    svs: float | None,
-    speed: float | None,
-    max_payload_len: int,
-) -> bytes:
-    enabled = set(enabled_fields)
-    tokens = {
-        'position': position,
-        'depth': depth,
-        'svs': svs,
-        'speed': speed,
-    }
-
-    def build(toks: dict[str, object]) -> bytes:
-        msg = acoustic_pb2.BeaconTelemetry()
-        if 'position' in enabled and toks.get('position') is not None:
-            lat, lon = toks['position']
-            msg.lat = float(lat)
-            msg.lon = float(lon)
-        depth_m = _depth_in_field(toks.get('depth')) if 'depth' in enabled else None
-        if depth_m is not None:
-            msg.depth = depth_m
-        if 'svs' in enabled and toks.get('svs') is not None:
-            msg.svs = float(toks['svs'])
-        if 'speed' in enabled and toks.get('speed') is not None:
-            msg.speed = float(toks['speed'])
-        if not (msg.HasField('lat') or msg.HasField('lon')
-                or msg.HasField('depth') or msg.HasField('svs')
-                or msg.HasField('speed')):
-            return b''
-        return pack(msg)
-
-    payload = build(tokens)
-    if max_payload_len and len(payload) > max_payload_len:
-        for field in _TRIM_ORDER:
-            if len(payload) <= max_payload_len:
-                break
-            if tokens.get(field) is not None:
-                tokens[field] = None
-                payload = build(tokens)
-    return payload
-
-
 def encode_telemetry(
     enabled_fields: Iterable[str],
     position: tuple[float, float] | None = None,
     depth: float | None = None,
     svs: float | None = None,
     speed: float | None = None,
-    max_payload_len: int = 0,
 ) -> bytes:
-    """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer (precision is in the proto)."""
-    return _encode_dccl(
-        enabled_fields, position, depth, svs, speed, max_payload_len)
+    """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer (precision is in the proto).
+
+    Empty when none of the enabled fields has a value yet. Raises ``ValueError``
+    if the packet would not fit the modem with the Teensy's envelope.
+    """
+    enabled = set(enabled_fields)
+    msg = acoustic_pb2.BeaconTelemetry()
+    if 'position' in enabled and position is not None:
+        msg.lat, msg.lon = float(position[0]), float(position[1])
+    depth_m = _depth_in_field(depth) if 'depth' in enabled else None
+    if depth_m is not None:
+        msg.depth = depth_m
+    if 'svs' in enabled and svs is not None:
+        msg.svs = float(svs)
+    if 'speed' in enabled and speed is not None:
+        msg.speed = float(speed)
+    if not msg.ListFields():
+        return b''
+    payload = pack(msg)
+    if len(payload) > _MAX_APPLICATION_BYTES:
+        raise ValueError(
+            f'BeaconTelemetry is {len(payload)} bytes, over the {_MAX_APPLICATION_BYTES}-byte '
+            f'application the modem carries with the Teensy envelope; fields {sorted(enabled)}')
+    return payload
 
 
 def _decode_dccl(payload: bytes) -> dict[str, object] | None:
