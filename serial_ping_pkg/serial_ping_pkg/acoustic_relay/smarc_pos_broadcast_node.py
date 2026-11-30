@@ -18,8 +18,9 @@ Subscribed topics:
 - ``smarc/depth`` (``std_msgs/Float32``) -- latest depth, cached.
 - ``smarc/heading`` (``std_msgs/Float32``) -- latest heading, cached.
 
-A frame carries depth and heading only once a real sample of each has
-arrived; until then they are left out rather than sent as 0.
+A frame carries depth once a real depth sample has arrived, and heading once
+a heading and a depth have: the fields are positional, so a heading cannot go
+without a depth. Until then they are left out rather than sent as 0.
 """
 from rclpy.node import Node
 from rclpy.time import Time
@@ -86,6 +87,10 @@ class SmarcPosBroadcastNode(Node):
                 and (current_time - self.last_msg_time).nanoseconds < _MIN_BROADCAST_GAP_S * 1e9):
             return
         self.last_msg_time = current_time
+        if self.latest_heading is not None and self.latest_depth is None:
+            self.get_logger().warning(
+                "Heading is published but depth is not; the frame carries no heading "
+                "until a depth arrives (the fields are positional).", once=True)
         out_str = build_pos_broadcast(
             msg.latitude, msg.longitude, self.latest_depth, self.latest_heading)
         try:
