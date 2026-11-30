@@ -24,6 +24,7 @@ Teensy shunts those bytes and does timing. ``$G`` remains a valid ASCII store
 command but the OWTT leader does not use it.
 """
 
+from dataclasses import dataclass
 from enum import Enum
 
 from serial_ping_pkg.tuper_owtt.teensy_envelope import application_as_text, as_bytes, unwrap_timestamp_envelope
@@ -189,7 +190,16 @@ def delta_to_range_m(delta_us: float, offset_us: float, sound_velocity_mps: floa
     return (float(delta_us) - float(offset_us)) * 1e-6 * float(sound_velocity_mps)
 
 
-def _pose_from_application(data: str | bytes) -> tuple[float, float]:
+@dataclass(frozen=True)
+class BroadcastPosition:
+    """A leader's position from its DCCL ``Pose``."""
+
+    lat: float
+    lon: float
+    depth: float | None   # m, +down; None when the leader sent none (a surface vehicle, or one without a depth sensor)
+
+
+def _pose_from_application(data: str | bytes) -> BroadcastPosition:
     """Decode a DCCL ``Pose`` from application bytes. Raises ``ValueError`` saying why it is not one."""
     raw = as_bytes(data)
     if len(raw) < 2:
@@ -203,14 +213,16 @@ def _pose_from_application(data: str | bytes) -> tuple[float, float]:
     name = getattr(getattr(msg, 'DESCRIPTOR', None), 'name', None)
     if name != 'Pose':
         raise ValueError(f'not Pose ({name!r})')
-    return float(msg.lat), float(msg.lon)
+    depth = float(msg.depth) if msg.HasField('depth') else None
+    return BroadcastPosition(lat=float(msg.lat), lon=float(msg.lon), depth=depth)
 
 
-def parse_broadcast_position(line: bytes | str, prefix: str = "#B") -> tuple[str, float, float] | None:
+def parse_broadcast_position(line: bytes | str, prefix: str = "#B") -> BroadcastPosition | None:
     """Leader position from a relayed ``#B``: DCCL ``Pose`` only.
 
-    Stick GPS on air is packed ``Pose`` after the envelope. Returns
-    ``(modem_id, lat, lon)``, or ``None`` when ``line`` is not a broadcast.
+    Stick GPS on air is packed ``Pose`` after the envelope. Returns the
+    position, or ``None`` when ``line`` is not a broadcast (the sender's modem
+    id is ``parse_broadcast_payload``'s).
     A broadcast that carries something else (ASCII ``lat,lon``, a
     ``BeaconTelemetry`` the surface unit owns, garbage) raises ``ValueError``
     saying why.
@@ -218,6 +230,5 @@ def parse_broadcast_position(line: bytes | str, prefix: str = "#B") -> tuple[str
     parsed = parse_broadcast_payload(line, prefix=prefix)
     if parsed is None:
         return None
-    modem_id, data = parsed
-    lat, lon = _pose_from_application(data)
-    return modem_id, lat, lon
+    _modem_id, data = parsed
+    return _pose_from_application(data)

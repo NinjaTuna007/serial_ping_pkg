@@ -83,8 +83,8 @@ class OwttFollower:
 
     # ------------------------------------------------------------- broadcasts
 
-    def on_broadcast(self, frame: bytes | str) -> tuple[str, float, float] | None:
-        """A ``#B``/``#U`` frame: the (modem_id, lat, lon) to publish, or None (the reason is logged).
+    def on_broadcast(self, frame: bytes | str) -> tuple[str, ti.BroadcastPosition] | None:
+        """A ``#B``/``#U`` frame: the (modem_id, position) to publish, or None (the reason is logged).
 
         Any parseable broadcast pairs the next delta with its modem, even one
         that carries no pose.
@@ -95,7 +95,7 @@ class OwttFollower:
         modem_id, app = parsed
         self._pending_modem_id = modem_id
         try:
-            _, lat, lon = ti.parse_broadcast_position(frame)
+            position = ti.parse_broadcast_position(frame)
         except ValueError as why:
             preview = app if isinstance(app, str) else bytes(app)[:24]
             self.logger.warning(
@@ -105,6 +105,7 @@ class OwttFollower:
         name = ti.normalize_modem_id(modem_id)
 
         # Frozen-position guard: count byte-for-byte repeats of this leader's GPS.
+        lat, lon = position.lat, position.lon
         pos = (lat, lon)
         if pos == track.last_pos:
             track.identical_count += 1
@@ -127,7 +128,7 @@ class OwttFollower:
                 track.stale_warned = True
             return None
         self.logger.info(f"[{name}] position lat={lat}, lon={lon}")
-        return name, lat, lon
+        return name, position
 
     def on_delta(
         self,

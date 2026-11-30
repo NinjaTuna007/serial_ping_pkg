@@ -42,7 +42,7 @@ def _encode_dccl(
     max_bt_len: int,
     max_payload_len: int,
 ) -> bytes:
-    from serial_ping_pkg.common.dccl_codec import _ensure_dccl, pack
+    from serial_ping_pkg.common.dccl_codec import _depth_in_field, _ensure_dccl, pack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
@@ -62,8 +62,9 @@ def _encode_dccl(
             lat, lon = toks['position']
             msg.lat = float(lat)
             msg.lon = float(lon)
-        if 'depth' in enabled and toks.get('depth') is not None:
-            msg.depth = float(toks['depth'])
+        depth_m = _depth_in_field(toks.get('depth')) if 'depth' in enabled else None
+        if depth_m is not None:
+            msg.depth = depth_m
         if 'svs' in enabled and toks.get('svs') is not None:
             msg.svs = float(toks['svs'])
         if 'speed' in enabled and toks.get('speed') is not None:

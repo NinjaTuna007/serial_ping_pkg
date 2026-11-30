@@ -40,10 +40,10 @@ LEADER_ROBOT = 'stick_1'
 FOLLOWER_ROBOT = 'stick_3'
 
 
-def _leader_frames(modem_id, lat, lon, delta_line, prefix=b''):
-    """One leader broadcast (#B with a DCCL pose) and the #I the Teensy adds."""
+def _leader_frames(modem_id, lat, lon, delta_line, prefix=b'', depth=None):
+    """One leader broadcast (#B with a DCCL pose, with ``depth`` if given) and the #I the Teensy adds."""
     from serial_ping_pkg.common.dccl_codec import pack_pose
-    payload = prefix + pack_pose(lat, lon)
+    payload = prefix + pack_pose(lat, lon, depth=depth)
     return [f'#B{modem_id}{len(payload):02d}'.encode('ascii') + payload, delta_line]
 
 
@@ -177,10 +177,12 @@ def test_parse_broadcast_position_dccl_pose():
     frame = b'#B002' + f'{len(payload):02d}'.encode('ascii') + payload
     got = ti.parse_broadcast_position(frame)
     assert got is not None
-    modem_id, lat, lon = got
-    assert modem_id == '002'
-    assert lat == pytest.approx(59.34837037, abs=5e-8)
-    assert lon == pytest.approx(18.07220699, abs=5e-8)
+    assert got.lat == pytest.approx(59.34837037, abs=5e-8)
+    assert got.lon == pytest.approx(18.07220699, abs=5e-8)
+    assert got.depth is None
+    deep = b'T04|003A|P|' + pack_pose(59.34837037, 18.07220699, depth=12.5)
+    deep_frame = b'#B002' + f'{len(deep):02d}'.encode('ascii') + deep
+    assert ti.parse_broadcast_position(deep_frame).depth == pytest.approx(12.5)
     assert ti.build_telemetry_command(blob).startswith(b'$K')
 
     prefixed = b'T04|003A|P|' + b'TEL:' + blob
@@ -304,6 +306,7 @@ def test_owtt_follower_publishes_position_and_range():
     assert ok, f"no position/range published; out:\n{node_out}"
     assert _sent_latitude(positions[0].latitude, 59.1)
     assert positions[0].longitude == pytest.approx(18.8, abs=5e-8)
+    assert positions[0].altitude == 0.0   # the leader sent no depth
     assert ranges[0].data == pytest.approx(225.0, rel=1e-3)
 
 
@@ -345,7 +348,7 @@ def test_owtt_follower_opens_a_topic_per_modem():
 
 @_skip_owtt
 def test_owtt_follower_publishes_dccl_pose_and_range():
-    """Same #B/#I path with host-packed DCCL Pose after the envelope."""
+    """Same #B/#I path with host-packed DCCL Pose after the envelope, from a leader 12.5 m deep."""
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.dccl_codec import pack_pose
@@ -360,7 +363,7 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
-                                                   '#I150000', prefix=b'T04|003A|P|'),
+                                                   '#I150000', prefix=b'T04|003A|P|', depth=12.5),
                  lambda: positions and ranges, timeout=8.0)
     got_pos = len(positions) > 0
     got_rng = len(ranges) > 0
@@ -369,6 +372,7 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     assert got_rng, f"no range after DCCL pose; out:\n{node_out}"
     assert _sent_latitude(positions[0].latitude, 59.1)
     assert positions[0].longitude == pytest.approx(18.8, abs=5e-8)
+    assert positions[0].altitude == pytest.approx(-12.5)
     assert ranges[0].data == pytest.approx(225.0, rel=1e-3)
 
 
@@ -538,6 +542,42 @@ def test_leader_pushes_modem_position_from_tf():
     # DCCL Pose carries 7 decimals.
     assert pose.lat == pytest.approx(MODEM_LAT, abs=2e-7)
     assert pose.lon == pytest.approx(MODEM_LON, abs=2e-7)
+    assert not pose.HasField('depth')   # nothing published smarc/depth
+
+
+@pytest.mark.skipif(not DRIVER_AVAILABLE or exe('owtt_leader_node') is None,
+                    reason="serial_ping_pkg / succorfish_driver not built/sourced")
+def test_leader_sends_its_depth_when_it_has_one():
+    """A leader with smarc/depth puts it in the Pose (the codec test covers the clamp)."""
+    from geographic_msgs.msg import GeoPoint
+    from smarc_msgs.msg import Topics
+    from std_msgs.msg import Float32
+
+    st = Stack(profile='teensy', namespace=LEADER_ROBOT).start_driver()
+    st.start_probe()
+    broadcaster = _publish_modem_in_utm(st.probe, LEADER_ROBOT)
+    gps = st.probe.publisher(GeoPoint, Topics.POS_LATLON_TOPIC)
+    depth = st.probe.publisher(Float32, Topics.DEPTH_TOPIC)
+
+    def tick() -> None:
+        gps.publish(GeoPoint(latitude=10.0, longitude=10.0))
+        depth.publish(Float32(data=12.5))
+
+    timer = st.probe.node.create_timer(0.2, tick)
+    st.start_node(
+        exe('owtt_leader_node'),
+        ['-p', f'robot_name:={LEADER_ROBOT}',
+         '-p', "teensy.own_modem_id:='042'",
+         '-p', 'leader.send_period_s:=0.5'])
+    assert st.fake.wait_for_command(lambda c: c.startswith('$Y042T'), timeout=6.0)
+    st.fake.inject('#Y,OK,042,T,000,4')
+    deep = wait_until(
+        lambda: any(p.HasField('depth') for p in _pushed_poses(st.fake.raw_bytes())), timeout=8.0)
+    out, _ = st.stop()
+    del broadcaster, timer
+    assert deep, f"leader never sent a depth; out:\n{out}"
+    pose = next(p for p in _pushed_poses(st.fake.raw_bytes()) if p.HasField('depth'))
+    assert pose.depth == pytest.approx(12.5, abs=0.01)
 
 
 @_skip_owtt

@@ -19,6 +19,7 @@ Private DCCL ids 124-127 (one-byte). 124 = BeaconTelemetry, 125 = Pose,
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import sys
 from pathlib import Path
@@ -145,13 +146,34 @@ def pack(msg: Message) -> bytes:
     return encoded + bytes([crc8_atm(encoded)])
 
 
+# The depth fields' range in proto/dccl_acoustic.proto (Pose and BeaconTelemetry).
+_DEPTH_MIN_M = 0.0
+_DEPTH_MAX_M = 3000.0
+
+
+def _depth_in_field(depth: float | None) -> float | None:
+    """``depth`` clamped into the DCCL depth field, or None to leave the field out.
+
+    A reading outside the field (a surfaced sensor's -0.3 m) would make the
+    whole pack fail and stop the broadcast, so it is clamped. NaN and infinity
+    are no depth at all, and the clamp would let NaN through, so they are None.
+    """
+    if depth is None:
+        return None
+    depth_m = float(depth)
+    if not math.isfinite(depth_m):
+        return None
+    return min(_DEPTH_MAX_M, max(_DEPTH_MIN_M, depth_m))
+
+
 def pack_pose(lat: float, lon: float, depth: float | None = None) -> bytes:
-    """Encode a ``Pose`` (id 125) plus CRC-8. Depth is omitted unless given."""
+    """Encode a ``Pose`` (id 125) plus CRC-8. Depth is clamped into its field, and omitted unless given."""
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
     msg = pb.Pose(lat=float(lat), lon=float(lon))
-    if depth is not None:
-        msg.depth = float(depth)
+    depth_m = _depth_in_field(depth)
+    if depth_m is not None:
+        msg.depth = depth_m
     return pack(msg)
 
 

@@ -49,6 +49,7 @@ from std_msgs.msg import Float32, Float64
 
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.utils import load_yaml_config
@@ -270,11 +271,12 @@ class OwttFollowerNode(WireSafeSerialNode):
         position = self.follower.on_broadcast(frame)
         if position is None:
             return
-        modem_id, lat, lon = position
+        modem_id, leader = position
         msg = self.LeaderMsgType()
-        msg.latitude = lat
-        msg.longitude = lon
-        msg.altitude = 0.0
+        msg.latitude = leader.lat
+        msg.longitude = leader.lon
+        # A leader that sent no depth is a surface vehicle (or has no depth sensor): 0.
+        msg.altitude = altitude_from_depth(leader.depth)
         self._publishers_for(modem_id)[0].publish(msg)
 
     def handle_line(self, line: str) -> None:

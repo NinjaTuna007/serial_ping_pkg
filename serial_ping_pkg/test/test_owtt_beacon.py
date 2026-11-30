@@ -19,7 +19,7 @@ from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
     sanitize,
     telemetry_fields,
 )
-from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, unpack
+from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, pack_pose, unpack
 
 _ensure_dccl()
 from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
@@ -109,6 +109,17 @@ def test_telemetry_fields_add_position_only_while_seeding() -> None:
     assert telemetry_fields(['bt'], 2, 2) == ['bt']
     assert telemetry_fields(['bt'], 0, 0) == ['bt']
     assert telemetry_fields(['position', 'bt'], 0, 3) == ['position', 'bt']
+
+
+@pytest.mark.parametrize('depth, on_wire', [(12.5, 12.5), (-0.3, 0.0), (5000.0, 3000.0), (float('nan'), None)])
+def test_depth_is_clamped_into_its_dccl_field(depth: float, on_wire: float | None) -> None:
+    """Pose and BeaconTelemetry clamp depth to 0..3000 m instead of failing the pack; NaN leaves it out."""
+    pose = unpack(pack_pose(59.0, 18.0, depth=depth))
+    telemetry = decode_telemetry(encode_telemetry(['depth', 'bt'], depth=depth, bt='x'))
+    if on_wire is None:
+        assert not pose.HasField('depth') and 'depth' not in telemetry
+    else:
+        assert pose.depth == pytest.approx(on_wire) and telemetry['depth'] == pytest.approx(on_wire)
 
 
 def test_envelope_unwrap_returns_application():

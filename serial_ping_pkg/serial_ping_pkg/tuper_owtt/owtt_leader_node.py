@@ -28,6 +28,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from smarc_georef_cpp import GeorefUtils
 from smarc_msgs.msg import Topics
+from std_msgs.msg import Float32
 
 from serial_ping_interfaces.msg import Links
 from serial_ping_pkg.common.spin import run_node
@@ -122,6 +123,11 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.get_logger().info(
             f"Modem position from tf frame {self.modem_frame}; "
             f"GPS liveness from {self.subscription.topic_name}")
+        # A vehicle with a depth sensor sends its depth in the Pose, so followers
+        # place it below the surface; a stick has none and the field stays out.
+        self._depth_m: float | None = None
+        depth_sub = self.create_subscription(Float32, Topics.DEPTH_TOPIC, self._depth_callback, 10)
+        self.get_logger().info(f"Depth for the Pose from {depth_sub.topic_name} when it publishes")
 
         self.timer = self.create_timer(self.send_period_s, self.push_gps_to_teensy)
         self.get_logger().info(
@@ -130,6 +136,10 @@ class OwttLeaderNode(WireSafeSerialNode):
             f"payload_ttl_epochs={self.payload_ttl_epochs}.")
 
     # ------------------------------------------------------------------ helpers
+
+    def _depth_callback(self, msg: Float32) -> None:
+        # pack_pose clamps it into the Pose's depth field.
+        self._depth_m = float(msg.data)
 
     def latlon_callback(self, msg: GeoPoint) -> None:
         """Note when the GPS last spoke; the position itself comes from tf."""
@@ -190,7 +200,7 @@ class OwttLeaderNode(WireSafeSerialNode):
             return
         modem_lat, modem_lon = latlon
         try:
-            blob = pack_pose(modem_lat, modem_lon)
+            blob = pack_pose(modem_lat, modem_lon, depth=self._depth_m)
         except Exception as e:
             self.get_logger().error(f"DCCL Pose pack failed: {e}")
             return

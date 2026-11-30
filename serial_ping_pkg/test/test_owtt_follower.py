@@ -35,8 +35,9 @@ def _frame(modem: str, latlon: tuple[float, float]) -> bytes:
 def test_broadcast_publishes_the_leader_and_pairs_the_next_delta() -> None:
     """A pose broadcast gives the position; the delta after it is that leader's range."""
     follower = _follower(RecordingLogger(), auto_calibrate=False)
-    modem, lat, lon = follower.on_broadcast(_frame('007', THERE))
-    assert modem == '007' and (lat, lon) == pytest.approx(THERE, abs=1e-7)
+    modem, position = follower.on_broadcast(_frame('007', THERE))
+    assert modem == '007' and (position.lat, position.lon) == pytest.approx(THERE, abs=1e-7)
+    assert position.depth is None
     assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE) == ('007', pytest.approx(C_MPS))
 
 
