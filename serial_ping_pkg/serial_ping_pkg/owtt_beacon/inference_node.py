@@ -47,6 +47,7 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import altitude_from_depth, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import STICK_ACOUSTIC_SUBSCRIPTION, RangeReport, expand_mqtt_reports
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_NAME
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
@@ -66,7 +67,7 @@ class InferenceNode(Node):
 
         self.config = self._read_inference_config()
         # The beacon being triangulated; '' = any.
-        self.beacon_name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+        self.beacon_name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
 
         # The MQTT thread adds reports, the update timer estimates, and the
         # START/STOP services reset: all three touch the locator and the smooth

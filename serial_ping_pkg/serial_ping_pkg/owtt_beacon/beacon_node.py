@@ -45,6 +45,7 @@ from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME
 from serial_ping_pkg.common.acoustic_command import TELEMETRY_CODES, CommandCode
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 
@@ -67,7 +68,7 @@ class BeaconNode(WireSafeSerialNode):
         # 'transmitter', or 'wire' for a passive, transparent Teensy.
         self.mode = self.declare_parameter('teensy.mode', 'transmitter').get_parameter_value().string_value.lower()
         self.own_modem_id = ti.normalize_modem_id(
-            self.declare_parameter('teensy.own_modem_id', '101', id_desc).value)
+            self.declare_parameter('teensy.own_modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value)
         # '000' = go first; otherwise wait to hear this modem before broadcasting.
         self.listen_for_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.listen_for_modem_id', '000', id_desc).value)
@@ -85,7 +86,7 @@ class BeaconNode(WireSafeSerialNode):
         # Modem ids allowed to command START/STOP. Empty list = accept anyone.
         commander_ids_raw = self.declare_parameter('beacon.commander_modem_ids', [], id_desc).value or []
         self.commander_modem_ids = {ti.normalize_modem_id(c) for c in commander_ids_raw}
-        self.name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+        self.name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
         # The field pulled from the bt JSON.
         self.bt_json_field = self.declare_parameter('beacon.bt_json_field', 'tip').get_parameter_value().string_value
         # Keep only the action-client name from the bt tip, dropping the trailing

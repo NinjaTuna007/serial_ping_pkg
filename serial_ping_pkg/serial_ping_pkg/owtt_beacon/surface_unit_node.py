@@ -48,7 +48,7 @@ from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document
-from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME, build_agent_tables
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
@@ -62,11 +62,11 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         # The surface unit's own name in MQTT reports (own GPS is smarc/latlon under robot_name).
         self.unit_name = self.declare_parameter('surface_unit.name', 'surface_unit').get_parameter_value().string_value
-        self.beacon_name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+        self.beacon_name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
         # Modem ids tolerate ros2 launch coercion (str '067', int 67): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
         # Only telemetry from this modem is accepted; '' accepts any (single-beacon deployments).
-        beacon_modem_raw = self.declare_parameter('beacon.modem_id', '101', id_desc).value
+        beacon_modem_raw = self.declare_parameter('beacon.modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value
         self.beacon_modem_id = ti.normalize_modem_id(beacon_modem_raw) if beacon_modem_raw not in (None, '') else ''
         self.own_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.own_modem_id', '067', id_desc).value)

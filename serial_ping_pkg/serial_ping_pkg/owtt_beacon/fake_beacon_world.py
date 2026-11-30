@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME
 
 
 @dataclass(frozen=True)
@@ -45,8 +46,8 @@ class FakeBeaconConfig:
     seed_seconds: float = 30.0  # seed position this long after each START, s
     seed_count: int = 0  # ...and for at least this many reports
     bt_text: str = 'move_to'  # bt tip in telemetry
-    beacon_name: str = 'lolo'
-    beacon_modem_id: str = '101'
+    beacon_name: str = DEFAULT_BEACON_NAME
+    beacon_modem_id: str = DEFAULT_BEACON_MODEM_ID
     autostart: bool = False  # broadcast from the start, without a START
     ignore_commands: bool = False  # no command channel: broadcast from the start
 

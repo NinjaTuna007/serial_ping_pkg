@@ -11,7 +11,7 @@ from rclpy.node import Node
 
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import HEARTBEAT_SUBSCRIPTION, STICK_ACOUSTIC_SUBSCRIPTION
-from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME, build_agent_tables
 from serial_ping_pkg.owtt_beacon.contact_relay import DEFAULT_CLUSTER_WINDOW_S, DEFAULT_STALE_S, ContactRelay
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.utils import load_yaml_config
@@ -52,10 +52,10 @@ def main(args: list[str] | None = None) -> None:
 
     rclpy.init(args=args)
     node = Node('owtt_vehicle_relay')
-    beacon_name = node.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+    beacon_name = node.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
     # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
     id_desc = ParameterDescriptor(dynamic_typing=True)
-    beacon_modem = node.declare_parameter('beacon.modem_id', '101', id_desc).value
+    beacon_modem = node.declare_parameter('beacon.modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value
     # The agent table is shared data, not this node's parameters: it stays in the stack's yaml.
     config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
     agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)

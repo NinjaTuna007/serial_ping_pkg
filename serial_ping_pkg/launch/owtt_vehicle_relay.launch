@@ -7,7 +7,7 @@
     <arg name="mqtt_host" default="" description="MQTT broker host; empty = the default broker (mqtt_helper.DEFAULT_BROKER_HOST)"/>
     <arg name="mqtt_port" default="0" description="MQTT broker port; 0 = the default broker's port"/>
     <arg name="beacon_name" default="lolo"/>
-    <arg name="beacon_modem_id" default="007"/>
+    <arg name="beacon_modem_id" default="007" description="LoLo's modem on the sticks, as stick_bringup.sh passes it; the node's own default is the OWTT bench beacon"/>
 
     <node pkg="serial_ping_pkg"
           exec="owtt_vehicle_relay"
