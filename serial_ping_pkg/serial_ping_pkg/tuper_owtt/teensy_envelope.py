@@ -18,7 +18,7 @@ envelope from a heard broadcast so the nodes see only the application (a DCCL
 # nodes unwrap this and ignore the TX stamp unless a caller asks.
 
 
-def _as_bytes(data: bytes | bytearray | memoryview | str) -> bytes:
+def as_bytes(data: bytes | bytearray | memoryview | str) -> bytes:
     """``data`` as bytes; a ``str`` is taken as latin-1, one byte per character."""
     if isinstance(data, (bytes, bytearray, memoryview)):
         return bytes(data)
@@ -49,7 +49,7 @@ def unwrap_timestamp_envelope(data: bytes | str) -> bytes | str:
     The envelope fields (TX second, sequence, timing mode, holdover age) are
     checked for shape but not returned: nothing reads them on the host.
     """
-    raw = _as_bytes(data)
+    raw = as_bytes(data)
     if not raw or raw[0] != ord('T'):
         if isinstance(data, str):
             return data

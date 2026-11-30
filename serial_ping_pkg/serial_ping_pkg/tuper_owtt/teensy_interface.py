@@ -26,7 +26,7 @@ command but the OWTT leader does not use it.
 
 from enum import Enum
 
-from serial_ping_pkg.tuper_owtt.teensy_envelope import _as_bytes, application_as_text, unwrap_timestamp_envelope
+from serial_ping_pkg.tuper_owtt.teensy_envelope import application_as_text, as_bytes, unwrap_timestamp_envelope
 
 
 class TeensyMode(str, Enum):
@@ -110,7 +110,7 @@ def build_telemetry_command(payload: bytes | str, prefix: str = "$K") -> bytes |
     newline path, but prefer ``bytes``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    raw = _as_bytes(payload)
+    raw = as_bytes(payload)
     cmd = length_prefixed(prefix, raw)
     if isinstance(payload, str) and application_as_text(raw) is not None:
         return cmd.decode('ascii')
@@ -129,7 +129,7 @@ def build_broadcast_command(data: bytes | str, prefix: str = "$B") -> bytes | st
     binary so the caller can ``write_bytes``; ASCII still returns ``str``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    raw = _as_bytes(data)
+    raw = as_bytes(data)
     cmd = length_prefixed(prefix, raw)
     if isinstance(data, str) and application_as_text(raw) is not None:
         return cmd.decode('ascii')
@@ -191,7 +191,7 @@ def delta_to_range_m(delta_us: float, offset_us: float, sound_velocity_mps: floa
 
 def _pose_from_application(data: str | bytes) -> tuple[float, float]:
     """Decode a DCCL ``Pose`` from application bytes. Raises ``ValueError`` saying why it is not one."""
-    raw = _as_bytes(data)
+    raw = as_bytes(data)
     if len(raw) < 2:
         raise ValueError('short application')
     try:
