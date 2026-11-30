@@ -1,6 +1,6 @@
 """Shared full-stack pty harness for the serial_ping_pkg node tests.
 
-The nodes no longer open a serial port -- the ``succorfish_driver`` owns it and
+The nodes do not open the serial port: the ``succorfish_driver`` owns it and
 everyone else talks to it over ROS. So a faithful integration test wires up the
 *whole* path:
 

@@ -82,13 +82,14 @@ class DriverClient:
 
         if on_frame is not None:
             node.create_subscription(
-                SerialFrame, Topics.RX_BYTES_TOPIC, lambda msg: on_frame(bytes(msg.data), msg.stamp), 10,
+                SerialFrame, Topics.RX_BYTES_TOPIC,
+                lambda msg: on_frame(bytes(msg.data), msg.stamp), 10,
                 callback_group=callback_group)
 
         if on_status is not None:
             latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(
-                Bool, Topics.STATUS_TOPIC, lambda m: on_status(m.data), latched,
+                Bool, Topics.STATUS_TOPIC, lambda msg: on_status(msg.data), latched,
                 callback_group=callback_group)
 
         self.cmd_client = node.create_client(

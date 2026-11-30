@@ -4,7 +4,7 @@ Two layers:
 
 * Pure-logic checks of the command builders / parsers in ``teensy_interface``
   (fast, no ROS, no hardware).
-* pty-based *full-stack* integration tests: the nodes no longer open a serial
+* pty-based *full-stack* integration tests: the nodes do not open the serial
   port, so these launch the ``succorfish_driver`` node bound to a pseudo-serial
   port AND the owtt node, and verify the wire-mode-on-exit guarantee and the
   leader's ``#Y,OK`` config gating travel correctly over the driver's ROS interface
