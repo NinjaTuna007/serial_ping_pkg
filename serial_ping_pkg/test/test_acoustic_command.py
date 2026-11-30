@@ -12,20 +12,22 @@ from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     CommandCode,
     CommandFrame,
-    abort_applies,
-    ack_matches,
-    beacon_verb,
-    current_task_uuid,
-    enough_applies,
-    enough_task_applies,
-    enough_task_exec_body,
-    enough_tst_body,
     pack_command,
     parse_command,
     parse_target,
     unpack_command,
 )
+from serial_ping_pkg.common.command_rules import (
+    SeqMemory,
+    abort_applies,
+    ack_matches,
+    beacon_verb,
+    decide_on_frame,
+    enough_applies,
+    enough_task_applies,
+)
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack_pose
+from serial_ping_pkg.common.waraps_signals import current_task_uuid, enough_task_exec_body, enough_tst_body
 
 _ensure_dccl()
 
@@ -36,6 +38,7 @@ from full_stack_harness import (  # noqa: E402
     teensy_responder,
     wait_until,
 )
+from recording_logger import RecordingLogger  # noqa: E402
 
 
 def _frame(modem, payload):
@@ -217,6 +220,51 @@ def test_ack_matches_seq_and_sender():
     assert not ack_matches(ok, envelope_id=7, seq=4, own_id=67, expect_sender=7)
     assert not ack_matches(ok, envelope_id=7, seq=3, own_id=67, expect_sender=5)
     assert not ack_matches(ok, envelope_id=9, seq=3, own_id=67, expect_sender=7)
+
+
+def _decide(cmd: CommandFrame, seqs: SeqMemory, log: RecordingLogger, **overrides: object) -> bool | None:
+    """decide_on_frame for modem 005 that lets 007 and 009 command it and 009 switch telemetry."""
+    rules: dict[str, object] = {'handle_telemetry': True, 'allowed_senders': [7, 9], 'telemetry_senders': [9]}
+    rules.update(overrides)
+    return decide_on_frame(cmd, 5, seqs=seqs, logger=log, **rules)
+
+
+def test_decide_on_frame_acts_once_per_seq_and_acks_repeats() -> None:
+    """True the first time, False for the same (sender, seq), True again for a new seq."""
+    seqs, log = SeqMemory(), RecordingLogger()
+    abort = CommandFrame(CommandCode.ABORT, dest=5, sender=7, seq=40)
+    assert _decide(abort, seqs, log) is True
+    assert _decide(abort, seqs, log) is False
+    assert _decide(replace(abort, seq=41), seqs, log) is True
+    assert log.lines == []
+
+
+def test_decide_on_frame_ignores_frames_not_for_this_modem() -> None:
+    """Other dest, a non-zero confirm, an OK, our own panic: None, and the seq is not burnt."""
+    seqs, log = SeqMemory(), RecordingLogger()
+    abort = CommandFrame(CommandCode.ABORT, dest=6, sender=7, seq=40)
+    assert _decide(abort, seqs, log) is None
+    assert _decide(replace(abort, dest=5, confirm=1), seqs, log) is None
+    assert _decide(CommandFrame(CommandCode.OK, dest=5, sender=7, seq=40), seqs, log) is None
+    assert _decide(CommandFrame(CommandCode.ABORT_ALL, dest=5, sender=5, seq=40, confirm=CONFIRM_ALL),
+                   seqs, log) is None
+    assert decide_on_frame(replace(abort, dest=5), None, handle_telemetry=True, allowed_senders=[],
+                           telemetry_senders=[], seqs=seqs, logger=log) is None
+    assert _decide(replace(abort, dest=5), seqs, log) is True
+
+
+def test_decide_on_frame_checks_the_sender_against_the_right_list() -> None:
+    """Commands use allowed_senders, telemetry its own list; a refusal is logged."""
+    seqs, log = SeqMemory(), RecordingLogger()
+    assert _decide(CommandFrame(CommandCode.ENOUGH, dest=5, sender=11, seq=1), seqs, log) is None
+    assert log.messages() == ['Ignoring ENOUGH from 011 (not allowed).']
+    stop = CommandFrame(CommandCode.STOP_TELEMETRY, dest=5, sender=7, seq=2)
+    assert _decide(stop, seqs, log) is None
+    assert log.said('info', 'Ignoring STOP_TELEMETRY from 007 (not allowed).')
+    assert _decide(replace(stop, sender=9), seqs, log) is True
+    assert _decide(replace(stop, sender=9, seq=3), seqs, log, handle_telemetry=False) is None
+    assert _decide(CommandFrame(CommandCode.ENOUGH_TASK, dest=5, sender=11, seq=4), seqs, log,
+                   allowed_senders=[]) is True
 
 
 _skip = pytest.mark.skipif(

@@ -46,24 +46,16 @@ from serial_ping_pkg.common.acoustic_command import (
     REQUEST_CODES,
     CommandCode,
     CommandFrame,
-    SeqMemory,
-    abort_applies,
-    ack_matches,
-    beacon_verb,
-    current_task_uuid,
-    enough_applies,
-    enough_task_applies,
-    enough_task_exec_body,
-    enough_tst_body,
     modem_int,
     pack_command,
     parse_command,
     parse_target,
-    sender_allowed,
     unpack_command,
 )
+from serial_ping_pkg.common.command_rules import SeqMemory, ack_matches, decide_on_frame
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.common.node_clock import wait_on_node_clock
+from serial_ping_pkg.common.waraps_signals import current_task_uuid, enough_task_exec_body, enough_tst_body
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 
@@ -188,41 +180,18 @@ class AcousticCmdNode(Node):
             return
         self._accept_from_air(cmd)
 
-    def _applies(self, cmd):
-        """Is this frame addressed to this modem, with the right confirm?"""
-        code = cmd.code
-        if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
-            return abort_applies(cmd, self._own)
-        if code is CommandCode.ENOUGH:
-            return enough_applies(cmd, self._own)
-        if code is CommandCode.ENOUGH_TASK:
-            return enough_task_applies(cmd, self._own)
-        if code in _TELEMETRY_CODES:
-            return (self._handle_telemetry
-                    and beacon_verb(cmd, self._own, cmd.sender) is not None)
-        return False
-
     def _accept_from_air(self, cmd):
-        """Gate a received command, act on it once, and ack it.
+        """Act on a received command the first time (sender, seq) is heard, and ack it every time.
 
-        A repeated (sender, seq) is a modem duplicate of a command already
-        acted on: it is acked again, because the first OK may have been lost,
-        but not acted on twice. ABORT_ALL is a shout and is never acked.
+        Acking a repeat again is on purpose: the first OK may have been lost.
+        ABORT_ALL is a shout and is never acked.
         """
-        if self._own is None or not self._applies(cmd):
-            return
-        telemetry = cmd.code in _TELEMETRY_CODES
-        allow = self._telemetry_allow if telemetry else self._allow
-        if not sender_allowed(cmd.sender, allow):
-            self.get_logger().info(
-                f"Ignoring {cmd.code.name} "
-                f"from {cmd.sender:03d} (not allowed).",
-                throttle_duration_sec=5.0)
-            return
         with self._lock:
-            fresh = not self._seqs.already_acted(cmd.sender, cmd.seq)
-            if fresh:
-                self._seqs.remember(cmd.sender, cmd.seq)
+            fresh = decide_on_frame(
+                cmd, self._own, handle_telemetry=self._handle_telemetry, allowed_senders=self._allow,
+                telemetry_senders=self._telemetry_allow, seqs=self._seqs, logger=self.get_logger())
+        if fresh is None:
+            return
         if fresh:
             self._act(cmd)
         if cmd.code is CommandCode.ABORT_ALL:

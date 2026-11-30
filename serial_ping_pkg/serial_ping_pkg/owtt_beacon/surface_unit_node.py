@@ -36,7 +36,8 @@ from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
-from serial_ping_pkg.common.acoustic_command import is_beacon_ok, pack_command, unpack_command
+from serial_ping_pkg.common.acoustic_command import pack_command, unpack_command
+from serial_ping_pkg.common.command_rules import is_beacon_ok
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.common.spin import run_node
