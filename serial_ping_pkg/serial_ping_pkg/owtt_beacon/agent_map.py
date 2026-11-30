@@ -134,7 +134,7 @@ def resolve_acoustic_goal(
         return ''
     if not isinstance(goal, dict):
         raise ValueError('goal must be a JSON object')
-    target = goal.get('target', goal.get('target_modem'))
+    target = goal.get('target')
     if target in (None, ''):
         raise ValueError('target agent is required')
 

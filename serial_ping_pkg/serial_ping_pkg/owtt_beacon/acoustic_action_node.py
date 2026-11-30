@@ -16,9 +16,14 @@ not answer in time.
 import threading
 import time
 
+import rclpy
+from rcl_interfaces.msg import ParameterDescriptor
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.client import Client
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.task import Future
+from smarc_action_base.gentler_action_server import GentlerActionServer
 from smarc_msgs.msg import Topics
 from std_msgs.msg import Int8
 
@@ -169,18 +174,6 @@ class AcousticVerb:
 
 
 def main(args: list[str] | None = None) -> None:
-    import rclpy
-    from rcl_interfaces.msg import ParameterDescriptor
-    from rclpy.callback_groups import ReentrantCallbackGroup
-    from rclpy.executors import MultiThreadedExecutor
-
-    try:
-        from smarc_action_base.gentler_action_server import GentlerActionServer
-    except ImportError as exc:
-        raise SystemExit(
-            'acoustic_action_node needs smarc_action_base (GentlerActionServer) '
-            f'from the smarc2 workspace: {exc}') from exc
-
     rclpy.init(args=args)
     node = Node('acoustic_action_node')
     beacon_name = node.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
@@ -206,6 +199,7 @@ def main(args: list[str] | None = None) -> None:
 
     node.create_timer(_HEALTH_PERIOD_S, _pulse_health)
     _pulse_health()
+    # The list holds the action servers for as long as the node spins.
     verbs = [
         AcousticVerb(
             node,
@@ -218,10 +212,9 @@ def main(args: list[str] | None = None) -> None:
         )
         for command in REQUEST_CODES
     ]
-    del verbs
     names = ', '.join(agent.name for agent in agents_by_name.values()) or 'none'
     node.get_logger().info(
-        f'Acoustic actions up for {names}. Health on {health_pub.topic_name}. '
+        f'{len(verbs)} acoustic actions up for {names}. Health on {health_pub.topic_name}. '
         f'Service {PackageTopics.ACOUSTIC_COMMAND_SERVICE}.')
 
     executor = MultiThreadedExecutor()

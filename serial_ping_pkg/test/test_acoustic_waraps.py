@@ -49,7 +49,9 @@ def test_goal_takes_a_modem_id_and_refuses_a_missing_target() -> None:
     """A modem id resolves as itself unless its agent refuses the command; no target is an error."""
     agents = {'lolo': Agent('lolo', '007', commands=[CommandCode.ABORT])}
     assert resolve_acoustic_goal(CommandCode.ABORT, {'target': 7}, agents) == '007'
-    assert resolve_acoustic_goal(CommandCode.ENOUGH, {'target_modem': '012'}, agents) == '012'
+    assert resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '012'}, agents) == '012'
+    with pytest.raises(ValueError, match='target agent is required'):
+        resolve_acoustic_goal(CommandCode.ABORT, {'target_modem': '007'}, agents)
     with pytest.raises(ValueError, match='lolo does not accept enough'):
         resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '007'}, agents)
     with pytest.raises(ValueError, match='target agent is required'):
