@@ -445,6 +445,17 @@ def test_mirror_is_not_taken_when_a_receiver_drops() -> None:
         assert geodesic_m(*fix.latlon, *beacon) < 5.0, f'epoch {epoch}: {geodesic_m(*fix.latlon, *beacon):.0f} m off'
 
 
+def test_fix_carries_the_beacon_depth_it_used() -> None:
+    """depth_m is the newest telemetry depth, else assumed_depth_m: what the altitude is published from."""
+    beacon = _at(60.0, 40.0)
+    for telemetry, assumed, depth in (({'depth': 12.5}, 0.0, 12.5), ({}, 4.0, 4.0), ({}, 0.0, 0.0)):
+        locator = _locator(RecordingLogger(), assumed_depth_m=assumed)
+        for unit, unit_at in (('a', _at(0.0, 0.0)), ('b', _at(200.0, 0.0))):
+            slant = math.hypot(geodesic_m(*unit_at, *beacon), depth)
+            locator.add_report(_report(unit, unit_at, slant, 100.0, telemetry), 100.1)
+        assert locator.estimate(now=100.5).depth_m == depth
+
+
 def test_measurement_time_trusts_the_stamp_only_within_the_skew() -> None:
     """The unit's stamp is the measurement time unless it is too far from arrival or turned off."""
     locator = _locator(RecordingLogger())

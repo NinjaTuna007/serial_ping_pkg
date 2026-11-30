@@ -93,6 +93,7 @@ class BeaconFix:
     velocity: tuple[float, float]        # m/s east, north; (0, 0) when not modelled
     epoch: float                         # s, when the newest range in it was measured
     used: list[RangeReport]              # the reports it was made from
+    depth_m: float                       # beacon depth (+down) the slant ranges were flattened with
 
 
 class BeaconLocator:
@@ -220,7 +221,14 @@ class BeaconLocator:
         # continues from the right place.
         if self.config.single_receiver:
             self.ekf.snap_to(primary, epoch)
-        return BeaconFix(latlon=primary, mirror=mirror, velocity=velocity, epoch=epoch, used=fresh)
+        return BeaconFix(
+            latlon=primary,
+            mirror=mirror,
+            velocity=velocity,
+            epoch=epoch,
+            used=fresh,
+            depth_m=self._beacon_depth(fresh),
+        )
 
     def _located(self, now: float) -> list[_HeardReport]:
         # In arrival order: the receiver pair and candidate order follow it.
@@ -261,7 +269,14 @@ class BeaconLocator:
         lat, lon, v_east, v_north = self.ekf.step(
             (float(report.unit_lat), float(report.unit_lon)), rng, now)
         self._prev_estimate = (lat, lon)
-        return BeaconFix(latlon=(lat, lon), mirror=None, velocity=(v_east, v_north), epoch=now, used=[report])
+        return BeaconFix(
+            latlon=(lat, lon),
+            mirror=None,
+            velocity=(v_east, v_north),
+            epoch=now,
+            used=[report],
+            depth_m=self._beacon_depth([report]),
+        )
 
     def _single_start_position(self, report: _HeardReport) -> tuple[float, float] | None:
         # The configured start, else the beacon's reported GPS (a seed

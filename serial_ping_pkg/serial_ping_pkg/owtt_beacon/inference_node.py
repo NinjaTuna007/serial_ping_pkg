@@ -44,11 +44,11 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
-from serial_ping_pkg.common.geo import offset_latlon
+from serial_ping_pkg.common.geo import altitude_from_depth, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
-from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator, InferenceConfig
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandAck, BeaconCommandRequest
@@ -102,11 +102,11 @@ class InferenceNode(Node):
         # NavSatFix publishers for each surface receiver's own GPS, created lazily.
         self._receiver_pubs: dict[str, Publisher] = {}      # unit_name -> publisher
 
-        # Smooth-output dead-reckoning target: (lat, lon, vE, vN, t). The fast
-        # publish timer glides this forward along the velocity between range
-        # updates, so the estimate moves continuously instead of jumping. Stored
-        # as one tuple so the timer thread reads it atomically (no torn reads).
-        self._smooth: tuple[float, float, float, float, float] | None = None
+        # Smooth-output dead-reckoning target: the last fix. The fast publish
+        # timer glides it forward along its velocity between range updates, so
+        # the estimate moves continuously instead of jumping. One reference, so
+        # the timer thread reads a whole fix (no torn reads).
+        self._smooth: BeaconFix | None = None
 
         self.fix_pub = self.create_publisher(
             NavSatFix, PackageTopics.OWTT_BEACON_ESTIMATE_TOPIC.format(beacon=self.beacon_name), 10)
@@ -327,7 +327,7 @@ class InferenceNode(Node):
                 return
             # The smooth publisher streams the primary estimate, gliding it
             # along the velocity; the mirror is published here at the update rate.
-            self._smooth = (*fix.latlon, *fix.velocity, fix.epoch)
+            self._smooth = fix
 
         lat, lon = fix.latlon
         units = ', '.join(f"{r.surface_unit}={r.range_m:.1f}m" for r in fix.used)
@@ -339,7 +339,7 @@ class InferenceNode(Node):
         mirror = fix.mirror if self.config.publish_both else None
         if mirror is not None:
             mlat, mlon = mirror
-            self._publish_fix(self.fix_alt_pub, mlat, mlon)
+            self._publish_fix(self.fix_alt_pub, mlat, mlon, altitude_m=altitude_from_depth(fix.depth_m))
             self.get_logger().info(
                 f"Beacon '{self.beacon_name}' estimate: lat={lat:.7f}, lon={lon:.7f} "
                 f"| mirror: lat={mlat:.7f}, lon={mlon:.7f} (2-receiver ambiguity) "
@@ -361,7 +361,9 @@ class InferenceNode(Node):
         sm = self._smooth
         if sm is None:
             return
-        lat0, lon0, vE, vN, t = sm
+        lat0, lon0 = sm.latlon
+        vE, vN = sm.velocity
+        t = sm.epoch
         dt = node_seconds(self) - t
         if dt < 0.0 or dt > self.config.freshness_window_s:
             if dt > self.config.freshness_window_s:
@@ -372,7 +374,7 @@ class InferenceNode(Node):
             scale = self.config.max_speed_mps / sp
             vE, vN = vE * scale, vN * scale
         lat, lon = offset_latlon(lat0, lon0, vE * dt, vN * dt)
-        self._publish_fix(self.fix_pub, lat, lon)
+        self._publish_fix(self.fix_pub, lat, lon, altitude_m=altitude_from_depth(sm.depth_m))
 
     def _publish_receivers(self, fresh: list[RangeReport]) -> None:
         """Re-publish each surface unit's own GPS as a NavSatFix on
@@ -389,7 +391,8 @@ class InferenceNode(Node):
                 self._receiver_pubs[unit] = pub
                 self.get_logger().info(
                     f"Publishing receiver '{unit}' position on {pub.topic_name}")
-            self._publish_fix(pub, float(r.unit_lat), float(r.unit_lon))
+            # Surface units sit at the surface, and the report carries no GPS altitude: 0.
+            self._publish_fix(pub, float(r.unit_lat), float(r.unit_lon), altitude_m=0.0)
 
     @staticmethod
     def _safe_token(name: str) -> str:
@@ -409,15 +412,18 @@ class InferenceNode(Node):
         self.telemetry_pub.publish(msg)
         pos = telem.get('position')
         if isinstance(pos, dict) and pos.get('lat') is not None and pos.get('lon') is not None:
-            self._publish_fix(self.reported_pub, float(pos['lat']), float(pos['lon']))
+            # The beacon's own GPS fix sits at its telemetry depth.
+            altitude_m = altitude_from_depth(telem.get('depth'))
+            self._publish_fix(self.reported_pub, float(pos['lat']), float(pos['lon']), altitude_m=altitude_m)
 
-    def _publish_fix(self, pub: Publisher, lat: float, lon: float) -> None:
+    def _publish_fix(self, pub: Publisher, lat: float, lon: float, altitude_m: float) -> None:
+        """Publish a NavSatFix at ``altitude_m`` (geo.altitude_from_depth's convention)."""
         msg = NavSatFix()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.config.frame_id
         msg.latitude = float(lat)
         msg.longitude = float(lon)
-        msg.altitude = 0.0
+        msg.altitude = float(altitude_m)
         pub.publish(msg)
 
     def destroy_node(self) -> None:
