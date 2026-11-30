@@ -18,6 +18,7 @@ from serial_ping_pkg.common.acoustic_command import (
     unpack_command,
 )
 from serial_ping_pkg.common.command_rules import (
+    FrameDecision,
     SeqMemory,
     abort_applies,
     ack_matches,
@@ -222,7 +223,7 @@ def test_ack_matches_seq_and_sender():
     assert not ack_matches(ok, envelope_id=9, seq=3, own_id=67, expect_sender=7)
 
 
-def _decide(cmd: CommandFrame, seqs: SeqMemory, log: RecordingLogger, **overrides: object) -> bool | None:
+def _decide(cmd: CommandFrame, seqs: SeqMemory, log: RecordingLogger, **overrides: object) -> FrameDecision | None:
     """decide_on_frame for modem 005 that lets 007 and 009 command it and 009 switch telemetry."""
     rules: dict[str, object] = {'handle_telemetry': True, 'allowed_senders': [7, 9], 'telemetry_senders': [9]}
     rules.update(overrides)
@@ -230,12 +231,12 @@ def _decide(cmd: CommandFrame, seqs: SeqMemory, log: RecordingLogger, **override
 
 
 def test_decide_on_frame_acts_once_per_seq_and_acks_repeats() -> None:
-    """True the first time, False for the same (sender, seq), True again for a new seq."""
+    """Act the first time, not for the same (sender, seq), again for a new seq; ack every time."""
     seqs, log = SeqMemory(), RecordingLogger()
     abort = CommandFrame(CommandCode.ABORT, dest=5, sender=7, seq=40)
-    assert _decide(abort, seqs, log) is True
-    assert _decide(abort, seqs, log) is False
-    assert _decide(replace(abort, seq=41), seqs, log) is True
+    assert _decide(abort, seqs, log) == FrameDecision(act=True, ack=True)
+    assert _decide(abort, seqs, log) == FrameDecision(act=False, ack=True)
+    assert _decide(replace(abort, seq=41), seqs, log) == FrameDecision(act=True, ack=True)
     assert log.lines == []
 
 
@@ -250,7 +251,15 @@ def test_decide_on_frame_ignores_frames_not_for_this_modem() -> None:
                    seqs, log) is None
     assert decide_on_frame(replace(abort, dest=5), None, handle_telemetry=True, allowed_senders=[],
                            telemetry_senders=[], seqs=seqs, logger=log) is None
-    assert _decide(replace(abort, dest=5), seqs, log) is True
+    assert _decide(replace(abort, dest=5), seqs, log) == FrameDecision(act=True, ack=True)
+
+
+def test_decide_on_frame_never_acks_a_panic_shout() -> None:
+    """ABORT_ALL from someone else is acted on once and never acked, a repeat neither."""
+    seqs, log = SeqMemory(), RecordingLogger()
+    shout = CommandFrame(CommandCode.ABORT_ALL, dest=7, sender=7, seq=12, confirm=CONFIRM_ALL)
+    assert _decide(shout, seqs, log) == FrameDecision(act=True, ack=False)
+    assert _decide(shout, seqs, log) == FrameDecision(act=False, ack=False)
 
 
 def test_decide_on_frame_checks_the_sender_against_the_right_list() -> None:
@@ -261,10 +270,10 @@ def test_decide_on_frame_checks_the_sender_against_the_right_list() -> None:
     stop = CommandFrame(CommandCode.STOP_TELEMETRY, dest=5, sender=7, seq=2)
     assert _decide(stop, seqs, log) is None
     assert log.said('info', 'Ignoring STOP_TELEMETRY from 007 (not allowed).')
-    assert _decide(replace(stop, sender=9), seqs, log) is True
+    assert _decide(replace(stop, sender=9), seqs, log) == FrameDecision(act=True, ack=True)
     assert _decide(replace(stop, sender=9, seq=3), seqs, log, handle_telemetry=False) is None
     assert _decide(CommandFrame(CommandCode.ENOUGH_TASK, dest=5, sender=11, seq=4), seqs, log,
-                   allowed_senders=[]) is True
+                   allowed_senders=[]) == FrameDecision(act=True, ack=True)
 
 
 _skip = pytest.mark.skipif(

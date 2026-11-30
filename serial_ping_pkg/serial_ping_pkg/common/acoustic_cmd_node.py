@@ -188,20 +188,16 @@ class AcousticCmdNode(Node):
         self._accept_from_air(cmd)
 
     def _accept_from_air(self, cmd: CommandFrame) -> None:
-        """Act on a received command the first time (sender, seq) is heard, and ack it every time.
-
-        Acking a repeat again is on purpose: the first OK may have been lost.
-        ABORT_ALL is a shout and is never acked.
-        """
+        """Act on a received command and ack it, as decide_on_frame says."""
         with self._lock:
-            fresh = decide_on_frame(
+            decision = decide_on_frame(
                 cmd, self._own, handle_telemetry=self._handle_telemetry, allowed_senders=self._allow,
                 telemetry_senders=self._telemetry_allow, seqs=self._seqs, logger=self.get_logger())
-        if fresh is None:
+        if decision is None:
             return
-        if fresh:
+        if decision.act:
             self._act(cmd)
-        if cmd.code is CommandCode.ABORT_ALL:
+        if not decision.ack:
             return
         try:
             self._send_ok(cmd)

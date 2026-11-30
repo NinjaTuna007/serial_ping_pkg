@@ -7,9 +7,18 @@ surface unit (``is_beacon_ok``) and the tests.
 """
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from serial_ping_pkg.common.acoustic_command import CONFIRM_ALL, CommandCode, CommandFrame, modem_int
 from serial_ping_pkg.common.node_logger import NodeLogger
+
+
+@dataclass(frozen=True)
+class FrameDecision:
+    """What a receiver does with a heard command that is addressed to it."""
+
+    act: bool   # first time this (sender, seq) is heard: do what it asks
+    ack: bool   # answer with an OK; also for a repeat, as the first OK may have been lost
 
 
 def sender_allowed(sender: int, allow: Iterable[int | str]) -> bool:
@@ -138,16 +147,16 @@ def decide_on_frame(
     telemetry_senders: list[int],
     seqs: SeqMemory,
     logger: NodeLogger,
-) -> bool | None:
-    """Whether to act on a heard command: True the first time, False for a repeat, None if it is not ours.
+) -> FrameDecision | None:
+    """What to do with a heard command, or None when it is not ours.
 
     ``cmd`` is a request (not an OK) whose payload sender already matched the
     modem that transmitted it. None: not addressed to this modem with the right
     confirm, a telemetry command where ``handle_telemetry`` is off, or a sender
-    not on its allow-list (logged). Nothing is done and nothing is acked.
-    True: act; the (sender, seq) is remembered in ``seqs``. False: a modem
-    duplicate of one already acted on; do not act again, but ack again, since
-    the first OK may have been lost. ABORT_ALL is a shout and is never acked.
+    not on its allow-list (logged); nothing is done and nothing is acked.
+    Otherwise ``act`` is True the first time the (sender, seq) is heard, which
+    is then remembered in ``seqs``; a modem duplicate is not acted on again.
+    ``ack`` is True for every command but ABORT_ALL, a shout that is never acked.
     Not thread-safe: callers serialise access to ``seqs``.
     """
     if own_id is None:
@@ -172,4 +181,4 @@ def decide_on_frame(
     fresh = not seqs.already_acted(cmd.sender, cmd.seq)
     if fresh:
         seqs.remember(cmd.sender, cmd.seq)
-    return fresh
+    return FrameDecision(act=fresh, ack=code is not CommandCode.ABORT_ALL)
