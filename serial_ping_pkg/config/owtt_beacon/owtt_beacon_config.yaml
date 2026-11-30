@@ -10,7 +10,8 @@
 #   * An INFERENCE node (e.g. laptop) subscribes to those reports over MQTT and
 #     triangulates the beacon, publishing a NavSatFix for visualisation.
 #
-# Every value here is a default; all are overridable as launch arguments.
+# The inference node's parameters have their defaults in code (InferenceConfig);
+# the sections below are still read by the nodes that have not moved yet.
 #
 # The physical serial link (port/baud) now lives with the succorfish_driver node
 # (use its "teensy" profile: /dev/ttyACM0 @ 115200), which owns the port.
@@ -87,32 +88,3 @@ mqtt:
 # A further vehicle is another block: modem_id, domain, and the commands
 # that stick is allowed to send it.
 agents: {}
-
-# Inference node (triangulation / multilateration).
-inference:
-  update_period_s: 1.0
-  publish_period_s: 0.1         # re-publish (dead-reckon) the estimate this often -> smooth motion
-  freshness_window_s: 10.0      # ignore surface-unit reports older than this
-  min_units: 2                  # min fresh receivers needed; uses ALL available (scales to N)
-  frame_id: "map"
-  first_fix_prefer: "north"     # which of the 2 circle solutions before a prior: north|south|east|west
-  publish_both: true            # with 2 receivers, also publish the mirror fix on .../estimate_alt
-  assumed_depth_m: 0.0          # beacon depth used if telemetry has none (slant->horizontal range)
-  motion_model: true            # 2-hypothesis constant-velocity tracker: rejects the mirror over time
-  max_speed_mps: 2.0            # XUUV top speed; caps per-update displacement
-  use_reported_position: true   # lock the branch with the beacon's own GPS when telemetry carries it
-  # Single-receiver range-only EKF: when only ONE unit reports, track the beacon
-  # from a known initial position + constant-velocity vehicle model + range.
-  single_receiver: true         # fall back to range-only tracking with one receiver
-  initial_lat: 0.0              # known start lat (0 = use beacon's reported GPS, else last fix)
-  initial_lon: 0.0              # known start lon
-  range_std_m: 2.0              # range measurement std-dev (EKF R)
-  single_init_pos_std_m: 50.0   # initial position uncertainty (EKF P0)
-  single_init_vel_std_mps: 1.0  # initial velocity uncertainty (EKF P0)
-  process_accel_std_mps2: 0.3   # CV process noise: accel std-dev (EKF Q)
-  # Timing: use the surface unit's local measurement 'stamp' (not MQTT arrival)
-  # as the epoch, so delayed/jittery MQTT delivery is timed correctly.
-  use_report_stamp: true        # trust the report 'stamp' as the measurement time
-  max_clock_skew_s: 30.0        # if |arrival-stamp| exceeds this, clock is unsynced -> use arrival
-  command_timeout_s: 10.0       # /start /stop service: give up if no beacon OK within this
-  command_repeat_s: 1.5         # re-publish the MQTT command this often until acked

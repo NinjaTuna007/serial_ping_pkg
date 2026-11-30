@@ -187,8 +187,9 @@ The ROS names in this package are constants in
 ## MQTT
 
 Reports are JSON strings, mirroring the smarc2 `str_json_mqtt_bridge`
-convention. Default broker is the smarc/WARA-PS broker `**20.240.40.232:1884`**
-(use `localhost:1889` for a local mosquitto). Topics live under the `**tuper`**
+convention. Without `mqtt_host`/`mqtt_port` the nodes use the smarc / WARA-PS
+broker, `20.240.40.232:1884`; pass them to use another one, for example
+`mqtt_host:=localhost mqtt_port:=1889` for a local mosquitto. Topics live under the `**tuper`**
 context in an `**owtt_beacon`** subcontext:
 
 ```
@@ -266,18 +267,16 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
 # Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_0 unit_name:=floatsam_usv_0 own_modem_id:=067 \
-    beacon_name:=lolo beacon_modem_id:=007 commander:=false \
-    mqtt_host:=20.240.40.232 mqtt_port:=1884
+    beacon_name:=lolo beacon_modem_id:=007 commander:=false
 
 # Surface unit 2 — a listener (commander defaults to false)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_1 unit_name:=floatsam_usv_1 own_modem_id:=069 \
-    beacon_name:=lolo beacon_modem_id:=007 commander:=true \
-    mqtt_host:=20.240.40.232 mqtt_port:=1884
+    beacon_name:=lolo beacon_modem_id:=007 commander:=true
 
 # Inference (laptop) — hosts the /start /stop services
 ros2 launch serial_ping_pkg owtt_inference_node.launch \
-    robot_name:=control_center beacon_name:=lolo mqtt_host:=20.240.40.232 mqtt_port:=1884 command_repeat_s:=4.0
+    robot_name:=control_center beacon_name:=lolo command_repeat_s:=4.0
 
 # From Foxglove (service-call panels) or the laptop. Each waits for the
 # beacon's acoustic OK, relayed by a surface unit.
@@ -369,7 +368,7 @@ encoded payload is trimmed to).
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
 | `beacon_modem_id`                                | `101`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
-| `mqtt_host` / `mqtt_port`                        | empty / `0`                                            | broker; empty / 0 = the default broker, `20.240.40.232:1884` (smarc / WARA-PS) |
+| `mqtt_host` / `mqtt_port`                        | empty / `0`                                            | broker; empty / 0 = the smarc / WARA-PS broker                                |
 | `mqtt_username` / `mqtt_password`                | `/`                                                    | broker auth (optional)                                                        |
 | `mqtt_topic_prefix`                              | `tuper/owtt_beacon`                                    | report topic context/subcontext                                               |
 
@@ -397,14 +396,28 @@ locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
 > Auto-calibration only removes a *constant* bias — it cannot fix `delta_us` that
 > drifts because the two modems aren't sharing a PPS-disciplined epoch.
 
-### `owtt_inference_node.launch` command arguments
+### `owtt_inference_node.launch` arguments
 
 
-| arg                 | default | meaning                                                |
-| ------------------- | ------- | ------------------------------------------------------ |
-| `robot_name`        | (required) | node namespace, `control_center` on the laptop     |
-| `command_timeout_s` | `10.0`  | `start` `stop` give up if no beacon `OK` within this   |
-| `command_repeat_s`  | `1.5`   | re-publish the MQTT command this often until acked     |
+| arg                                 | default             | meaning                                                         |
+| ----------------------------------- | ------------------- | --------------------------------------------------------------- |
+| `robot_name`                        | (required)          | node namespace, `control_center` on the laptop                  |
+| `beacon_name`                       | `lolo`              | beacon being triangulated; empty = any                          |
+| `mqtt_host` / `mqtt_port`           | empty / `0`         | broker; empty / 0 = the smarc / WARA-PS broker                  |
+| `mqtt_username` / `mqtt_password`   | empty               | broker auth (optional)                                          |
+| `mqtt_topic_prefix`                 | `tuper/owtt_beacon` | report and command topic prefix                                 |
+| `first_fix_prefer`                  | `north`             | which of two mirror fixes the first fix takes                   |
+| `assumed_depth_m`                   | `0.0`               | beacon depth when its telemetry carries none                    |
+| `motion_model`                      | `true`              | two-hypothesis tracker that rejects the mirror over time        |
+| `single_receiver`                   | `true`              | track from one receiver with the range-only EKF                 |
+| `initial_lat` / `initial_lon`       | `0.0` / `0.0`       | known start for the range-only EKF; 0, 0 = none                 |
+| `command_timeout_s`                 | `10.0`              | `start` `stop` give up if no beacon `OK` within this            |
+| `command_repeat_s`                  | `1.5`               | re-publish the MQTT command this often until acked              |
+
+The other `inference.*` parameters (periods, freshness window, `min_units`,
+`frame_id`, `publish_both`, `max_speed_mps`, `use_reported_position`, the EKF
+noise terms, `use_report_stamp`, `max_clock_skew_s`) are set with
+`--ros-args -p`; their defaults are in `InferenceConfig` (`beacon_locator.py`).
 
 
 ## Command orchestration (START / STOP)

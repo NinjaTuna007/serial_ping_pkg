@@ -46,7 +46,6 @@ from std_srvs.srv import Trigger
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import altitude_from_depth, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
-from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
@@ -65,33 +64,9 @@ class InferenceNode(Node):
     def __init__(self) -> None:
         super().__init__('owtt_inference_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-        mqtt_cfg = config.get('mqtt', {})
-        inf_cfg = config.get('inference', {})
-        beacon_cfg = config.get('beacon', {})
-
-        self.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
-
-        self.declare_parameter('mqtt.host', mqtt_cfg.get('host', 'localhost'))
-        self.declare_parameter('mqtt.port', mqtt_cfg.get('port', 1884))
-        self.declare_parameter('mqtt.keepalive', mqtt_cfg.get('keepalive', 30))
-        self.declare_parameter('mqtt.username', mqtt_cfg.get('username', ''))
-        self.declare_parameter('mqtt.password', mqtt_cfg.get('password', ''))
-        self.declare_parameter('mqtt.topic_prefix', mqtt_cfg.get('topic_prefix', 'owtt_beacon'))
-        self.declare_parameter(
-            'mqtt.acoustic_topic',
-            mqtt_cfg.get('acoustic_topic', '+/unit/surface/+/+/sensor/acoustic'))
-
-        self.config = self._read_inference_config(inf_cfg)
-
-        self.beacon_name = self.get_parameter('beacon.name').get_parameter_value().string_value
-        self.mqtt_host = self.get_parameter('mqtt.host').get_parameter_value().string_value
-        self.mqtt_port = self.get_parameter('mqtt.port').get_parameter_value().integer_value
-        self.mqtt_keepalive = self.get_parameter('mqtt.keepalive').get_parameter_value().integer_value
-        self.mqtt_username = self.get_parameter('mqtt.username').get_parameter_value().string_value
-        self.mqtt_password = self.get_parameter('mqtt.password').get_parameter_value().string_value
-        self.mqtt_topic_prefix = self.get_parameter('mqtt.topic_prefix').get_parameter_value().string_value
-        self.mqtt_acoustic_topic = self.get_parameter('mqtt.acoustic_topic').get_parameter_value().string_value
+        self.config = self._read_inference_config()
+        # The beacon being triangulated; '' = any.
+        self.beacon_name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
 
         # The MQTT thread adds reports, the update timer estimates, and the
         # START/STOP services reset: all three touch the locator and the smooth
@@ -118,6 +93,9 @@ class InferenceNode(Node):
             String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon=self.beacon_name), 10)
 
         # START/STOP command orchestration state.
+        # Report topics: <prefix>/<beacon>/range/<unit>, commands under <prefix>/<beacon>/cmd.
+        self.mqtt_topic_prefix = self.declare_parameter(
+            'mqtt.topic_prefix', 'tuper/owtt_beacon').get_parameter_value().string_value
         beacon_sel = self.beacon_name if self.beacon_name else '+'
         self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
         self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/cmd_ack"
@@ -133,13 +111,21 @@ class InferenceNode(Node):
         self._acked = threading.Event()
 
         self.sub_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/range/+"
+        # An empty host or port 0 is MqttClient's default broker.
+        mqtt_host = self.declare_parameter('mqtt.host', '').get_parameter_value().string_value
+        mqtt_port = self.declare_parameter('mqtt.port', 0).get_parameter_value().integer_value
+        mqtt_keepalive = self.declare_parameter('mqtt.keepalive', 30).get_parameter_value().integer_value
+        mqtt_username = self.declare_parameter('mqtt.username', '').get_parameter_value().string_value
+        mqtt_password = self.declare_parameter('mqtt.password', '').get_parameter_value().string_value
         self.mqtt = MqttClient(
-            self.mqtt_host, self.mqtt_port, keepalive=self.mqtt_keepalive,
-            username=(self.mqtt_username or None), password=(self.mqtt_password or None),
+            mqtt_host, mqtt_port, keepalive=mqtt_keepalive,
+            username=(mqtt_username or None), password=(mqtt_password or None),
             client_id="owtt_inference", logger=self.get_logger())
         self.mqtt.set_message_handler(self._on_mqtt)
         self.mqtt.add_subscription(self.sub_topic)
-        self.mqtt.add_subscription(self.mqtt_acoustic_topic)
+        # The sticks' acoustic sensor documents carry the same reports.
+        self.mqtt.add_subscription(self.declare_parameter(
+            'mqtt.acoustic_topic', '+/unit/surface/+/+/sensor/acoustic').get_parameter_value().string_value)
         self.mqtt.add_subscription(self.cmd_ack_topic, qos=1)
         self.mqtt.start()
 
@@ -164,38 +150,25 @@ class InferenceNode(Node):
         self.smooth_timer = self.create_timer(
             self.config.publish_period_s, self._publish_smooth, callback_group=self._srv_group)
         self.get_logger().info(
-            f"OWTT inference node up: MQTT {self.mqtt_host}:{self.mqtt_port} "
+            f"OWTT inference node up: MQTT {self.mqtt.host}:{self.mqtt.port} "
             f"sub '{self.sub_topic}', publishing beacon '{self.beacon_name}' estimate. "
             f"Services: {self.resolve_service_name(self.start_srv.srv_name)}, "
             f"{self.resolve_service_name(self.stop_srv.srv_name)}.")
 
-    def _read_inference_config(self, yaml_section: dict) -> InferenceConfig:
-        """Declare every ``inference.*`` parameter and read it back, typed, into one InferenceConfig.
-
-        Each defaults to the yaml value, else InferenceConfig's default.
-        Declaring with the field's type keeps a whole-number yaml value from
-        making a float parameter an integer one.
-        """
+    def _read_inference_config(self) -> InferenceConfig:
+        """Declare every ``inference.*`` parameter, defaulting to InferenceConfig's field, and read it back typed."""
         values = {}
         for field in fields(InferenceConfig):
             default = field.default
             if isinstance(default, FirstFixSide):
-                # Declared as the lowercase word the yaml and launch files use.
+                # Declared as the lowercase word the launch files use.
                 word = self.declare_parameter(
-                    f'inference.{field.name}', yaml_section.get(field.name, default.value)
+                    f'inference.{field.name}', default.value
                 ).get_parameter_value().string_value
                 values[field.name] = FirstFixSide(word.lower())
                 continue
             kind = type(default)
-            given = yaml_section.get(field.name, default)
-            # Only widen a whole-number yaml value for a float field; anything
-            # else of the wrong type should fail in declare_parameter, not be
-            # coerced (bool('false') is True, int(0.5) is 0).
-            if kind is float and isinstance(given, int) and not isinstance(given, bool):
-                given = float(given)
-            value = self.declare_parameter(
-                f'inference.{field.name}', given
-            ).get_parameter_value()
+            value = self.declare_parameter(f'inference.{field.name}', default).get_parameter_value()
             values[field.name] = {
                 float: value.double_value,
                 int: value.integer_value,

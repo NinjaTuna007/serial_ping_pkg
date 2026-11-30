@@ -40,10 +40,10 @@ class _HeardReport(RangeReport):
 class InferenceConfig:
     """The ``inference.*`` parameters of the inference node; field names are the parameter names.
 
-    Renaming a field renames a public ROS parameter: every launch file and yaml
-    that sets it has to change too.
+    Renaming a field renames a public ROS parameter: every launch file that
+    sets it has to change too.
 
-    The defaults are what the node falls back to when the yaml has no value.
+    The defaults are the parameters' defaults.
     The locator reads the estimation fields; the node reads the rest
     (periods, frame, mirror publishing, command timing).
     """
