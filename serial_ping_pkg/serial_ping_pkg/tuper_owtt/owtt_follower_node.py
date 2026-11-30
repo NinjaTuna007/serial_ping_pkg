@@ -28,10 +28,10 @@ is not known is 0, at the surface. ``robot_name`` is a parameter; the launch
 also uses it as the namespace.
 
 ``sound_velocity`` is ``owtt.default_sound_velocity`` (1500 m/s) until a
-``std_msgs/Float64`` arrives on ``smarc/sound_velocity``. Its own depth (+down)
-is the latest ``std_msgs/Float32`` on ``smarc/depth``. The first broadcast
-from a modem opens publishers under this node's namespace (so two followers on
-one computer do not collide)::
+``std_msgs/Float64`` arrives on ``smarc/sound_velocity``. This node's own
+depth (+down) is the latest ``std_msgs/Float32`` on ``smarc/depth``. The
+first broadcast from a modem opens publishers under this node's namespace (so
+two followers on one computer do not collide)::
 
     owtt/m<modem_id>/latlon
     owtt/m<modem_id>/range
@@ -39,6 +39,10 @@ one computer do not collide)::
 e.g. modem ``067`` in namespace ``lolo`` becomes ``/lolo/owtt/m067/range``.
 The ``m`` keeps the token from starting with a digit, which ROS rejects.
 A modem that has not been heard yet has no topics.
+
+The module is past 300 lines because the node's parameters, the Teensy
+setup, the per-modem publishers and the auto-cal tf lookups are all wiring;
+the timing, pairing and offset logic is already pure, in ``owtt_follower``.
 """
 
 

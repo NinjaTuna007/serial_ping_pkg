@@ -1,18 +1,19 @@
 """OWTT beacon inference node (MQTT -> triangulation -> map).
 
 Runs anywhere with MQTT reachability (e.g. a laptop). It subscribes to the
-range reports the surface units publish to MQTT, and from two units' known
-positions + measured ranges it triangulates the beacon's position (two-circle
-intersection) and publishes it as a ``sensor_msgs/NavSatFix`` for visualisation
-(e.g. Foxglove map panel).
+range reports the surface units publish to MQTT, locates the beacon from the
+fresh reports (two or more: multilateration; one: the range-only EKF) and
+publishes it as a ``sensor_msgs/NavSatFix`` for visualisation (e.g. Foxglove
+map panel).
 
 Each MQTT report (JSON, see ``surface_unit_node``) carries the publishing
 unit's lat/lon, its measured range to the beacon, and the decoded beacon
 telemetry. This node ``json.loads`` that MQTT payload; it does **not**
 subscribe to the surface ROS ``…/telemetry`` String. We keep the latest report
-per surface unit and, on a timer, fuse the two freshest into a fix.
+per surface unit and, on a timer, locate the beacon from the fresh ones.
 
-The estimation itself is pure and lives elsewhere: ``beacon_locator``
+The estimation is pure and lives elsewhere, except the smooth timer's glide
+of the last fix (below): ``beacon_locator``
 (BeaconLocator: freshness, slant-to-horizontal with the beacon depth,
 triangulation, reported-position seeding, single-receiver fallback),
 ``multilateration`` (circle and least-squares geometry), ``mirror_tracker``
@@ -20,7 +21,9 @@ triangulation, reported-position seeding, single-receiver fallback),
 ``range_only_ekf`` (RangeOnlyEkf: tracks from one receiver). This node owns
 the parameters, MQTT, the START/STOP services, the publishers and timers, and
 the lock that keeps the MQTT thread, the update timer and the services from
-touching the locator at the same time.
+touching the locator at the same time. The parameters, MQTT, the START/STOP
+wait and the publishers keep the module past 300 lines; moving the glide into
+beacon_locator is the next split.
 
 Receivers: the node also re-publishes each surface unit's own GPS (carried in
 its MQTT report) as a ``NavSatFix`` on ``.../receiver/<unit>`` so the receivers

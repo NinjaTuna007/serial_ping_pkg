@@ -31,6 +31,11 @@ an ``OK`` that cannot come.
 This node does not configure the Teensy and does not return it to WIRE mode.
 The follower or beacon already owns that, and a second ``$Y`` would kick it
 off the air.
+
+The module is past 300 lines because the send and its echo wait, the pending
+ack and the services that wait on it share state across the executor's
+threads, under two locks of this class; the frame rules are already pure, in
+``command_rules`` and ``acoustic_command``.
 """
 
 import json

@@ -35,7 +35,7 @@ _MQTT_CODES = (
 # Acked request ids kept for de-duplication; the oldest goes first. The
 # inference node re-sends a request every ~1.5 s for at most ~10 s, so a
 # duplicate only follows its ack by a few seconds: the newest ids are all that
-# matter. A field day sees tens of START/STOP requests, so 128 covers minutes.
+# matter. A field day sees tens of START/STOP requests, so 128 covers days.
 _ACKED_IDS_KEPT = 128
 
 

@@ -9,6 +9,11 @@ horizontal ranges with the beacon's depth before any geometry.
 Times are seconds on the caller's one clock: ``add_report`` gets the arrival
 time, and the report's own ``stamp`` replaces it when the two agree within
 ``max_clock_skew_s``. Messages go to a ``NodeLogger``.
+
+The module is past 300 lines because BeaconLocator is one class over the
+stored reports, the mirror tracker, the EKF and the last fix, and
+InferenceConfig is its constructor's input; the geometry, the tracker and the
+EKF are their own modules.
 """
 
 import math
