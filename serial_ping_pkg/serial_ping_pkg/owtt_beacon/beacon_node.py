@@ -31,7 +31,6 @@ follows that topic. It does not broadcast until a start arrives, unless
 ``autostart`` is set. The acoustic command node sends the DCCL ``OK``.
 """
 
-from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from smarc_msgs.msg import Topics
@@ -98,10 +97,7 @@ class BeaconNode(WireSafeSerialNode):
 
         # Hold off on $K telemetry until the Teensy reports #Y,OK (mode applied).
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
-        self.connect_driver(
-            on_line=self._on_serial_line,
-            on_frame=self._on_serial_frame,
-            wait_timeout=5.0)
+        self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
 
         # Always leave the Teensy as a tame wire when this process exits.
         self.install_shutdown_guard()
@@ -168,33 +164,11 @@ class BeaconNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
-        del stamp
-        if data.startswith(b'#B') or data.startswith(b'#U'):
-            self.handle_line(data)
-
-    def _on_serial_line(self, line: str | bytes) -> None:
-        """Parse an inbound line: config confirmation + DCCL START/STOP.
-
-        The Teensy forwards every received modem broadcast to the host even in
-        transmitter mode, so the beacon can listen for command broadcasts here.
-        ``#B``/``#U`` are handled on ``on_frame`` so binary payloads are not
-        dropped.
-        """
-        if isinstance(line, (bytes, bytearray)):
-            self.handle_line(bytes(line))
-            return
+    def _on_serial_line(self, line: str) -> None:
+        """The Teensy's config acks; a heard broadcast needs nothing here (acoustic_cmd_node takes commands)."""
         line = line.strip()
-        if not line:
-            return
-        if line.startswith('#B') or line.startswith('#U'):
-            return
-        self.handle_line(line)
-
-    def handle_line(self, line: str | bytes) -> None:
-        """Config acks only; a heard ``#B``/``#U`` needs nothing here (acoustic_cmd_node takes commands)."""
-        if isinstance(line, str) and self.handle_config_line(line):
-            return
+        if line:
+            self.handle_config_line(line)
 
     def _on_telemetry_command(self, msg: String) -> None:
         # acoustic_cmd_node publishes the code's name; anything else is not for this node.
