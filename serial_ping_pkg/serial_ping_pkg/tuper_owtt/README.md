@@ -159,8 +159,9 @@ which leader it belongs to.
 
 ## Parameters
 
-Defaults come from `config/tuper_owtt/tuper_owtt_config.yaml`; everything is overridable as
-a launch argument.
+Each default is in the node. The launch files take the values an operator
+changes in the field as arguments; any other parameter can still be set with
+`--ros-args -p`.
 
 ### Common (Teensy)
 
@@ -188,7 +189,7 @@ a launch argument.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `owtt.delta_prefix` | `#I` | Teensy OWTT delta line prefix |
-| `owtt.offset_us` | `0.0` | constant offset subtracted from the delta (µs) |
+| `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `follower.leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` |
 
@@ -277,7 +278,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
     robot_name:=stick_1 \
     own_modem_id:=007 \
     listen_for_modem_id:=000 \
-    broadcast_interval_s:=1 \
+    broadcast_interval_s:=4 \
     send_period_s:=1.0 \
     mode:=transmitter
 ```
@@ -289,7 +290,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 |-----|---------|-------|
 | `own_modem_id` | `007` | this leader's modem address → `$Y007T…` |
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
-| `broadcast_interval_s` | `1` | broadcast cadence in PPS/holdover epochs (1–4) |
+| `broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
 | `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
 | `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
@@ -298,8 +299,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 
 ```bash
 ros2 launch serial_ping_pkg owtt_follower_node.launch \
-    owtt_delta_prefix:=#I \
-    owtt_offset_us:=0.0 \
+    owtt_offset_us:=79500.0 \
     robot_name:=lolo \
     default_sound_velocity:=1500.0 \
     leader_gps_msg_type:=GeoPoint \
@@ -312,8 +312,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 
 | Arg | Default | Notes |
 |-----|---------|-------|
-| `owtt_delta_prefix` | `#I` | Teensy OWTT delta line prefix |
-| `owtt_offset_us` | `0.0` | constant offset subtracted from the delta (µs) |
+| `owtt_offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
 | `robot_name` | (required) | node and driver namespace, where it reads `smarc/sound_velocity`, and the tf prefix of its `modem_link` for auto-cal |
 | `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` for published leader position |

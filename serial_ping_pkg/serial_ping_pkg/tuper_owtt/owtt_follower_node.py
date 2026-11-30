@@ -52,7 +52,6 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
-from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
@@ -69,72 +68,51 @@ class OwttFollowerNode(WireSafeSerialNode):
     def __init__(self) -> None:
         super().__init__('owtt_follower_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'tuper_owtt/tuper_owtt_config.yaml')
-        owtt_cfg = config.get('owtt', {})
-        follower_cfg = config.get('follower', {})
-        teensy_cfg = config.get('teensy', {})
-
-        # --- OWTT parameters ---
-        self.declare_parameter('owtt.delta_prefix', owtt_cfg.get('delta_prefix', '#I'))
-        self.declare_parameter('owtt.offset_us', owtt_cfg.get('offset_us', 0.0))
-        self.declare_parameter('owtt.default_sound_velocity', owtt_cfg.get('default_sound_velocity', 1500.0))
+        # Modem ids tolerate ros2 launch coercion (str '069', int 69, float 69.0):
+        # dynamically typed, normalised on read.
+        id_desc = ParameterDescriptor(dynamic_typing=True)
+        self.own_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.own_modem_id', '101', id_desc).value)
         # Physical validity gate: acoustic ranges are strictly positive and
         # bounded by modem reach. Anything outside is a timing transient or
-        # an RxS/decode mispair on the Teensy — drop it. Default matches the
+        # an RxS/decode mispair on the Teensy -- drop it. Default matches the
         # firmware's 3 s TOF ceiling at nominal 1500 m/s sound speed.
-        self.declare_parameter('owtt.max_range_m', owtt_cfg.get('max_range_m', 4500.0))
+        max_range_m = self.declare_parameter('owtt.max_range_m', 4500.0).get_parameter_value().double_value
         # Auto-calibrate offset_us per leader modem from modem-modem GPS truth:
-        # offset = delta_us - range / c * 1e6. Locks after min_samples.
-        self.declare_parameter('owtt.auto_calibrate', owtt_cfg.get('auto_calibrate', True))
-        self.declare_parameter('owtt.calib_min_samples', owtt_cfg.get('calib_min_samples', 5))
-
-        # Modem ids must tolerate however ros2 launch coerced the override
-        # (str '069', int 69, or float 69.0). Declare them dynamically typed and
-        # normalise on read; see teensy_interface.normalize_modem_id.
-        id_desc = ParameterDescriptor(dynamic_typing=True)
-
-        # --- Follower parameters ---
-        # robot_name is the tf prefix of this vehicle's links.
-        self.declare_parameter('robot_name', '')
-        self.declare_parameter('follower.leader_gps_msg_type', follower_cfg.get('leader_gps_msg_type', 'GeoPoint'))
-
-        # --- Teensy / mode parameters ---
-        self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '101'), id_desc)
-        self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'receiver'))
+        # offset = delta_us - range / c * 1e6. Locks after calib_min_samples.
+        self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
+        # Per-leader offset (us) until auto-cal locks; the stick fleet's measured value.
+        offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
+        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
+        # Used until a sound velocity sample arrives.
+        self.default_sound_velocity = self.declare_parameter(
+            'owtt.default_sound_velocity', 1500.0).get_parameter_value().double_value
         # Holdover experiment: seconds after arming ($ZIGNOREPPSAFTER=N) before
         # the Teensy stops accepting PPS and free-runs on the OCXO.
         # 0 = never (normal sticks). On start we send =0 (ack) then =N (ack)
         # so a driver restart restarts the countdown from *now*.
-        self.declare_parameter('teensy.ignore_pps_after_s', teensy_cfg.get('ignore_pps_after_s', 0))
+        ignore_pps_after_s = self.declare_parameter('teensy.ignore_pps_after_s', 0).get_parameter_value().integer_value
         self._ignore_pps_retry_timer = None
-
-        self.delta_prefix = self.get_parameter('owtt.delta_prefix').get_parameter_value().string_value
-        self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
-        self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
-        self.leader_gps_msg_type = self.get_parameter('follower.leader_gps_msg_type').get_parameter_value().string_value
-        self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
 
         self.follower = OwttFollower(
             own_modem_id=self.own_modem_id,
-            max_range_m=self.get_parameter('owtt.max_range_m').get_parameter_value().double_value,
+            max_range_m=max_range_m,
             auto_calibrate=self.auto_calibrate,
-            # Per-leader offset: owtt.offset_us until GPS truth has given
-            # calib_min_samples true ranges for that leader's modem.
             offset_calibrator=OffsetCalibrator(
-                configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
-                min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
+                configured_offset_us=offset_us,
+                min_samples=calib_min_samples,
             ),
-            # Falls back to the default until a sound velocity sample arrives.
             sound_velocity=self.default_sound_velocity,
-            ignore_pps_after_s=self.get_parameter('teensy.ignore_pps_after_s').get_parameter_value().integer_value,
+            ignore_pps_after_s=ignore_pps_after_s,
             logger=self.get_logger(),
         )
 
-        # Only auto-cal reads the own modem position, so only auto-cal needs
-        # robot_name. Checked before touching the Teensy so a bad launch fails
-        # without leaving it half-configured.
-        robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
+        # robot_name is the tf prefix of this vehicle's links. Only auto-cal reads
+        # the own modem position, so only auto-cal needs it. Checked before
+        # touching the Teensy so a bad launch fails without leaving it half-configured.
+        robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
+        # 'receiver', or 'wire' for a passive, transparent Teensy.
+        self.mode = self.declare_parameter('teensy.mode', 'receiver').get_parameter_value().string_value.lower()
         uses_tf = self.auto_calibrate and self.mode != 'wire'
         if uses_tf and not robot_name:
             raise ValueError(
@@ -143,6 +121,11 @@ class OwttFollowerNode(WireSafeSerialNode):
                 "robot_name:=<vehicle>, or auto_calibrate:=false.")
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         self.georef: GeorefUtils | None = GeorefUtils(node=self) if uses_tf else None
+        # GeoPoint | NavSatFix for the published leader positions.
+        self.leader_gps_msg_type = self.declare_parameter(
+            'follower.leader_gps_msg_type', 'GeoPoint').get_parameter_value().string_value
+        # The Teensy's one-way travel-time line.
+        self.delta_prefix = self.declare_parameter('owtt.delta_prefix', '#I').get_parameter_value().string_value
 
         # Lines other than config ACKs are ignored until fully initialised
         # (guards against an inbound broadcast racing robots/state setup).

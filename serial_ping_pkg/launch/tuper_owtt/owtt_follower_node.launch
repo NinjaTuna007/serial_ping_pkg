@@ -27,10 +27,8 @@
     </include>
 
     <!-- OWTT range conversion -->
-    <arg name="owtt_delta_prefix" default="#I" description="Teensy OWTT delta line prefix"/>
     <arg name="owtt_offset_us" default="79500.0" description="Fallback offset subtracted from delta (us); overridden per leader once auto-cal locks"/>
     <arg name="auto_calibrate" default="true" description="Learn offset_us per leader from GPS truth (own vs broadcast)"/>
-    <arg name="calib_min_samples" default="5" description="GPS-truth samples before auto-cal locks per leader"/>
     <arg name="default_sound_velocity" default="1500.0" description="Sound speed (m/s) until smarc/sound_velocity publishes one"/>
     <arg name="leader_gps_msg_type" default="GeoPoint" description="GeoPoint | NavSatFix"/>
 
@@ -47,12 +45,10 @@
         <!-- serial_ping_interfaces Topics.SOUND_VELOCITY_TOPIC: this robot's, or the named robot's. -->
         <remap from="smarc/sound_velocity"
                to="$(eval &quot;'smarc/sound_velocity' if '$(var sound_velocity_robot)' == '' else '/$(var sound_velocity_robot)/smarc/sound_velocity'&quot;)"/>
-        <!-- Explicit str: '#I' would otherwise parse as a YAML comment and '001' as int 1. -->
+        <!-- Explicit str: '001' would otherwise parse as int 1. -->
         <param name="robot_name" type="str" value="$(var robot_name)"/>
-        <param name="owtt.delta_prefix" type="str" value="$(var owtt_delta_prefix)"/>
         <param name="owtt.offset_us" value="$(var owtt_offset_us)"/>
         <param name="owtt.auto_calibrate" value="$(var auto_calibrate)"/>
-        <param name="owtt.calib_min_samples" value="$(var calib_min_samples)"/>
         <param name="owtt.default_sound_velocity" value="$(var default_sound_velocity)"/>
         <param name="follower.leader_gps_msg_type" type="str" value="$(var leader_gps_msg_type)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>

@@ -32,7 +32,6 @@ from std_msgs.msg import Float32
 
 from serial_ping_interfaces.msg import Links
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.common.dccl_codec import pack_pose
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
@@ -45,50 +44,34 @@ class OwttLeaderNode(WireSafeSerialNode):
     def __init__(self) -> None:
         super().__init__('owtt_leader_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'tuper_owtt/tuper_owtt_config.yaml')
-        teensy_cfg = config.get('teensy', {})
-        leader_cfg = config.get('leader', {})
-
-        # --- Teensy transmitter parameters ---
-        # Modem ids tolerate ros2 launch coercion (str '069' / int 69 / float 69.0);
-        # declared dynamically typed and normalised on read.
-        id_desc = ParameterDescriptor(dynamic_typing=True)
-        self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '007'), id_desc)
-        self.declare_parameter('teensy.listen_for_modem_id', teensy_cfg.get('listen_for_modem_id', '000'), id_desc)
-        self.declare_parameter('teensy.broadcast_interval_s', teensy_cfg.get('broadcast_interval_s', 4))
-        self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'transmitter'))
-
-        # --- Leader parameters ---
-        # Leaders are vehicle-specific and are NOT named 'lolo' (that's the follower).
-        # robot_name is the tf prefix of this vehicle's links.
-        self.declare_parameter('robot_name', '')
-        self.declare_parameter('leader.send_period_s', leader_cfg.get('send_period_s', 1.0))
-        # Stop pushing $K if the position topic has been silent this long.
-        self.declare_parameter(
-            'leader.max_position_age_s',
-            leader_cfg.get('max_position_age_s', 5.0))
-        # Teensy $ZPAYLOADTTL — expire stored $K after N PPS epochs (0 = never).
-        self.declare_parameter(
-            'teensy.payload_ttl_epochs',
-            teensy_cfg.get('payload_ttl_epochs', 1))
-
-        self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.listen_for_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.listen_for_modem_id').value)
-        self.broadcast_interval_s = self.get_parameter('teensy.broadcast_interval_s').get_parameter_value().integer_value
-        self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
-        self.send_period_s = self.get_parameter('leader.send_period_s').get_parameter_value().double_value
-        self.max_position_age_s = self.get_parameter(
-            'leader.max_position_age_s').get_parameter_value().double_value
-        self.payload_ttl_epochs = int(self.get_parameter(
-            'teensy.payload_ttl_epochs').get_parameter_value().integer_value)
-
-        # Checked before touching the Teensy so a bad launch fails without
-        # leaving it half-configured.
-        robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
+        # robot_name is the tf prefix of this vehicle's links. Checked before
+        # touching the Teensy so a bad launch fails without leaving it half-configured.
+        robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
+        # 'transmitter', or 'wire' for a passive, transparent Teensy.
+        self.mode = self.declare_parameter('teensy.mode', 'transmitter').get_parameter_value().string_value.lower()
         if not robot_name and self.mode != 'wire':
             raise ValueError(
                 "owtt_leader_node: robot_name is empty, so there is no "
                 f"'<robot_name>/{Links.MODEM_LINK}' frame. Launch it with robot_name:=<vehicle>.")
+        # Modem ids tolerate ros2 launch coercion (str '069' / int 69 / float 69.0):
+        # dynamically typed, normalised on read.
+        id_desc = ParameterDescriptor(dynamic_typing=True)
+        self.own_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.own_modem_id', '007', id_desc).value)
+        # '000' = go first; otherwise wait to hear this modem before broadcasting.
+        self.listen_for_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.listen_for_modem_id', '000', id_desc).value)
+        # Broadcast cadence in PPS epochs.
+        self.broadcast_interval_s = self.declare_parameter(
+            'teensy.broadcast_interval_s', 4).get_parameter_value().integer_value
+        # How often the node hands the Teensy a fresh Pose.
+        self.send_period_s = self.declare_parameter('leader.send_period_s', 1.0).get_parameter_value().double_value
+        # Teensy $ZPAYLOADTTL: expire a stored $K after this many PPS epochs (0 = never).
+        self.payload_ttl_epochs = self.declare_parameter(
+            'teensy.payload_ttl_epochs', 1).get_parameter_value().integer_value
+        # Stop pushing $K if the position topic has been silent this long.
+        self.max_position_age_s = self.declare_parameter(
+            'leader.max_position_age_s', 5.0).get_parameter_value().double_value
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         # Only transmitter mode reads tf; wire mode stays passive.
         self.georef: GeorefUtils | None = None
