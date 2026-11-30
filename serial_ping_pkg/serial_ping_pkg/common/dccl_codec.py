@@ -22,6 +22,10 @@ import ctypes
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from google.protobuf.message import Message
 
 # ---------------------------------------------------------------------------
 # libdccl is not on Ubuntu's default PYTHONPATH / ld path. A user-local prefix
@@ -33,11 +37,12 @@ _DCCL4_PREFIX = os.environ.get(
     'DCCL4_PREFIX', os.path.expanduser('~/.local/opt/dccl4'))
 
 
-dccl = None
+# The libdccl module once _ensure_dccl has imported it (no type stubs, hence Any).
+dccl: Any = None
 _PREFIX = Path(_DCCL4_PREFIX)
 
 
-def _ensure_dccl():
+def _ensure_dccl() -> None:
     """Import libdccl on first pack/unpack. ASCII codec never calls this."""
     global dccl
     if dccl is not None:
@@ -77,7 +82,7 @@ ID_POSE = 125
 ID_COMMAND = 126
 
 
-def crc8_atm(data):
+def crc8_atm(data: bytes) -> int:
     """CRC-8-ATM (poly 0x07, init 0x00, no reflect, xorout 0)."""
     crc = _CRC8_INIT
     for byte in data:
@@ -87,7 +92,7 @@ def crc8_atm(data):
     return crc
 
 
-def _proto_path():
+def _proto_path() -> Path:
     here = Path(__file__).resolve()
     # .../serial_ping_pkg/serial_ping_pkg/common/dccl_codec.py -> ament pkg proto/
     src = here.parents[2] / 'proto' / 'dccl_acoustic.proto'
@@ -106,10 +111,11 @@ def _proto_path():
         'dccl_acoustic.proto not found in source tree or share/')
 
 
-_CODEC = None
+# libdccl's Codec has no Python type stubs, hence Any.
+_CODEC: Any = None
 
 
-def _codec():
+def _codec() -> Any:
     global _CODEC
     if _CODEC is not None:
         return _CODEC
@@ -133,7 +139,7 @@ def _codec():
     return _CODEC
 
 
-def pack(msg):
+def pack(msg: Message) -> bytes:
     """Encode a protobuf message and append CRC-8. Returns ``bytes``."""
     encoded = _codec().encode(msg)
     if isinstance(encoded, str):
@@ -143,7 +149,7 @@ def pack(msg):
     return encoded + bytes([crc8_atm(encoded)])
 
 
-def pack_pose(lat, lon, depth=None):
+def pack_pose(lat: float, lon: float, depth: float | None = None) -> bytes:
     """Encode a ``Pose`` (id 125) plus CRC-8. Depth is omitted unless given."""
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
@@ -153,7 +159,7 @@ def pack_pose(lat, lon, depth=None):
     return pack(msg)
 
 
-def unpack(blob):
+def unpack(blob: bytes | bytearray | memoryview) -> Message:
     """Split CRC-8, verify, DCCL-decode. Returns a protobuf message.
 
     Raises ``ValueError`` on a short blob or CRC mismatch.
@@ -168,7 +174,7 @@ def unpack(blob):
     return _codec().decode(body)
 
 
-def message_id(blob):
+def message_id(blob: bytes) -> int | None:
     """DCCL id byte, ignoring a trailing CRC if present."""
     raw = bytes(blob)
     if not raw:

@@ -31,6 +31,7 @@ import threading
 from dataclasses import dataclass
 
 import rclpy
+from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
@@ -68,12 +69,18 @@ class _PendingAck:
     acked_by: int | None = None   # who acked, once someone has
 
 
+# A service call blocks its thread while it waits for the OK, and the frame
+# carrying that OK needs another thread to arrive on.
+_EXECUTOR_THREADS = 4
+
 # The telemetry codes. Their names are what the beacon reads on ACOUSTIC_TELEMETRY.
 _TELEMETRY_CODES = (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY)
 
 
 class AcousticCmdNode(Node):
-    def __init__(self):
+    """Hears acoustic commands for this modem and acts on them; sends them for the service."""
+
+    def __init__(self) -> None:
         super().__init__('acoustic_cmd_node')
         id_desc = ParameterDescriptor(dynamic_typing=True)
         self.declare_parameter('robot_name', '')
@@ -106,7 +113,7 @@ class AcousticCmdNode(Node):
         self._abort_pub = self.create_publisher(Empty, Topics.ABORT_TOPIC, 10)
         self._enough_pub = self.create_publisher(String, Topics.WARA_PS_TST_COMMAND_TOPIC, 10)
         self._exec_pub = self.create_publisher(String, Topics.WARA_PS_EXEC_COMMAND_TOPIC, 10)
-        self._current_task_uuid = None
+        self._current_task_uuid: str | None = None
         self.create_subscription(
             String, Topics.WARA_PS_SENSOR_EXECUTING_TASKS_TOPIC, self._on_executing_tasks, 10)
         self._telemetry_pub = self.create_publisher(
@@ -142,7 +149,7 @@ class AcousticCmdNode(Node):
                 f'Telemetry commands {"on" if self._handle_telemetry else "off"}.')
 
     @staticmethod
-    def _id_list(text):
+    def _id_list(text: str | None) -> list[int]:
         found = []
         cleaned = '' if text is None else str(text).replace('[', '').replace(']', '')
         for piece in cleaned.replace(';', ',').split(','):
@@ -151,20 +158,20 @@ class AcousticCmdNode(Node):
                 found.append(number)
         return found
 
-    def _next_seq(self):
+    def _next_seq(self) -> int:
         with self._lock:
             self._seq = 1 if self._seq >= 65535 else self._seq + 1
             return self._seq
 
-    def _send_blob(self, blob):
+    def _send_blob(self, blob: bytes) -> None:
         self.driver.write_bytes(ti.build_broadcast_command(blob))
 
-    def _send_ok(self, cmd):
+    def _send_ok(self, cmd: CommandFrame) -> None:
         blob = pack_command(CommandFrame(
             CommandCode.OK, dest=cmd.sender, sender=self._own, seq=cmd.seq))
         self._send_blob(blob)
 
-    def _on_frame(self, data, stamp):
+    def _on_frame(self, data: bytes, stamp: Time) -> None:
         del stamp
         parsed = ti.parse_broadcast_payload(data)
         if parsed is None:
@@ -180,7 +187,7 @@ class AcousticCmdNode(Node):
             return
         self._accept_from_air(cmd)
 
-    def _accept_from_air(self, cmd):
+    def _accept_from_air(self, cmd: CommandFrame) -> None:
         """Act on a received command the first time (sender, seq) is heard, and ack it every time.
 
         Acking a repeat again is on purpose: the first OK may have been lost.
@@ -202,7 +209,7 @@ class AcousticCmdNode(Node):
             self.get_logger().error(
                 f"Failed to ack {cmd.code.name}: {exc}")
 
-    def _act(self, cmd):
+    def _act(self, cmd: CommandFrame) -> bool:
         """Do what the command asks on this vehicle. No gate and no ack.
 
         Returns False when there was nothing to do (enough_task with no
@@ -242,12 +249,12 @@ class AcousticCmdNode(Node):
         self.get_logger().info(f"{origin}; published {self._telemetry_pub.topic_name}.")
         return True
 
-    def _on_executing_tasks(self, msg):
+    def _on_executing_tasks(self, msg: String) -> None:
         task_uuid = current_task_uuid(msg.data)
         with self._lock:
             self._current_task_uuid = task_uuid
 
-    def _note_ok(self, cmd):
+    def _note_ok(self, cmd: CommandFrame) -> None:
         with self._lock:
             pending = self._pending
             if pending is None or self._own is None:
@@ -257,12 +264,12 @@ class AcousticCmdNode(Node):
             pending.acked_by = cmd.sender
         self._ack_event.set()
 
-    def _arm(self, seq, expect_sender):
+    def _arm(self, seq: int, expect_sender: int) -> None:
         with self._lock:
             self._pending = _PendingAck(seq=seq, expect=expect_sender)
         self._ack_event.clear()
 
-    def _on_command(self, request, response):
+    def _on_command(self, request: AcousticCommand.Request, response: AcousticCommand.Response) -> AcousticCommand.Response:
         if self._own is None:
             response.success = False
             response.message = 'own_modem_id is not a modem id 001-255'
@@ -282,7 +289,7 @@ class AcousticCmdNode(Node):
             return response
         return self._addressed(code, dest, response)
 
-    def _addressed(self, code, dest, response):
+    def _addressed(self, code: CommandCode, dest: int, response: AcousticCommand.Response) -> AcousticCommand.Response:
         for attempt in range(1, self._max_attempts + 1):
             seq = self._next_seq()
             cmd = CommandFrame(code, dest=dest, sender=self._own, seq=seq)
@@ -312,7 +319,8 @@ class AcousticCmdNode(Node):
             f'no ack from {dest:03d} after {self._max_attempts} attempts')
         return response
 
-    def _apply_locally(self, code, cmd, response):
+    def _apply_locally(self, code: CommandCode, cmd: CommandFrame,
+                       response: AcousticCommand.Response) -> AcousticCommand.Response:
         # The operator is on this box: no sender gate, no seq memory, no ack.
         if code in _TELEMETRY_CODES and not self._handle_telemetry:
             response.success = False
@@ -326,7 +334,7 @@ class AcousticCmdNode(Node):
         response.message = f'{code.name} applied on this modem {self._own:03d}'
         return response
 
-    def _panic(self, response):
+    def _panic(self, response: AcousticCommand.Response) -> AcousticCommand.Response:
         sent = 0
         for shout in range(self._panic_shouts):
             seq = self._next_seq()
@@ -349,10 +357,10 @@ class AcousticCmdNode(Node):
         return response
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node = AcousticCmdNode()
-    executor = MultiThreadedExecutor(num_threads=4)
+    executor = MultiThreadedExecutor(num_threads=_EXECUTOR_THREADS)
     executor.add_node(node)
     try:
         executor.spin()

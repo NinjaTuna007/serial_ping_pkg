@@ -56,6 +56,12 @@ _WORD_ALIASES = {
 
 CONFIRM_ALL = 0xA11
 
+# Field ranges in the DCCL Command (dccl_acoustic.proto): modem ids are one byte,
+# seq and confirm two bytes.
+_MODEM_ID_MAX = 255
+_SEQ_MAX = 0xFFFF
+_CONFIRM_MAX = 0xFFFF
+
 
 @dataclass(frozen=True)
 class CommandFrame:
@@ -72,7 +78,7 @@ class CommandFrame:
     confirm: int = 0
 
 
-def modem_int(value):
+def modem_int(value: int | str | None) -> int | None:
     """Modem address as 1–255, or ``None`` when it is missing, 0, or not an id."""
     if value is None or isinstance(value, bool):
         return None
@@ -80,7 +86,7 @@ def modem_int(value):
     if len(mid) != 3 or not mid.isdigit():
         return None
     number = int(mid)
-    if number < 1 or number > 255:
+    if number < 1 or number > _MODEM_ID_MAX:
         return None
     return number
 
@@ -112,8 +118,8 @@ def pack_command(frame: CommandFrame) -> bytes:
 
     code = CommandCode(frame.code)
     for name, value, limit in (
-            ('dest', frame.dest, 255), ('sender', frame.sender, 255),
-            ('seq', frame.seq, 65535), ('confirm', frame.confirm, 65535)):
+            ('dest', frame.dest, _MODEM_ID_MAX), ('sender', frame.sender, _MODEM_ID_MAX),
+            ('seq', frame.seq, _SEQ_MAX), ('confirm', frame.confirm, _CONFIRM_MAX)):
         if value < 0 or value > limit:
             raise ValueError(f'{name} {value} out of range')
     msg = pb.Command(

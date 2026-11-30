@@ -6,15 +6,17 @@ decision of ``acoustic_cmd_node``; the other rules are shared with the
 surface unit (``is_beacon_ok``) and the tests.
 """
 
+from collections.abc import Iterable
+
 from serial_ping_pkg.common.acoustic_command import CONFIRM_ALL, CommandCode, CommandFrame, modem_int
 from serial_ping_pkg.common.node_logger import NodeLogger
 
 
-def sender_allowed(sender, allow):
+def sender_allowed(sender: int, allow: Iterable[int | str]) -> bool:
     """Empty allow-list accepts anyone. Otherwise ``sender`` must be listed."""
     if not allow:
         return True
-    allowed = set()
+    allowed: set[int] = set()
     for item in allow:
         number = modem_int(item)
         if number is not None:
@@ -114,13 +116,16 @@ class SeqMemory:
     aimed at someone else does not burn the sequence.
     """
 
-    def __init__(self):
-        self._last = {}
+    def __init__(self) -> None:
+        """Remember nothing yet."""
+        self._last: dict[int, int] = {}   # sender -> last seq acted on
 
-    def already_acted(self, sender, seq):
+    def already_acted(self, sender: int, seq: int) -> bool:
+        """True when ``seq`` is the last one acted on from ``sender``."""
         return self._last.get(int(sender)) == int(seq)
 
-    def remember(self, sender, seq):
+    def remember(self, sender: int, seq: int) -> None:
+        """Record ``seq`` as the last one acted on from ``sender``."""
         self._last[int(sender)] = int(seq)
 
 

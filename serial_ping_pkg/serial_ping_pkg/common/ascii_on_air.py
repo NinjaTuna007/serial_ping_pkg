@@ -24,13 +24,13 @@ DEPTH_MAX = 10 ** DEPTH_INT_DIGITS - 10 ** (-DEPTH_DECIMALS)  # 999.99
 HEADING_MAX = 359
 
 
-def format_latlon(lat, lon, decimals=None):
+def format_latlon(lat: float, lon: float, decimals: int | None = None) -> str:
     """Format ``lat,lon`` at ``LATLON_DECIMALS`` (or ``decimals`` if given)."""
     d = LATLON_DECIMALS if decimals is None else int(decimals)
     return f'{float(lat):.{d}f},{float(lon):.{d}f}'
 
 
-def format_depth_padded(depth):
+def format_depth_padded(depth: float) -> str:
     """Clamp depth to ``[0, DEPTH_MAX]`` and zero-pad to the relay field width.
 
     With the catalog defaults this is ``DDD.DD`` (6 characters).
@@ -40,7 +40,7 @@ def format_depth_padded(depth):
     return f'{val:0{width}.{DEPTH_DECIMALS}f}'
 
 
-def format_heading(heading):
+def format_heading(heading: float) -> str:
     """Clamp heading to ``[0, HEADING_MAX]`` and format as zero-padded integer degrees."""
     val = max(0, min(int(heading), HEADING_MAX))
     return f'{val:03d}'

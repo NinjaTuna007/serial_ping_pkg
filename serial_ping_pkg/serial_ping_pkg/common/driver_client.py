@@ -27,7 +27,14 @@ share a namespace. Remap or namespace them together to address a specific driver
 (e.g. the 9600-baud Succorfish vs. the 115200-baud Teensy profile).
 """
 
+from collections.abc import Callable
+
+from builtin_interfaces.msg import Time
+from rclpy.callback_groups import CallbackGroup
+from rclpy.node import Node
+from rclpy.publisher import Publisher
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.task import Future
 
 from std_msgs.msg import Bool, String
 from succorfish_msgs.msg import SerialFrame, SerialLine, Topics
@@ -59,14 +66,17 @@ class DriverClient:
         Optional callback group for the subscription/service client.
     """
 
-    def __init__(self, node, on_line=None, on_status=None, on_frame=None,
-                 rx_topic=Topics.RX_TOPIC, tx_topic=Topics.TX_TOPIC,
-                 rx_bytes_topic=Topics.RX_BYTES_TOPIC,
-                 tx_bytes_topic=Topics.TX_BYTES_TOPIC,
-                 status_topic=Topics.STATUS_TOPIC,
-                 service_name=Topics.SEND_COMMAND_SERVICE,
-                 shutdown_topic=Topics.SHUTDOWN_COMMAND_TOPIC,
-                 callback_group=None):
+    def __init__(self, node: Node,
+                 on_line: Callable[[str], None] | None = None,
+                 on_status: Callable[[bool], None] | None = None,
+                 on_frame: Callable[[bytes, Time], None] | None = None,
+                 rx_topic: str = Topics.RX_TOPIC, tx_topic: str = Topics.TX_TOPIC,
+                 rx_bytes_topic: str = Topics.RX_BYTES_TOPIC,
+                 tx_bytes_topic: str = Topics.TX_BYTES_TOPIC,
+                 status_topic: str = Topics.STATUS_TOPIC,
+                 service_name: str = Topics.SEND_COMMAND_SERVICE,
+                 shutdown_topic: str = Topics.SHUTDOWN_COMMAND_TOPIC,
+                 callback_group: CallbackGroup | None = None) -> None:
         self.node = node
         self._on_line = on_line
         self._on_frame = on_frame
@@ -95,19 +105,19 @@ class DriverClient:
             SendCommand, service_name, callback_group=callback_group)
 
         self._shutdown_topic = shutdown_topic
-        self._shutdown_pub = None
+        self._shutdown_pub: Publisher | None = None   # created on first register_shutdown_command
 
     # -- inbound -------------------------------------------------------------
 
-    def _rx_cb(self, msg):
+    def _rx_cb(self, msg: SerialLine) -> None:
         self._on_line(msg.line)
 
-    def _rx_bytes_cb(self, msg):
+    def _rx_bytes_cb(self, msg: SerialFrame) -> None:
         self._on_frame(bytes(msg.data), msg.stamp)
 
     # -- outbound ------------------------------------------------------------
 
-    def write(self, command):
+    def write(self, command: str) -> None:
         """Fire-and-forget: publish a raw command on ``TX_TOPIC``.
 
         The driver appends its configured terminator (default ``\\r\\n``) before
@@ -117,7 +127,7 @@ class DriverClient:
         """
         self.tx_pub.publish(String(data=command))
 
-    def write_bytes(self, data):
+    def write_bytes(self, data: bytes) -> None:
         """Fire-and-forget: publish raw UART bytes on ``TX_BYTES_TOPIC``.
 
         The driver writes ``data`` as-is (no terminator). Use this for NM3
@@ -129,8 +139,9 @@ class DriverClient:
         msg.data = bytes(data)
         self.tx_bytes_pub.publish(msg)
 
-    def request(self, command, expect_regex='', timeout=0.0,
-                append_terminator=True, on_result=None):
+    def request(self, command: str, expect_regex: str = '', timeout: float = 0.0,
+                append_terminator: bool = True,
+                on_result: Callable[[SendCommand.Response | None], None] | None = None) -> Future:
         """Synchronous-style request/response via the ``SendCommand`` service.
 
         Issues an async service call (so the caller never blocks the executor)
@@ -149,7 +160,7 @@ class DriverClient:
         req.timeout = float(timeout)
         future = self.cmd_client.call_async(req)
         if on_result is not None:
-            def _done(fut):
+            def _done(fut: Future) -> None:
                 try:
                     result = fut.result()
                 except Exception:  # noqa: BLE001 - surface as a None result
@@ -158,7 +169,7 @@ class DriverClient:
             future.add_done_callback(_done)
         return future
 
-    def register_shutdown_command(self, command):
+    def register_shutdown_command(self, command: str) -> None:
         """Register a command for the driver to write on its own graceful exit.
 
         Publishes (latched) to ``SHUTDOWN_COMMAND_TOPIC``. The driver replays this
@@ -174,6 +185,6 @@ class DriverClient:
                 String, self._shutdown_topic, latched)
         self._shutdown_pub.publish(String(data=command))
 
-    def wait_for_driver(self, timeout_sec=None):
+    def wait_for_driver(self, timeout_sec: float | None = None) -> bool:
         """Block until the ``SendCommand`` service is available (or timeout)."""
         return self.cmd_client.wait_for_service(timeout_sec=timeout_sec)

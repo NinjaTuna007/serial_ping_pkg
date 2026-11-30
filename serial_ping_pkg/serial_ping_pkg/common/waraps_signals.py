@@ -8,7 +8,7 @@ task at the head of ``sensor/executing_tasks``.
 import json
 
 
-def enough_tst_body(unit_name: str) -> dict:
+def enough_tst_body(unit_name: str) -> dict[str, str]:
     """JSON object the MQTT bridge would deliver for a tst ``$enough``.
 
     Same shape as the QGIS ``signal-unit`` on ``tst/command``. No tst uuid:
@@ -28,7 +28,7 @@ def enough_tst_body(unit_name: str) -> dict:
     }
 
 
-def current_task_uuid(payload):
+def current_task_uuid(payload: str) -> str | None:
     """First ``task-uuid`` in a WARA-PS executing-tasks document.
 
     The task handler publishes that list with the running task first.
@@ -51,7 +51,7 @@ def current_task_uuid(payload):
     return str(task_uuid)
 
 
-def enough_task_exec_body(task_uuid):
+def enough_task_exec_body(task_uuid: str) -> dict[str, str]:
     """``signal-task`` ``$enough`` for one task. The rest of the queue stays."""
     return {
         'command': 'signal-task',
