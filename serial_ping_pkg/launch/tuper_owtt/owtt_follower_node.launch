@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <launch>
-    <!-- OWTT follower (receiver). The node runs in robot_name, reads smarc/latlon
-         and smarc/sound_velocity there, and opens owtt/m<modem_id>/latlon and
+    <!-- OWTT follower (receiver). The node runs in robot_name, reads smarc/depth,
+         smarc/odom (auto-cal accuracy) and smarc/sound_velocity there, and opens owtt/m<modem_id>/latlon and
          owtt/m<modem_id>/range the first time a modem's broadcast arrives,
          e.g. /lolo/owtt/m067/range.
 
@@ -29,6 +29,8 @@
     <!-- OWTT range conversion -->
     <arg name="owtt_offset_us" default="79500.0" description="Fallback offset subtracted from delta (us); overridden per leader once auto-cal locks"/>
     <arg name="auto_calibrate" default="true" description="Learn offset_us per leader from GPS truth (own vs broadcast)"/>
+    <arg name="calib_max_hacc_m" default="0.5" description="Auto-cal takes a sample only while this vehicle's horizontal accuracy (m, from smarc/odom's pose covariance) is under this"/>
+    <arg name="calib_max_offset_mad_us" default="100.0" description="Auto-cal locks only once the last samples' offsets agree within this (us, 1.4826 * MAD)"/>
     <arg name="default_sound_velocity" default="1500.0" description="Sound speed (m/s) until smarc/sound_velocity publishes one"/>
 
     <arg name="own_modem_id" default="101" description="This receiver's own modem address (for the $Y config command)"/>
@@ -50,6 +52,8 @@
         <param name="robot_name" type="str" value="$(var robot_name)"/>
         <param name="owtt.offset_us" value="$(var owtt_offset_us)"/>
         <param name="owtt.auto_calibrate" value="$(var auto_calibrate)"/>
+        <param name="owtt.calib_max_hacc_m" type="float" value="$(var calib_max_hacc_m)"/>
+        <param name="owtt.calib_max_offset_mad_us" type="float" value="$(var calib_max_offset_mad_us)"/>
         <param name="owtt.default_sound_velocity" value="$(var default_sound_velocity)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>

@@ -103,10 +103,9 @@ class SurfaceUnitNode(WireSafeSerialNode):
             offset_calibrator=OffsetCalibrator(
                 configured_offset_us=offset_us,
                 min_samples=calib_min_samples,
-                # No stability gate: the beacon moves while it seeds its GPS,
-                # so its true range never holds still.
-                stable_window_s=None,
-                max_spread_m=None,
+                # No gate: every sample the beacon seeds counts, as before.
+                max_hacc_m=None,
+                max_offset_mad_us=None,
             ),
             sound_velocity=self.default_sound_velocity,
             is_commander=self.is_commander,

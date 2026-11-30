@@ -35,6 +35,7 @@ from full_stack_harness import (
 
 if TYPE_CHECKING:
     from google.protobuf.message import Message
+    from rclpy.timer import Timer
     from tf2_ros import StaticTransformBroadcaster
 
 
@@ -612,15 +613,28 @@ def test_leader_sends_its_depth_when_it_has_one():
     assert pose.depth == pytest.approx(12.5, abs=0.01)
 
 
-@_skip_owtt
-def test_follower_auto_calibrates_against_own_modem_from_tf():
-    """Auto-cal takes the follower's own modem position from tf.
+def _publish_own_odom(probe: RosProbe, hacc_m: float) -> Timer:
+    """Publish a stamped smarc/odom whose x/y variances give ``hacc_m`` (0 = unknown) every 0.2 s; keep the timer."""
+    from nav_msgs.msg import Odometry
+    from smarc_msgs.msg import Topics
+    from odom_covariance import odom_covariance
 
-    The leader is 300 m north of the follower's modem and the pair's true
-    offset is 78 ms. With min_samples 1 and a near-zero stability window
-    (25 m spread, since each retry moves the leader) the second sample locks,
-    and the range comes out at the true 300 m. Without the tf position it would stay on the
-    configured 0 offset: (78000 + 200000) us x 1500 m/s = 417 m.
+    odom_pub = probe.publisher(Odometry, Topics.ODOM_TOPIC)
+
+    def tick() -> None:
+        odom = Odometry()
+        odom.header.stamp = probe.node.get_clock().now().to_msg()
+        odom.pose.covariance = odom_covariance(hacc_m)
+        odom_pub.publish(odom)
+
+    return probe.node.create_timer(0.2, tick)
+
+
+def _follower_ranges_300_m_north(own_hacc_m: float) -> tuple[list[float], str]:
+    """Run the follower against a leader 300 m north (true offset 78 ms, configured 0), own hAcc as given.
+
+    With min_samples 1 the first sample that passes the hAcc gate locks.
+    Returns the published ranges and the node's output.
     """
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.geo import offset_latlon
@@ -628,21 +642,39 @@ def test_follower_auto_calibrates_against_own_modem_from_tf():
     st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     broadcaster = _publish_modem_in_utm(st.probe, FOLLOWER_ROBOT)
+    odom_timer = _publish_own_odom(st.probe, own_hacc_m)
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
                    '-p', 'owtt.offset_us:=0.0',
-                   '-p', 'owtt.calib_min_samples:=1',
-                   '-p', 'owtt.calib_stable_window_s:=0.001',
-                   '-p', 'owtt.calib_max_spread_m:=25.0'])
+                   '-p', 'owtt.calib_min_samples:=1'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     leader_lat, leader_lon = offset_latlon(MODEM_LAT, MODEM_LON, 0.0, 300.0)
     # Each retry moves the leader LAT_STEP (~1 m) north, so allow a few metres.
-    ok = inject_until(st.fake, lambda n: _leader_frames('007', leader_lat + n * LAT_STEP, leader_lon,
-                                                        '#I278000'),
-                      lambda: sum(abs(r.data - 300.0) < 25.0 for r in ranges) >= 2, timeout=10.0)
+    inject_until(st.fake, lambda n: _leader_frames('007', leader_lat + n * LAT_STEP, leader_lon, '#I278000'),
+                 lambda: len(ranges) >= 3, timeout=10.0)
     node_out, _ = st.stop()
-    del broadcaster
-    assert ok, f"no two auto-calibrated ranges near 300 m; got {[r.data for r in ranges]}; out:\n{node_out}"
+    del broadcaster, odom_timer
+    return [r.data for r in ranges], node_out
+
+
+@_skip_owtt
+def test_follower_auto_calibrates_against_own_modem_from_tf():
+    """Auto-cal takes the follower's own modem position from tf, while its stamped odometry says hAcc 0.1 m.
+
+    The range then comes out at the true 300 m. Without the tf position it
+    would stay on the configured 0 offset: (78000 + 200000) us x 1500 m/s = 417 m.
+    """
+    ranges, node_out = _follower_ranges_300_m_north(own_hacc_m=0.1)
+    assert sum(abs(r - 300.0) < 25.0 for r in ranges) >= 2, f"no two auto-calibrated ranges near 300 m; got {ranges}; out:\n{node_out}"
     assert 'Locked.' in node_out
+
+
+@_skip_owtt
+def test_follower_does_not_auto_calibrate_without_own_accuracy():
+    """An odometry with zero x/y variance (u-blox before NAV-COV) is unknown accuracy: no sample, configured offset."""
+    ranges, node_out = _follower_ranges_300_m_north(own_hacc_m=0.0)
+    assert ranges and all(abs(r - 417.0) < 5.0 for r in ranges), f"expected the configured offset's 417 m; got {ranges}"
+    assert 'Locked.' not in node_out
+    assert 'No usable own position accuracy' in node_out

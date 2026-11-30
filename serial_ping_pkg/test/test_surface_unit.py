@@ -25,8 +25,8 @@ OFFSET_TOL_US = 20.0
 
 
 def _ungated() -> OffsetCalibrator:
-    """Lock after two samples, with no stability gate."""
-    return OffsetCalibrator(CONFIGURED_US, min_samples=2, stable_window_s=None, max_spread_m=None)
+    """Lock after two samples, with no gate (the surface unit has none)."""
+    return OffsetCalibrator(CONFIGURED_US, min_samples=2, max_hacc_m=None, max_offset_mad_us=None)
 
 def _unit(log: RecordingLogger, **overrides: object) -> SurfaceUnit:
     """A unit at HERE for beacon 'lolo' on modem 101, locking the offset after 2 samples."""

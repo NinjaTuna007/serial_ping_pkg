@@ -16,9 +16,14 @@ into a range using::
 beacon surface unit): while this stick has a GPS fix and the leader's broadcast
 carries a position, each sample solves
 ``offset = delta_us - true_range / c * 1e6``, folds it into a running median,
-and locks once it has ``calib_min_samples`` and the true range has stayed
-within ``calib_max_spread_m`` (0.5 m) for ``calib_stable_window_s`` (30 s).
-Until then (or if auto-cal is off) the configured ``owtt.offset_us`` is used.
+and locks once its last ``calib_min_samples`` offsets agree within
+``calib_max_offset_mad_us`` (100 us, 1.4826 * MAD). A sample counts only
+while this vehicle's own horizontal accuracy, from the pose covariance on
+``smarc/odom``, is under ``calib_max_hacc_m`` (0.5 m); with no usable
+accuracy (none, all zero, or an odometry older than
+``offset_calibration.ODOM_MAX_AGE_S``) there is no auto-cal. The leader's own
+accuracy is not in its broadcast yet, so only this end is checked. Until a
+pair locks (or if auto-cal is off) the configured ``owtt.offset_us`` is used.
 
 True range is **modem-to-modem**, the slant through both depths: the leader
 broadcast carries the leader modem's lat/lon (``owtt_leader_node`` reads it from
@@ -52,6 +57,7 @@ from dataclasses import dataclass
 from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
+from nav_msgs.msg import Odometry
 from smarc_georef_cpp import GeorefUtils
 from rclpy.publisher import Publisher
 from std_msgs.msg import Float32, Float64
@@ -63,7 +69,7 @@ from serial_ping_pkg.common.broadcast_slot import declare_broadcast_slot
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
+from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, horizontal_accuracy_m
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
@@ -104,14 +110,14 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Per-leader offset (us) until auto-cal locks; the stick fleet's measured value.
         offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
         calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
-        # Lock only once the GPS-truth range has held within calib_max_spread_m
-        # for calib_stable_window_s, so a GNSS fix still moving does not lock
-        # (HIL 2026-11-30: +8.3 m). Assumes leader and follower hold still while
-        # calibrating; a moving pair never locks. Values are a first guess.
-        calib_stable_window_s = self.declare_parameter(
-            'owtt.calib_stable_window_s', 30.0).get_parameter_value().double_value
-        calib_max_spread_m = self.declare_parameter(
-            'owtt.calib_max_spread_m', 0.5).get_parameter_value().double_value
+        # Take an auto-cal sample only while this vehicle's own hAcc (m) is under
+        # this: a float fix metres off but steady must not lock (HIL 2026-11-30: +8.3 m).
+        calib_max_hacc_m = self.declare_parameter(
+            'owtt.calib_max_hacc_m', 0.5).get_parameter_value().double_value
+        # Lock only once the last calib_min_samples offsets agree within this
+        # (us, 1.4826 * MAD); until then the window slides on.
+        calib_max_offset_mad_us = self.declare_parameter(
+            'owtt.calib_max_offset_mad_us', 100.0).get_parameter_value().double_value
         # Used until a sound velocity sample arrives.
         self.default_sound_velocity = self.declare_parameter(
             'owtt.default_sound_velocity', 1500.0).get_parameter_value().double_value
@@ -129,8 +135,8 @@ class OwttFollowerNode(WireSafeSerialNode):
             offset_calibrator=OffsetCalibrator(
                 configured_offset_us=offset_us,
                 min_samples=calib_min_samples,
-                stable_window_s=calib_stable_window_s,
-                max_spread_m=calib_max_spread_m,
+                max_hacc_m=calib_max_hacc_m,
+                max_offset_mad_us=calib_max_offset_mad_us,
             ),
             sound_velocity=self.default_sound_velocity,
             ignore_pps_after_s=ignore_pps_after_s,
@@ -193,12 +199,21 @@ class OwttFollowerNode(WireSafeSerialNode):
             Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
         self.get_logger().info(
             f"Subscribed to sound velocity on {sound_velocity_sub.topic_name}.")
+        # The auto-cal hAcc gate reads the pose covariance of this vehicle's
+        # odometry as the accuracy of the tf position it ranges from. On a stick
+        # smarc/odom is the u-blox fix, so this is the receiver's own accuracy; on
+        # LoLo it is the navigation estimate, closer still to the position used.
+        self._own_odom: Odometry | None = None
         if self.georef is not None:
-            self.get_logger().info(f"Auto-cal: own modem position from tf frame {self.modem_frame}")
+            odom_sub = self.create_subscription(Odometry, Topics.ODOM_TOPIC, self.store_odom, 10)
+            self.get_logger().info(
+                f"Auto-cal: own modem position from tf frame {self.modem_frame}, its accuracy "
+                f"from {odom_sub.topic_name} (hAcc under {calib_max_hacc_m} m).")
 
         self._ready = True
         cal_msg = (
-            f"auto-cal ON (lock after {self.follower.offset_calibrator.min_samples} samples/leader)"
+            f"auto-cal ON (samples while own hAcc <= {calib_max_hacc_m} m; lock once the last "
+            f"{calib_min_samples} offsets/leader agree within {calib_max_offset_mad_us:.0f} us)"
             if self.auto_calibrate else "auto-cal OFF (fixed offset_us)"
         )
         self.get_logger().info(
@@ -286,8 +301,13 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Leader position broadcasts come as frames (publish_leader_position).
         delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
-            ranged = self.follower.on_delta(
-                delta_us, self._own_modem_latlon, self._own_depth_m, node_seconds(self))
+            odom = self._own_odom
+            own_hacc_m = None
+            if odom is not None:
+                # Age on the node clock, from the stamp: when the fix was taken, not when it arrived.
+                odom_age_s = node_seconds(self) - (odom.header.stamp.sec + odom.header.stamp.nanosec * 1e-9)
+                own_hacc_m = horizontal_accuracy_m(odom.pose.covariance, odom_age_s)
+            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon, self._own_depth_m, own_hacc_m)
             if ranged is not None:
                 modem_id, range_m = ranged
                 self._publishers_for(modem_id).range.publish(Float32(data=range_m))
@@ -320,6 +340,9 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     def depth_callback(self, msg: Float32) -> None:
         self._own_depth_m = float(msg.data)
+
+    def store_odom(self, msg: Odometry) -> None:
+        self._own_odom = msg
 
 
 def main(args: list[str] | None = None) -> None:

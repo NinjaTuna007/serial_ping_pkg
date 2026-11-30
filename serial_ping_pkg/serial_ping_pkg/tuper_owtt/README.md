@@ -147,6 +147,7 @@ modem link, the leader warns (throttled) and pushes nothing.
 |-----------|-------|------|-------|
 | Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
 | Subscribe | `smarc/depth` (`DEPTH_TOPIC`) | `std_msgs/Float32` | own depth (+down) for auto-calibration's slant range; 0 (at the surface) until one arrives |
+| Subscribe | `smarc/odom` (`ODOM_TOPIC`) | `nav_msgs/Odometry` | own horizontal accuracy for auto-calibration, `sqrt(cov_xx + cov_yy)` of the pose covariance (on a stick the u-blox receiver's, on LoLo the navigation estimate's); with none, all zero, or older than 2 s there is no auto-cal |
 | tf | `<robot_name>/modem_link` in `utm_<zone>_<band>` | | own modem position for auto-calibration (when `owtt.auto_calibrate`); samples are skipped until it is available |
 | Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` | reconstructed leader position |
 | Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
@@ -191,8 +192,8 @@ changes in the field as arguments; any other parameter can still be set with
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
-| `owtt.calib_stable_window_s` | `30.0` | auto-cal locks only once the GPS-truth range has held still this long (s) |
-| `owtt.calib_max_spread_m` | `0.5` | how far (m) the GPS-truth range may move inside that window. Leader and follower must hold still while calibrating: a moving pair never locks and its range follows the GPS range. A biased but steady float fix still locks |
+| `owtt.calib_max_hacc_m` | `0.5` | auto-cal takes a sample only while this vehicle's own horizontal accuracy (m, from `smarc/odom`) is under this, so a float fix that is metres off but steady never calibrates. Leader and follower may move: each sample stands on its own. The leader's accuracy is not in its broadcast yet, so only this end is checked |
+| `owtt.calib_max_offset_mad_us` | `100.0` | auto-cal locks only once the last `owtt.calib_min_samples` (5) offsets agree within this (µs, 1.4826 · MAD, so most of them agreeing is enough); the lock log gives the MAD and hAcc |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `acoustic.broadcast_interval_s` | `4` | seconds between leader broadcasts on the air (bringup passes 2 with two leaders); a `$Y` retry keeps out of each |
 | `acoustic.broadcast_offset_s` | `0.0` | seconds after a UTC second divisible by the interval that a leader broadcast starts |
@@ -304,6 +305,8 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 ```bash
 ros2 launch serial_ping_pkg owtt_follower_node.launch \
     owtt_offset_us:=79500.0 \
+    calib_max_hacc_m:=0.5 \
+    calib_max_offset_mad_us:=100.0 \
     robot_name:=lolo \
     default_sound_velocity:=1500.0 \
     own_modem_id:=101 \
@@ -316,6 +319,8 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 | Arg | Default | Notes |
 |-----|---------|-------|
 | `owtt_offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
+| `calib_max_hacc_m` | `0.5` | `owtt.calib_max_hacc_m` |
+| `calib_max_offset_mad_us` | `100.0` | `owtt.calib_max_offset_mad_us` |
 | `robot_name` | (required) | node and driver namespace, where it reads `smarc/sound_velocity`, and the tf prefix of its `modem_link` for auto-cal |
 | `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
