@@ -100,7 +100,8 @@ confirmed; the new config is only applied on confirmation.
 Both nodes **always reset the Teensy to wire mode (`$Y<id>W`) on exit** — clean
 shutdown, Ctrl-C, an unhandled crash, or SIGTERM. The `succorfish_driver` owns
 the port, so this is covered by **two complementary mechanisms**, whichever
-process dies first:
+process dies first. A node that dies while it is still being built (a crash
+or SIGTERM in its startup) has only the second:
 
 1. **Node-side (node exits, driver stays up).** `common/spin.py` (`run_node`)
    disables rclpy's default signal handlers and drives the node from a manual

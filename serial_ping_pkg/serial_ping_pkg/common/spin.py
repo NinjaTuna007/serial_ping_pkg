@@ -47,9 +47,9 @@ def run_node(
 
     try:
         node = node_factory()
-        # Installed after the factory, so these replace any handler the node
-        # set while it was built; a signal during construction is a plain
-        # KeyboardInterrupt and lands in the except below.
+        # Installed once the node exists. A SIGINT while it is built is a plain
+        # KeyboardInterrupt and lands in the except below; a SIGTERM then ends
+        # the process, and the hook below does not run.
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
                 signal.signal(sig, _request_stop)
