@@ -5,12 +5,14 @@
          Set start_driver:=true to bring one up here for a single-node run. -->
     <arg name="start_driver" default="false" description="Also launch succorfish_driver in the same namespace"/>
     <arg name="driver_profile" default="teensy" description="Driver profile: teensy (115200/ttyACM) or succorfish (9600/ttyUSB)"/>
+    <arg name="serial_port" default="" description="Driver serial port when start_driver:=true, e.g. a /dev/serial/by-id/ path; empty = the profile's default"/>
     <arg name="robot_name" description="Vehicle name; node and driver namespace, and the tf prefix of its modem_link"/>
     <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
     <arg name="driver_namespace" default="$(var robot_name)" description="Namespace for the driver (defaults to robot_name, matching the node)"/>
     <include file="$(find-pkg-share succorfish_driver)/launch/succorfish_driver.launch" if="$(var start_driver)">
         <arg name="profile" value="$(var driver_profile)"/>
         <arg name="namespace" value="$(var driver_namespace)"/>
+        <arg name="serial_port" value="$(var serial_port)"/>
         <arg name="use_sim_time" value="$(var use_sim_time)"/>
     </include>
 

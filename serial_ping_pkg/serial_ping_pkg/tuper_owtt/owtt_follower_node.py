@@ -201,8 +201,9 @@ class OwttFollowerNode(WireSafeSerialNode):
             f"Subscribed to sound velocity on {sound_velocity_sub.topic_name}.")
         # The auto-cal hAcc gate reads the pose covariance of this vehicle's
         # odometry as the accuracy of the tf position it ranges from. On a stick
-        # smarc/odom is the u-blox fix, so this is the receiver's own accuracy; on
-        # LoLo it is the navigation estimate, closer still to the position used.
+        # smarc/odom is the u-blox fix, so this is the receiver's own accuracy. On
+        # LoLo it is the INS, whose covariance is all zero for now, so LoLo stays
+        # on the configured offset.
         self._own_odom: Odometry | None = None
         if self.georef is not None:
             odom_sub = self.create_subscription(Odometry, Topics.ODOM_TOPIC, self.store_odom, 10)

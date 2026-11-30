@@ -147,7 +147,7 @@ modem link, the leader warns (throttled) and pushes nothing.
 |-----------|-------|------|-------|
 | Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
 | Subscribe | `smarc/depth` (`DEPTH_TOPIC`) | `std_msgs/Float32` | own depth (+down) for auto-calibration's slant range; 0 (at the surface) until one arrives |
-| Subscribe | `smarc/odom` (`ODOM_TOPIC`) | `nav_msgs/Odometry` | own horizontal accuracy for auto-calibration, `sqrt(cov_xx + cov_yy)` of the pose covariance (on a stick the u-blox receiver's, on LoLo the navigation estimate's); with none, all zero, or older than 2 s there is no auto-cal |
+| Subscribe | `smarc/odom` (`ODOM_TOPIC`) | `nav_msgs/Odometry` | own horizontal accuracy for auto-calibration, `sqrt(cov_xx + cov_yy)` of the pose covariance (on a stick the u-blox receiver's; on LoLo the INS's, all zero for now, so LoLo stays on the configured offset); with none, all zero, or older than 2 s there is no auto-cal |
 | tf | `<robot_name>/modem_link` in `utm_<zone>_<band>` | | own modem position for auto-calibration (when `owtt.auto_calibrate`); samples are skipped until it is available |
 | Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` | reconstructed leader position |
 | Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
@@ -182,7 +182,7 @@ changes in the field as arguments; any other parameter can still be set with
 |-----------|---------|-------------|
 | `teensy.listen_for_modem_id` | `000` | modem id to wait for before broadcasting (`000` = go first) |
 | `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `robot_name` | `` (required) | tf prefix of this vehicle's links; the modem frame is `<robot_name>/modem_link` |
+| `robot_name` | (empty, required) | tf prefix of this vehicle's links; the modem frame is `<robot_name>/modem_link` |
 | `leader.send_period_s` | `1.0` | how often to push DCCL Pose (`$K`) to the Teensy |
 
 > The tf tree needs one `utm_<zone>_<band>` frame above `<robot_name>/modem_link`.
@@ -288,8 +288,10 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
     mode:=transmitter
 ```
 
-> The serial device/baud are configured on the `succorfish_driver` (`teensy`
-> profile), not via these launch args.
+> The baud comes from the `succorfish_driver` profile (`teensy`). With
+> `start_driver:=true`, `serial_port:=` sets the driver's port, e.g. a
+> `/dev/serial/by-id/…` path (LoLo's Teensy is on an FTDI); empty keeps the
+> profile's default.
 
 | Arg | Default | Notes |
 |-----|---------|-------|
@@ -299,6 +301,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. |
 | `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
+| `serial_port` | (empty) | driver port with `start_driver:=true`; empty = the profile's default |
 
 ### Follower (receiver) — every argument, shown at its default
 
@@ -313,8 +316,10 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
     mode:=receiver
 ```
 
-> The serial device/baud are configured on the `succorfish_driver` (`teensy`
-> profile), not via these launch args.
+> The baud comes from the `succorfish_driver` profile (`teensy`). With
+> `start_driver:=true`, `serial_port:=` sets the driver's port, e.g. a
+> `/dev/serial/by-id/…` path (LoLo's Teensy is on an FTDI); empty keeps the
+> profile's default.
 
 | Arg | Default | Notes |
 |-----|---------|-------|
@@ -325,6 +330,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 | `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
 | `mode` | `receiver` | `receiver` or `wire` (passive passthrough) |
+| `serial_port` | (empty) | driver port with `start_driver:=true`; empty = the profile's default |
 
 ### Common recipes
 
