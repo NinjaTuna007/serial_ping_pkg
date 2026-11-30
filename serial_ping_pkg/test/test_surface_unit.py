@@ -8,7 +8,7 @@ from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSo
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
-from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
+from serial_ping_pkg.owtt_beacon.surface_unit import _ACKED_IDS_KEPT, SurfaceUnit
 
 from recording_logger import RecordingLogger
 
@@ -147,6 +147,18 @@ def test_listener_relays_but_does_not_transmit() -> None:
     unit = _unit(RecordingLogger(), is_commander=False)
     assert unit.on_command_request(BeaconCommandRequest('START', 'r1')) is None
     assert unit.on_beacon_ok('101', now=1.0).request_id == 'r1'
+
+
+def test_acked_ids_forget_the_oldest_first() -> None:
+    """Past the kept count the oldest acked id is forgotten; the newest still de-duplicate."""
+    unit = _unit(RecordingLogger(), is_commander=False)
+    for i in range(_ACKED_IDS_KEPT + 1):
+        unit.on_command_request(BeaconCommandRequest('START', f'r{i}'))
+        unit.on_beacon_ok('101', now=float(i))
+    assert unit.on_command_request(BeaconCommandRequest('START', f'r{_ACKED_IDS_KEPT}')) is None
+    assert unit.on_beacon_ok('101', now=999.0) is None
+    unit.on_command_request(BeaconCommandRequest('START', 'r0'))
+    assert unit.on_beacon_ok('101', now=1000.0).request_id == 'r0'
 
 
 def test_commander_without_a_beacon_modem_says_why() -> None:

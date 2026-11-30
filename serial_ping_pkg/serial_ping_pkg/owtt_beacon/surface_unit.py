@@ -11,6 +11,7 @@ Times are seconds on the caller's clock. Messages go to a ``NodeLogger``.
 """
 
 import math
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, next_seq, parse_command
@@ -31,12 +32,10 @@ _MQTT_CODES = (
     CommandCode.ENOUGH,
     CommandCode.ENOUGH_TASK,
 )
-# Acked request ids kept for de-duplication, and what is kept when that fills.
-# The inference node re-sends a request every ~1.5 s for at most ~10 s, so a
-# duplicate only follows its ack by a few seconds: the last ids are all that
-# matter. A field day sees tens of START/STOP requests, so 256 is never the
-# limit in practice; trimming to the newest 128 still covers minutes.
-_ACKED_IDS_MAX = 256
+# Acked request ids kept for de-duplication; the oldest goes first. The
+# inference node re-sends a request every ~1.5 s for at most ~10 s, so a
+# duplicate only follows its ack by a few seconds: the newest ids are all that
+# matter. A field day sees tens of START/STOP requests, so 128 covers minutes.
 _ACKED_IDS_KEPT = 128
 
 
@@ -101,7 +100,8 @@ class SurfaceUnit:
         self.contacts: dict[str, dict] = {}
         self._pending: _AwaitingDelta | None = None
         self._relaying: _RelayingCommand | None = None
-        self._acked_request_ids: set[str] = set()
+        # Keys only, in the order they were acked.
+        self._acked_request_ids: OrderedDict[str, None] = OrderedDict()
         self._cmd_seq = 0
 
     # ---------------------------------------------------------------- ranging
@@ -244,9 +244,9 @@ class SurfaceUnit:
             self.logger.debug("Heard OK with no pending command; ignoring.")
             return None
         relaying, self._relaying = self._relaying, None
-        self._acked_request_ids.add(relaying.request_id)
-        if len(self._acked_request_ids) > _ACKED_IDS_MAX:
-            self._acked_request_ids = set(list(self._acked_request_ids)[-_ACKED_IDS_KEPT:])
+        self._acked_request_ids[relaying.request_id] = None
+        if len(self._acked_request_ids) > _ACKED_IDS_KEPT:
+            self._acked_request_ids.popitem(last=False)
         return BeaconCommandAck(
             command=relaying.command,
             status=ACK_STATUS_OK,
