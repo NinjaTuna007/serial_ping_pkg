@@ -133,11 +133,7 @@ class WireSafeSerialNode(Node):
             if self.driver is not None:
                 self.driver.write_bytes(raw)
             return
-        if cmd.startswith('$G'):
-            self.get_logger().info(f"-> Teensy: {cmd!r}", throttle_duration_sec=1.0)
-            self.get_logger().debug(f"-> Teensy: {cmd!r}")
-        else:
-            self.get_logger().info(f"-> Teensy: {cmd!r}")
+        self.get_logger().info(f"-> Teensy: {cmd!r}")
         if self.driver is not None:
             self.driver.write(cmd)
 

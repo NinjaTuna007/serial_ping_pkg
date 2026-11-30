@@ -24,7 +24,7 @@ Shared, hardware-free wire-format helpers:
 
 | File | Role |
 |------|------|
-| [`ascii_on_air.py`](ascii_on_air.py) | ASCII decimal catalog (`$G`, relay `$B`) |
+| [`ascii_on_air.py`](ascii_on_air.py) | ASCII decimal catalog (relay `$B`) |
 | [`dccl_codec.py`](dccl_codec.py) | libdccl `pack`/`unpack` + CRC-8-ATM |
 | [`dccl_acoustic_pb2.py`](dccl_acoustic_pb2.py) | generated stubs, do not edit |
 | [`../../proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto) | DCCL schema |

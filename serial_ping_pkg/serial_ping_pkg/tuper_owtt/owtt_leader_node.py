@@ -61,7 +61,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         # '000' = go first; otherwise wait to hear this modem before broadcasting.
         self.listen_for_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.listen_for_modem_id', '000', id_desc).value)
-        # Broadcast cadence in PPS epochs.
+        # Broadcast cadence in PPS epochs (the firmware takes 1..3600).
         self.broadcast_interval_s = self.declare_parameter(
             'teensy.broadcast_interval_s', 4).get_parameter_value().integer_value
         # How often the node hands the Teensy a fresh Pose.
@@ -121,9 +121,8 @@ class OwttLeaderNode(WireSafeSerialNode):
         # pack_pose clamps it into the Pose's depth field.
         self._depth_m = float(msg.data)
 
-    def latlon_callback(self, msg: GeoPoint) -> None:
+    def latlon_callback(self, _msg: GeoPoint) -> None:
         """Note when the GPS last spoke; the position itself comes from tf."""
-        del msg
         self._last_position_stamp = self.get_clock().now()
         if self._position_stale:
             self._position_stale = False

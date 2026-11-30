@@ -216,8 +216,7 @@ class AcousticCmdNode(Node):
             CommandCode.OK, dest=cmd.sender, sender=self._own, seq=cmd.seq))
         return self._send_blob(blob)
 
-    def _on_frame(self, data: bytes, stamp: Time) -> None:
-        del stamp
+    def _on_frame(self, data: bytes, _stamp: Time) -> None:
         with self._lock:
             echo = self._echo_expected
         if echo is not None and data.strip() == echo:

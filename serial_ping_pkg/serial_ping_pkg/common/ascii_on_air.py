@@ -1,6 +1,6 @@
 """ASCII on-air decimal catalog (not DCCL).
 
-Used by ``$G`` and relay ``$B``. OWTT positions and beacon telemetry
+Used by relay ``$B``. OWTT positions and beacon telemetry
 are DCCL.
 ROS messages stay full precision (``GeoPoint`` float64, ``Float32``, …).
 

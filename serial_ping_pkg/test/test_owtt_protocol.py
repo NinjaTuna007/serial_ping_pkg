@@ -119,11 +119,6 @@ def test_teensy_mode_allows_only_the_role_or_wire(word: str, expected: ti.Teensy
         rclpy.shutdown(context=context)
 
 
-def test_gps_command():
-    """GPS update is ``$G<lat>,<lon>`` at ``ascii_on_air.LATLON_DECIMALS``."""
-    assert ti.build_gps_command(59.1, 18.8) == '$G59.1000000,18.8000000'
-
-
 def _position(frame: str | bytes) -> ti.BroadcastPosition:
     """The leader position in a ``#B`` frame, the way the follower reads it."""
     _modem_id, app = ti.parse_broadcast_payload(frame)

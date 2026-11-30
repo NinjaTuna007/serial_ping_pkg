@@ -11,7 +11,7 @@ question: can the UART carry a non-printable payload at all? See
 | File | Codec | Who uses it |
 |------|--------|-------------|
 | [`dccl_acoustic.proto`](dccl_acoustic.proto) | DCCL bit layout (`BeaconTelemetry` id 124, `Pose` id 125, `Command` id 126) | beacon telemetry; stick GPS `Pose` via `$K`; addressed abort and telemetry start/stop |
-| [`../serial_ping_pkg/common/ascii_on_air.py`](../serial_ping_pkg/common/ascii_on_air.py) | ASCII decimal strings | `$G` (Teensy ASCII store), relay `$B` |
+| [`../serial_ping_pkg/common/ascii_on_air.py`](../serial_ping_pkg/common/ascii_on_air.py) | ASCII decimal strings | relay `$B` |
 | [`../serial_ping_pkg/common/dccl_codec.py`](../serial_ping_pkg/common/dccl_codec.py) | `pack` / `unpack` + CRC-8-ATM | only place nodes touch libdccl |
 | [`../serial_ping_pkg/common/dccl_acoustic_pb2.py`](../serial_ping_pkg/common/dccl_acoustic_pb2.py) | generated stubs | **do not edit**; regenerate from this proto |
 | [`../serial_ping_pkg/common/dccl_option_extensions_pb2.py`](../serial_ping_pkg/common/dccl_option_extensions_pb2.py) | libdccl's `dccl/option_extensions.proto`, regenerated with protoc 25 | **do not edit**; stands in for the protoc 3.12 copy in `python3-dccl4`, which protobuf 4.x refuses |
@@ -27,7 +27,7 @@ There is no ROS `.msg` clone of the proto. After decode, hosts keep a Python dic
 
 Take a number like `14.2334`.
 
-**ASCII** (`ascii_on_air`, `$G`, relay `$B`) sends the glyphs
+**ASCII** (`ascii_on_air`, relay `$B`) sends the glyphs
 `1` `4` `.` `2` `3` `3` `4` — seven bytes for that one field, plus commas and
 tags. At the catalog's 7 decimal places the same latitude prints as
 `14.2334000` (ten characters). A human can read it on `succorfish/rx`. The cost

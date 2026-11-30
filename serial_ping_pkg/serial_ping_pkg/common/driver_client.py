@@ -104,7 +104,7 @@ class DriverClient:
 
         The driver appends its configured terminator (default ``\\r\\n``) before
         writing to the wire, so callers pass the bare command (``$B12...``,
-        ``$G...``, ``$YW`` ...). Do not use this for a payload that contains
+        ``$P001``, ``$Y007W`` ...). Do not use this for a payload that contains
         non-UTF-8 bytes; use ``write_bytes`` instead.
         """
         self.tx_pub.publish(String(data=command))

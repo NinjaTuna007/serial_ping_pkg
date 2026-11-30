@@ -3,6 +3,7 @@
 import rclpy.logging
 
 from serial_ping_pkg.common.node_logger import NodeLogger
+from serial_ping_pkg.owtt_beacon.command_channel import cmd_topic
 from serial_ping_pkg.owtt_beacon.fake_mqtt_publisher import _StdoutLogger
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
@@ -25,14 +26,14 @@ def test_mqtt_disconnect_warns_through_the_logger() -> None:
         raise ValueError('bad json')
 
     class _Message:
-        topic = 'owtt/cmd'
+        topic = cmd_topic('tuper/owtt_beacon', 'lolo')
         payload = b'{'
 
     client.set_message_handler(broken_handler)
     client._on_disconnect(None, None, 7)
     client._on_message(None, None, _Message())
     assert log.lines == [('warning', '[mqtt] disconnected (rc=7); will auto-reconnect'),
-                         ('error', '[mqtt] message handler error on owtt/cmd: bad json')]
+                         ('error', f'[mqtt] message handler error on {_Message.topic}: bad json')]
 
 
 def test_mqtt_disconnect_prints_through_the_fake_publishers_logger(capsys) -> None:

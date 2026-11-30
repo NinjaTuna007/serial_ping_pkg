@@ -17,14 +17,14 @@
     <!-- Teensy transmitter configuration ($Y command) -->
     <arg name="own_modem_id" default="007" description="This leader's own modem address (the id receivers will see)"/>
     <arg name="listen_for_modem_id" default="000" description="Modem id to wait for before broadcasting (000 = go first)"/>
-    <arg name="broadcast_interval_s" default="4" description="Broadcast cadence in epochs (PPS multiple 1-4)"/>
+    <arg name="broadcast_interval_s" default="4" description="On-air cadence in PPS epochs. Firmware accepts 1..3600."/>
 
     <!-- Leader settings -->
-    <arg name="send_period_s" default="1.0" description="How often to push GPS to the Teensy"/>
+    <arg name="send_period_s" default="1.0" description="How often to push the packed Pose ($K) to the Teensy"/>
     <arg name="max_position_age_s" default="5.0"
-         description="Stop $G if the position topic has been silent this many seconds"/>
+         description="Stop $K if the position topic has been silent this many seconds"/>
     <arg name="payload_ttl_epochs" default="1"
-         description="Teensy $ZPAYLOADTTL: expire stored $G after N PPS epochs (0=never)"/>
+         description="Teensy $ZPAYLOADTTL: expire stored $K after N PPS epochs (0=never)"/>
     <arg name="mode" default="transmitter" description="transmitter | wire (wire = passive, Teensy transparent)"/>
 
     <node pkg="serial_ping_pkg"

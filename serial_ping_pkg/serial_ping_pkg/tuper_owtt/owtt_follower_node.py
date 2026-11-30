@@ -204,14 +204,13 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
+    def _on_serial_frame(self, data: bytes, _stamp: Time) -> None:
         """Every serial record in wire order: ``#B``/``#U`` as bytes, the rest as text.
 
         An ``#I`` pairs with the last broadcast heard, so both must come on the
         driver's one frames topic. On the text topic an ``#I`` could overtake
         the ``#B`` sent just before it, since two topics keep no order.
         """
-        del stamp
         if data.startswith(b'#B') or data.startswith(b'#U'):
             if self._ready:
                 self.handle_broadcast_frame(data)

@@ -32,6 +32,7 @@ from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.tuper_owtt.teensy_interface import normalize_modem_id
+from succorfish_driver.nm3_frame import Nm3FrameKind, parse
 
 
 class SmarcPosReceiverNode(Node):
@@ -59,11 +60,17 @@ class SmarcPosReceiverNode(Node):
         line = line.strip()
         if not line:
             return
-        self.get_logger().info(f"Received line: {line}")
+        # The driver is shared: most lines are other nodes' traffic, not news.
+        self.get_logger().debug(f"Received line: {line}")
         # Expecting: #B<modem-id(3)><num_chars(2)><data>
         parsed = parse_pos_broadcast(line)
         if parsed is None:
-            self.get_logger().warning(f"Invalid or malformed position broadcast: {line}")
+            # A text #B on this driver is always a relay's ASCII position, so
+            # one that does not parse is a corrupt one; anything else is not ours.
+            frame = parse(line)
+            if frame is not None and frame.kind is Nm3FrameKind.BROADCAST:
+                self.get_logger().warning(
+                    f"Malformed position broadcast: {line}", throttle_duration_sec=5.0)
             return
         modem_id, lat, lon, depth, heading = parsed
         if modem_id != self.modem_id:

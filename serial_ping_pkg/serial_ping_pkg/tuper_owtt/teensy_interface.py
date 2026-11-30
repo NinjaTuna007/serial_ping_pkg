@@ -28,6 +28,8 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+from succorfish_driver.nm3_frame import Nm3FrameKind, length_prefixed, parse
+
 # The Teensy's one-way travel-time report: #I<delta_us>.
 _OWTT_DELTA_PREFIX = '#I'
 
@@ -96,16 +98,6 @@ def build_config_command(mode: TeensyMode, own_modem_id: int | str, listen_for_m
     return f"$Y{own}{code}"
 
 
-def build_gps_command(lat: float, lon: float) -> str:
-    """Build the ``$G<lat>,<lon>`` command that updates the transmitter's GPS.
-
-    Lat/lon are formatted with ``ascii_on_air.LATLON_DECIMALS``. The Teensy stores the
-    substring after ``$G`` and puts it on air unchanged.
-    """
-    from serial_ping_pkg.common.ascii_on_air import format_latlon
-    return f'$G{format_latlon(lat, lon)}'
-
-
 def build_telemetry_command(payload: bytes) -> bytes:
     """Build ``$K<nn><payload>`` for the transmitter.
 
@@ -117,7 +109,6 @@ def build_telemetry_command(payload: bytes) -> bytes:
     ``payload`` is the application (DCCL bytes); the command goes out with
     ``write_bytes``.
     """
-    from succorfish_driver.nm3_frame import length_prefixed
     return length_prefixed(b'$K', payload)
 
 
@@ -130,7 +121,6 @@ def build_broadcast_command(data: bytes) -> bytes:
     schedule -- handy for short control acknowledgements (e.g. ``OK``).
     The command goes out with ``write_bytes``.
     """
-    from succorfish_driver.nm3_frame import length_prefixed
     return length_prefixed(b'$B', data)
 
 
@@ -159,7 +149,6 @@ def parse_broadcast_payload(line: bytes | str) -> tuple[str, bytes] | None:
     application is always ``bytes``. Returns ``None`` if the frame is not a
     parseable broadcast.
     """
-    from succorfish_driver.nm3_frame import Nm3FrameKind, parse
     msg = parse(line)
     if msg is None or msg.kind is not Nm3FrameKind.BROADCAST:
         return None

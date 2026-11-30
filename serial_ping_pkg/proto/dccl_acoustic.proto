@@ -4,7 +4,7 @@ import "dccl/option_extensions.proto";
 
 // DCCL on-air bit layout for Succorfish NM3 (64-byte acoustic cap).
 // Contract for beacon.codec:=dccl. Packed by serial_ping_pkg.common.dccl_codec.
-// ASCII $G / $B / TEL: decimals live in ascii_on_air.py — a separate codec.
+// ASCII $B / TEL: decimals live in ascii_on_air.py — a separate codec.
 // Private one-byte DCCL IDs: 124-127 (http://gobysoft.org/wiki/DcclIdTable).
 // 126 = Command. code: 1 ABORT, 2 ABORT_ALL, 3 START_TELEMETRY,
 // 4 STOP_TELEMETRY, 5 OK, 6 ENOUGH, 7 ENOUGH_TASK.

@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     grp.add_argument('--listen', default='000',
                      help="Transmitter: modem id to wait for, 000=go first (default %(default)s).")
     grp.add_argument('--epochs', type=int, default=1,
-                     help="Transmitter: broadcast cadence in epochs 1-4 (default %(default)s).")
+                     help="Transmitter: broadcast cadence in PPS epochs, 1..3600 (default %(default)s).")
 
     # Split out ROS args (e.g. --ros-args -r __ns:=/teensy) so argparse ignores them.
     argv = sys.argv[1:] if argv is None else argv
