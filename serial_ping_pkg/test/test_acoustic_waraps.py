@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
+from serial_ping_pkg.common.acoustic_command import CommandCode
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
     RangeReport,
@@ -16,57 +16,34 @@ from serial_ping_pkg.owtt_beacon.acoustic_sensor import (
 )
 from serial_ping_pkg.owtt_beacon.agent_map import (
     Agent,
-    build_agent_tables,
     resolve_acoustic_goal,
 )
 
 
-def test_beacon_launch_arg_overwrites_the_yaml_modem():
-    by_name, by_modem = build_agent_tables(
-        {'agents': {'lolo': {'modem_id': '101', 'domain': 'subsurface'}}},
-        beacon_name='lolo',
-        beacon_modem_id='7',
-    )
-    assert by_name['lolo'].modem_id == '007'
-    assert by_name['lolo'].domain == 'subsurface'
-    assert '007' in by_modem
-    assert '101' not in by_modem
+def test_an_agent_normalises_its_modem_id_and_refuses_a_bad_one():
+    assert Agent('lolo', 7) == Agent('lolo', '007') == Agent('lolo', 7.0)
+    with pytest.raises(ValueError, match="'abc' is not a modem id"):
+        Agent('lolo', 'abc')
+    with pytest.raises(ValueError, match='not a modem id'):
+        Agent('lolo', '')
 
 
-def test_goal_resolves_an_agent_name_and_rejects_an_unknown_one():
-    agents = {
-        'lolo': Agent('lolo', '007', commands=[CommandCode.START_TELEMETRY, CommandCode.ABORT]),
-    }
-    assert resolve_acoustic_goal(CommandCode.START_TELEMETRY, {'target': 'lolo'}, agents) == '007'
-    with pytest.raises(ValueError, match='lolo does not accept stop_telemetry'):
-        resolve_acoustic_goal(CommandCode.STOP_TELEMETRY, {'target': 'lolo'}, agents)
-    assert resolve_acoustic_goal(CommandCode.ABORT_ALL, {}, agents) == ''
+def test_goal_resolves_the_beacon_or_a_modem_id_and_rejects_the_rest():
+    lolo = Agent('lolo', '007')
+    assert resolve_acoustic_goal(CommandCode.START_TELEMETRY, {'target': 'lolo'}, lolo) == '007'
+    assert resolve_acoustic_goal(CommandCode.ABORT, {'target': 7}, lolo) == '007'
+    assert resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '012'}, None) == '012'
+    assert resolve_acoustic_goal(CommandCode.ABORT_ALL, {}, lolo) == ''
     with pytest.raises(ValueError, match='unknown agent sam'):
-        resolve_acoustic_goal(CommandCode.ABORT, {'target': 'sam'}, agents)
-
-
-def test_goal_takes_a_modem_id_and_refuses_a_missing_target() -> None:
-    """A modem id resolves as itself unless its agent refuses the command; no target is an error."""
-    agents = {'lolo': Agent('lolo', '007', commands=[CommandCode.ABORT])}
-    assert resolve_acoustic_goal(CommandCode.ABORT, {'target': 7}, agents) == '007'
-    assert resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '012'}, agents) == '012'
+        resolve_acoustic_goal(CommandCode.ABORT, {'target': 'sam'}, lolo)
+    with pytest.raises(ValueError, match='unknown agent lolo'):
+        resolve_acoustic_goal(CommandCode.ABORT, {'target': 'lolo'}, None)
     with pytest.raises(ValueError, match='target agent is required'):
-        resolve_acoustic_goal(CommandCode.ABORT, {'target_modem': '007'}, agents)
-    with pytest.raises(ValueError, match='lolo does not accept enough'):
-        resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '007'}, agents)
+        resolve_acoustic_goal(CommandCode.ABORT, {'target_modem': '007'}, lolo)
     with pytest.raises(ValueError, match='target agent is required'):
-        resolve_acoustic_goal(CommandCode.ABORT, {'target': ''}, agents)
+        resolve_acoustic_goal(CommandCode.ABORT, {'target': ''}, lolo)
     with pytest.raises(ValueError, match='goal must be a JSON object'):
-        resolve_acoustic_goal(CommandCode.ABORT, 'lolo', agents)
-
-
-def test_yaml_agent_commands_parse_to_codes_and_reject_unknown_words():
-    by_name, _by_modem = build_agent_tables(
-        {'agents': {'sam': {'modem_id': '005', 'commands': 'abort, enough'}}})
-    assert by_name['sam'].commands == {CommandCode.ABORT, CommandCode.ENOUGH}
-    assert Agent('lolo', '007').commands == set(REQUEST_CODES)
-    with pytest.raises(ValueError, match='not a command'):
-        build_agent_tables({'agents': {'sam': {'modem_id': '005', 'commands': ['abort', 'dance']}}})
+        resolve_acoustic_goal(CommandCode.ABORT, 'lolo', lolo)
 
 
 def _no_warning(problem: str) -> None:

@@ -30,7 +30,6 @@
   <!-- The ENOUGH tests check our JSON against the officer's own parsers. -->
   <test_depend>waraps_officer</test_depend>
 
-  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-scipy</exec_depend>
   <exec_depend>python3-geographiclib</exec_depend>

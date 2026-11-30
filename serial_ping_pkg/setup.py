@@ -39,7 +39,7 @@ setup(
         *collect_data_files('launch', 'share/' + package_name + '/launch'),
         *collect_data_files('proto', 'share/' + package_name + '/proto'),
     ],
-    install_requires=['setuptools', 'pyyaml', 'numpy', 'scipy', 'paho-mqtt', 'geographiclib'],
+    install_requires=['setuptools', 'numpy', 'scipy', 'paho-mqtt', 'geographiclib'],
     extras_require={'test': ['pytest']},
     zip_safe=True,
     maintainer='Shekhar Devm Upadhyay',

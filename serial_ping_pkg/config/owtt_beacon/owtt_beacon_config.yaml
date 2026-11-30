@@ -1,9 +1,0 @@
-# Underwater agents the owtt_beacon stack knows by modem id, read by the
-# surface unit, the vehicle relay and the acoustic action node. Each node's
-# parameters have their defaults in its code.
-#
-# The beacon row comes from beacon.name / beacon.modem_id, which overwrite the
-# entry of that name, so a launch arg still retargets it. A further vehicle is
-# another block: modem_id, domain, and the commands that stick is allowed to
-# send it.
-agents: {}

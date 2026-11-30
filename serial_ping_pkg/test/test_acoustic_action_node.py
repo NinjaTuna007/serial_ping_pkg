@@ -86,7 +86,7 @@ def monotonic(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 def _verb(client: _Client) -> tuple[aan.AcousticVerb, _Server, _Node]:
     node = _Node()
-    verb = aan.AcousticVerb(node, CommandCode.ABORT, {'sam': Agent('sam', '005')}, client, _Server,
+    verb = aan.AcousticVerb(node, CommandCode.ABORT, Agent('sam', '005'), client, _Server,
                             service_wait_s=SERVICE_WAIT_S, answer_wait_s=ANSWER_WAIT_S)
     server = verb._server
     assert server.on_goal({'target': 'sam'})

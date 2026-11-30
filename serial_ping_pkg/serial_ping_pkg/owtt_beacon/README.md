@@ -204,8 +204,7 @@ agent). The stick bridge forwards it to
 subscribes to `+/unit/surface/+/+/sensor/acoustic` as well as the legacy
 range topics. A vehicle's own position on its WARA-PS agent comes from
 `acoustic_relay` (`relay_<vehicle>`, its `waraps_vehicle` and the bridge),
-not from these contacts. Vehicles besides the beacon go in the `agents:`
-table of `config/owtt_beacon/owtt_beacon_config.yaml`.
+not from these contacts.
 
 Acoustic commands for the broker are action servers (`acoustic_abort`,
 `acoustic_abort_all`, `acoustic_start_telemetry`, `acoustic_stop_telemetry`,
@@ -333,7 +332,7 @@ with `--ros-args -p`.
 | `listen_for_modem_id`                            | `000`                                                  | modem id to wait for before TX; `000` = go first                     |
 | `broadcast_interval_s`                           | `5`                                                    | Teensy on-air cadence in PPS epochs (firmware accepts 1..3600)       |
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
-| `beacon_name`                                    | `lolo`                                                 | beacon name in logs and the agent table (sources are under `robot_name`) |
+| `beacon_name`                                    | `lolo`                                                 | beacon name in logs (sources are under `robot_name`)                     |
 | `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`                    | subset of those four; position stays in every packet                 |
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |

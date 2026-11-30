@@ -35,10 +35,8 @@ from serial_ping_pkg.owtt_beacon.agent_map import (
     DEFAULT_BEACON_MODEM_ID,
     DEFAULT_BEACON_NAME,
     Agent,
-    build_agent_tables,
     resolve_acoustic_goal,
 )
-from serial_ping_pkg.utils import load_yaml_config
 
 # How often each action polls its service call for the answer.
 _ACTION_LOOP_HZ = 2.0
@@ -62,7 +60,7 @@ class AcousticVerb:
         self,
         node: Node,
         command: CommandCode,
-        agents_by_name: dict[str, Agent],
+        beacon: Agent | None,
         client: Client,
         server_cls: type,
         service_wait_s: float,
@@ -80,7 +78,7 @@ class AcousticVerb:
         # The lowercase name is both the action's suffix and the service word.
         self._word = command.name.lower()
         action_name = f'acoustic_{self._word}'
-        self._agents = agents_by_name
+        self._beacon = beacon
         self._client = client
         self._target = ''
         self._future: Future | None = None
@@ -104,7 +102,7 @@ class AcousticVerb:
 
     def _on_goal(self, goal: object) -> bool:
         try:
-            self._target = resolve_acoustic_goal(self._command, goal, self._agents)
+            self._target = resolve_acoustic_goal(self._command, goal, self._beacon)
         except ValueError as e:
             self._node.get_logger().error(str(e))
             return False
@@ -180,9 +178,8 @@ def main(args: list[str] | None = None) -> None:
     # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
     id_desc = ParameterDescriptor(dynamic_typing=True)
     beacon_modem = node.declare_parameter('beacon.modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value
-    # The agent table is shared data, not this node's parameters: it stays in the stack's yaml.
-    config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-    agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
+    # '' leaves only modem-id targets; anything else that is not a modem id fails here.
+    beacon = Agent(beacon_name, beacon_modem) if beacon_modem not in (None, '') else None
     service_wait_s = node.declare_parameter('action.service_wait_s', _SERVICE_WAIT_S).get_parameter_value().double_value
     answer_wait_s = node.declare_parameter('action.answer_wait_s', _ANSWER_WAIT_S).get_parameter_value().double_value
 
@@ -204,7 +201,7 @@ def main(args: list[str] | None = None) -> None:
         AcousticVerb(
             node,
             command,
-            agents_by_name,
+            beacon,
             client,
             GentlerActionServer,
             service_wait_s=service_wait_s,
@@ -212,7 +209,7 @@ def main(args: list[str] | None = None) -> None:
         )
         for command in REQUEST_CODES
     ]
-    names = ', '.join(agent.name for agent in agents_by_name.values()) or 'none'
+    names = f'{beacon.name} ({beacon.modem_id})' if beacon else 'modem ids only'
     node.get_logger().info(
         f'{len(verbs)} acoustic actions up for {names}. Health on {health_pub.topic_name}. '
         f'Service {PackageTopics.ACOUSTIC_COMMAND_SERVICE}.')

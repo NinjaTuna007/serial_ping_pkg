@@ -202,7 +202,6 @@ The follower does not take a leader list. The first broadcast from a modem opens
 - `smarc_msgs` (vehicle topic names) and `serial_ping_interfaces` (this package's topic names)
 - `succorfish_driver` / `succorfish_msgs` — the serial bridge these nodes talk to
   (run the driver's `teensy` profile)
-- Python: `pyyaml`
 - A Teensy 4.1 front-end on the serial port (owned by the driver), bridging to a
   Succorfish modem.
 

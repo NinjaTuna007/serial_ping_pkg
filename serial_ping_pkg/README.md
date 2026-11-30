@@ -28,8 +28,7 @@ same front-end is [`owtt_beacon`](serial_ping_pkg/owtt_beacon/README.md).
 | `tuper_owtt` | One-way travel time with a PPS/OCXO-disciplined Teensy front-end. Position on air is DCCL `Pose`. | [serial_ping_pkg/tuper_owtt/README.md](serial_ping_pkg/tuper_owtt/README.md) |
 | `owtt_beacon` | OWTT beacon telemetry (DCCL) + surface-unit reception + MQTT-fed triangulation. | [serial_ping_pkg/owtt_beacon/README.md](serial_ping_pkg/owtt_beacon/README.md) |
 
-Shared config loading lives in `serial_ping_pkg/utils.py`. Nodes talk to the
-modem through `succorfish_driver` via `serial_ping_pkg/common/driver_client.py`
+Nodes talk to the modem through `succorfish_driver` via `serial_ping_pkg/common/driver_client.py`
 (`DriverClient`) — they don't open the serial port themselves.
 
 Every position the nodes publish (`GeoPoint`, `NavSatFix`) carries its
@@ -88,7 +87,6 @@ or namespace.
 serial_ping_pkg/
 ├── proto/                     # on-air codecs (ASCII digits vs DCCL bits)
 ├── serial_ping_pkg/           # python source
-│   ├── utils.py               # shared config loader
 │   ├── common/                # driver_client.py, dccl_codec.py, acoustic commands
 │   ├── acoustic_relay/        # position broadcast/receive (+ pos_protocol.py)
 │   ├── tuper_owtt/            # OWTT leader/follower (Teensy front-end)

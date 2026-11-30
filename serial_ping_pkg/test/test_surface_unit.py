@@ -7,7 +7,6 @@ from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
-from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
 from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
 
@@ -26,10 +25,9 @@ OFFSET_TOL_US = 20.0
 
 def _unit(log: RecordingLogger, **overrides: object) -> SurfaceUnit:
     """A unit at HERE for beacon 'lolo' on modem 101, locking the offset after 2 samples."""
-    _by_name, by_modem = build_agent_tables({}, 'lolo', '101')
     config = dict(
         unit_name='stick_2', beacon_name='lolo', beacon_modem_id='101', own_modem_id='067',
-        agents_by_modem=by_modem, min_range_m=1.0, max_range_m=0.0,
+        min_range_m=1.0, max_range_m=0.0,
         auto_calibrate=True, offset_calibrator=OffsetCalibrator(CONFIGURED_US, min_samples=2),
         sound_velocity=C_MPS, is_commander=True, logger=log)
     config.update(overrides)
@@ -154,6 +152,6 @@ def test_listener_relays_but_does_not_transmit() -> None:
 def test_commander_without_a_beacon_modem_says_why() -> None:
     """No beacon modem id: nothing to address, and an error says so."""
     log = RecordingLogger()
-    unit = _unit(log, beacon_modem_id='', agents_by_modem={})
+    unit = _unit(log, beacon_modem_id='')
     assert unit.on_command_request(BeaconCommandRequest('START', 'r1')) is None
     assert log.said('error', 'Not transmitting START')

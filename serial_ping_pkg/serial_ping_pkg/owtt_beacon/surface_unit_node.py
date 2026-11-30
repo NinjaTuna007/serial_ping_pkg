@@ -32,7 +32,6 @@ import json
 
 from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
-from rclpy.publisher import Publisher
 from geographic_msgs.msg import GeoPoint
 from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
@@ -44,11 +43,10 @@ from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document
-from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME, build_agent_tables
+from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME, Agent
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
@@ -66,8 +64,10 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # Modem ids tolerate ros2 launch coercion (str '067', int 67): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
         # Only telemetry from this modem is accepted; '' accepts any (single-beacon deployments).
+        # Anything else that is not a modem id fails here, through Agent.
         beacon_modem_raw = self.declare_parameter('beacon.modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value
-        self.beacon_modem_id = ti.normalize_modem_id(beacon_modem_raw) if beacon_modem_raw not in (None, '') else ''
+        self.beacon_modem_id = (
+            Agent(self.beacon_name, beacon_modem_raw).modem_id if beacon_modem_raw not in (None, '') else '')
         self.own_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.own_modem_id', '067', id_desc).value)
         # Sanity band on the converted range. Anything below min (incl. negatives
@@ -91,16 +91,12 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.is_commander = self.declare_parameter('surface_unit.commander', False).get_parameter_value().bool_value
         # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
         _ensure_dccl()
-        # The agent table is shared data, not this node's parameters: it stays in the stack's yaml.
-        config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-        _agents_by_name, agents_by_modem = build_agent_tables(config, self.beacon_name, self.beacon_modem_id)
 
         self.unit = SurfaceUnit(
             unit_name=self.unit_name,
             beacon_name=self.beacon_name,
             beacon_modem_id=self.beacon_modem_id,
             own_modem_id=self.own_modem_id,
-            agents_by_modem=agents_by_modem,
             min_range_m=self.min_range_m,
             max_range_m=self.max_range_m,
             auto_calibrate=self.auto_calibrate,
@@ -160,7 +156,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # forwards it from /<robot>/waraps/sensor/acoustic.
         self.acoustic_pub = self.create_publisher(
             String, PackageTopics.WARA_PS_SENSOR_ACOUSTIC_TOPIC, 10)
-        self._range_pubs: dict[str, Publisher] = {self.beacon_name: self.range_pub}
 
         # --- subscriptions ---
         self.latlon_sub = self.create_subscription(
@@ -295,7 +290,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         report = self.unit.on_delta(delta_us, node_seconds(self))
         if report is None:
             return
-        self._range_publisher(report.beacon).publish(Float32(data=report.range_m))
+        self.range_pub.publish(Float32(data=report.range_m))
         self.acoustic_pub.publish(
             String(data=json.dumps(acoustic_document(self.unit.contacts.values()))))
         if self.mqtt is not None:
@@ -311,15 +306,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"offset={report.offset_us:.0f} us ({report.offset_src.value}), "
             f"c={report.sound_velocity:.1f} m/s ({report.sound_velocity_src.value}) "
             f"-> range={report.range_m:.2f} m")
-
-    def _range_publisher(self, beacon_label: str) -> Publisher:
-        """The range publisher for ``beacon_label``, created the first time that beacon is heard."""
-        pub = self._range_pubs.get(beacon_label)
-        if pub is None:
-            pub = self.create_publisher(
-                Float32, PackageTopics.OWTT_BEACON_RANGE_TOPIC.format(beacon=beacon_label), 10)
-            self._range_pubs[beacon_label] = pub
-        return pub
 
     def to_wire_mode(self) -> None:
         # Stop the MQTT loop alongside the Teensy reset.

@@ -19,7 +19,6 @@ from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource, make_contact
-from serial_ping_pkg.owtt_beacon.agent_map import Agent
 from serial_ping_pkg.owtt_beacon.command_channel import ACK_STATUS_OK, BeaconCommandAck, BeaconCommandRequest
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
@@ -76,7 +75,6 @@ class SurfaceUnit:
         beacon_name: str,
         beacon_modem_id: str,
         own_modem_id: str,
-        agents_by_modem: dict[str, Agent],
         min_range_m: float,
         max_range_m: float,
         auto_calibrate: bool,
@@ -90,7 +88,6 @@ class SurfaceUnit:
         self.beacon_name = beacon_name
         self.beacon_modem_id = beacon_modem_id
         self.own_modem_id = own_modem_id
-        self.agents_by_modem = agents_by_modem
         self.min_range_m = min_range_m
         self.max_range_m = max_range_m
         self.auto_calibrate = auto_calibrate
@@ -100,7 +97,7 @@ class SurfaceUnit:
         # Set by the node's subscriptions.
         self.unit_position: tuple[float, float] | None = None
         self.sound_velocity = sound_velocity
-        # Latest contact per beacon label, for the acoustic sensor document.
+        # Latest contact per beacon name, for the acoustic sensor document.
         self.contacts: dict[str, dict] = {}
         self._pending: _AwaitingDelta | None = None
         self._relaying: _RelayingCommand | None = None
@@ -110,17 +107,8 @@ class SurfaceUnit:
     # ---------------------------------------------------------------- ranging
 
     def accepts_modem(self, modem_id: str) -> bool:
-        """True for a modem in the agent map, or with no map, the configured beacon (any if unset)."""
-        if self.agents_by_modem:
-            return ti.normalize_modem_id(modem_id) in self.agents_by_modem
-        if not self.beacon_modem_id:
-            return True
-        return modem_id == self.beacon_modem_id
-
-    def beacon_label(self, modem_id: str) -> str:
-        """The agent name for ``modem_id``, else the configured beacon name."""
-        agent = self.agents_by_modem.get(ti.normalize_modem_id(modem_id))
-        return agent.name if agent is not None else self.beacon_name
+        """True for the configured beacon's modem, or any modem when none is configured."""
+        return not self.beacon_modem_id or ti.normalize_modem_id(modem_id) == self.beacon_modem_id
 
     def on_telemetry(self, modem_id: str, payload: bytes | str) -> dict | None:
         """Decode a telemetry broadcast and wait for its delta.
@@ -183,10 +171,9 @@ class SurfaceUnit:
                 throttle_duration_sec=5.0)
             return None
 
-        label = self.beacon_label(pending.modem_id)
         report = RangeReport(
             surface_unit=self.unit_name,
-            beacon=label,
+            beacon=self.beacon_name,
             beacon_modem_id=pending.modem_id,
             stamp=now,
             unit_lat=self.unit_position[0] if self.unit_position else None,
@@ -199,7 +186,7 @@ class SurfaceUnit:
             sound_velocity_src=c_src,
             telemetry=_jsonable_telemetry(pending.telemetry),
         )
-        self.contacts[label] = make_contact(report)
+        self.contacts[self.beacon_name] = make_contact(report)
         return report
 
     def _resolve_offset(
