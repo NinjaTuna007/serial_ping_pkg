@@ -140,8 +140,8 @@ sudo apt install python3-dccl4 libdccl4
 is expected. Install it when you run OWTT (stick GPS and beacon telemetry).
 The position relay is ASCII and runs without it.
 
-If apt is not an option, extract the GobySoft debs to `~/.local/opt/dccl4` (or
-set `DCCL4_PREFIX`) so `dccl_codec` can find `libdccl.so` and the Python
+If apt is not an option, extract the GobySoft debs into a directory and set
+`DCCL4_PREFIX` to it, so `dccl_codec` can find `libdccl.so` and the Python
 extension. `setup.py` cannot pip-install libdccl.
 
 ### Build

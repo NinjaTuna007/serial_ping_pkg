@@ -39,7 +39,6 @@ from std_msgs.msg import Float32, Float64, String
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.acoustic_command import pack_command, unpack_command
 from serial_ping_pkg.common.command_rules import is_beacon_ok
-from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.common.spin import run_node
@@ -89,8 +88,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # acoustic START/STOP (so the modems never transmit on top of each other).
         # Every unit still listens for the beacon's OK and relays it to MQTT.
         self.is_commander = self.declare_parameter('surface_unit.commander', False).get_parameter_value().bool_value
-        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
-        _ensure_dccl()
 
         self.unit = SurfaceUnit(
             unit_name=self.unit_name,

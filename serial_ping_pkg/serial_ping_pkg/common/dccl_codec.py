@@ -22,56 +22,55 @@ import ctypes
 import math
 import os
 import sys
+import sysconfig
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from google.protobuf.message import Message
 
-# ---------------------------------------------------------------------------
-# libdccl is not on Ubuntu's default PYTHONPATH / ld path. A user-local prefix
-# from the GobySoft debs lives at ~/.local/opt/dccl4 (see journal). System
-# python3-dccl4 works too if it is already installed.
-# ---------------------------------------------------------------------------
 
-_DCCL4_PREFIX = os.environ.get(
-    'DCCL4_PREFIX', os.path.expanduser('~/.local/opt/dccl4'))
+def _use_unpacked_dccl4(prefix: Path) -> None:
+    """Put libdccl's GobySoft debs, unpacked under ``prefix``, on the import and library paths.
 
-
-# The libdccl module once _ensure_dccl has imported it (no type stubs, hence Any).
-dccl: Any = None
-_PREFIX = Path(_DCCL4_PREFIX)
-
-
-def _ensure_dccl() -> None:
-    """Import libdccl on first pack/unpack. ASCII codec never calls this."""
-    global dccl
-    if dccl is not None:
-        return
-    prefix = Path(_DCCL4_PREFIX)
-    libdir = prefix / 'usr' / 'lib' / 'x86_64-linux-gnu'
+    For a machine without the apt packages. Raises ``ImportError`` naming the
+    missing directory when ``prefix`` does not hold them.
+    """
     pydir = prefix / 'usr' / 'lib' / 'python3' / 'dist-packages'
-    if pydir.is_dir() and str(pydir) not in sys.path:
-        sys.path.insert(0, str(pydir))
-    if libdir.is_dir():
-        # The extension module links libdccl; preload so we don't need
-        # LD_LIBRARY_PATH in every launch file.
-        for name in ('libcrypto++.so.8', 'libdccl.so.31'):
-            so = libdir / name
-            if so.is_file():
-                ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
-    import dccl as _dccl  # after path + CDLL
-    # python3-dccl4 ships dccl/option_extensions_pb2.py from protoc 3.12. The
-    # default protobuf 4.x engine (upb) refuses that file ("Descriptors cannot
-    # be created directly"), and dccl_acoustic_pb2 imports it. Register a copy
-    # regenerated with protoc 25 from the same descriptor before anything
-    # imports the packaged one, so PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
-    # is not needed.
-    if 'dccl.option_extensions_pb2' not in sys.modules:
-        from serial_ping_pkg.common import dccl_option_extensions_pb2 as _opts
-        sys.modules['dccl.option_extensions_pb2'] = _opts
-        _dccl.option_extensions_pb2 = _opts
-    dccl = _dccl
+    # The deb's library directory is the platform's multiarch triplet
+    # (x86_64-linux-gnu on a laptop, aarch64-linux-gnu on a Pi).
+    libdir = prefix / 'usr' / 'lib' / sysconfig.get_config_var('MULTIARCH')
+    for needed in (pydir, libdir):
+        if not needed.is_dir():
+            raise ImportError(f'DCCL4_PREFIX={prefix}: no {needed}; unpack python3-dccl4 and libdccl4 there')
+    sys.path.insert(0, str(pydir))
+    # The extension module links libdccl; loading it first saves LD_LIBRARY_PATH in every launch.
+    for name in ('libcrypto++.so.8', 'libdccl.so.31'):
+        ctypes.CDLL(str(libdir / name), mode=ctypes.RTLD_GLOBAL)
+
+
+# apt's python3-dccl4 is on the default paths. DCCL4_PREFIX names an unpacked
+# install instead, on a machine where apt is not an option.
+_DCCL4_PREFIX = os.environ.get('DCCL4_PREFIX')
+if _DCCL4_PREFIX:
+    _use_unpacked_dccl4(Path(_DCCL4_PREFIX))
+
+import dccl  # noqa: E402  (after the paths above)
+
+# python3-dccl4 ships dccl/option_extensions_pb2.py from protoc 3.12. The
+# default protobuf 4.x engine (upb) refuses that file ("Descriptors cannot be
+# created directly"), and dccl_acoustic_pb2 imports it. Register a copy
+# regenerated with protoc 25 from the same descriptor before anything imports
+# the packaged one, so PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python is not
+# needed. A module that imports dccl_acoustic_pb2 imports this module first.
+if 'dccl.option_extensions_pb2' not in sys.modules:
+    from serial_ping_pkg.common import dccl_option_extensions_pb2 as _opts
+    sys.modules['dccl.option_extensions_pb2'] = _opts
+    dccl.option_extensions_pb2 = _opts
+
+# libdccl looks up the Python class by name when it decodes, so the generated
+# messages are loaded before any codec is.
+from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2  # noqa: E402
 
 
 # CRC-8-ATM / ITU-T I.432.1
@@ -116,12 +115,10 @@ def _codec() -> Any:
     global _CODEC
     if _CODEC is not None:
         return _CODEC
-    _ensure_dccl()
-    # Generated stubs must be imported before decode. libdccl looks up the
-    # Python class by name; encode-only callers (pack_pose / beacon TX) already
-    # import them, but a follower that only unpacks does not.
-    from serial_ping_pkg.common import dccl_acoustic_pb2 as _pb  # noqa: F401
-    for candidate in (_PREFIX / 'usr' / 'include', Path('/usr/include')):
+    include_dirs = [Path('/usr/include')]
+    if _DCCL4_PREFIX:
+        include_dirs.insert(0, Path(_DCCL4_PREFIX) / 'usr' / 'include')
+    for candidate in include_dirs:
         if (candidate / 'dccl' / 'option_extensions.proto').is_file():
             dccl.addProtoIncludePath(str(candidate))
             break
@@ -168,9 +165,7 @@ def _depth_in_field(depth: float | None) -> float | None:
 
 def pack_pose(lat: float, lon: float, depth: float | None = None) -> bytes:
     """Encode a ``Pose`` (id 125) plus CRC-8. Depth is clamped into its field, and omitted unless given."""
-    _ensure_dccl()
-    from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
-    msg = pb.Pose(lat=float(lat), lon=float(lon))
+    msg = acoustic_pb2.Pose(lat=float(lat), lon=float(lon))
     depth_m = _depth_in_field(depth)
     if depth_m is not None:
         msg.depth = depth_m

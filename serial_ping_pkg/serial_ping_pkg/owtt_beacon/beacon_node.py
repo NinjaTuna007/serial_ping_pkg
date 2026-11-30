@@ -43,7 +43,6 @@ from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME
 from serial_ping_pkg.common.acoustic_command import TELEMETRY_CODES, CommandCode
-from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 
 
 class BeaconNode(WireSafeSerialNode):
@@ -52,8 +51,6 @@ class BeaconNode(WireSafeSerialNode):
     def __init__(self) -> None:
         super().__init__('owtt_beacon_node')
 
-        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
-        _ensure_dccl()
         # Subset of position/depth/svs/speed.
         self.telemetry_fields = list(self.declare_parameter(
             'beacon.telemetry_fields', ['position', 'depth', 'svs', 'speed']).get_parameter_value().string_array_value)

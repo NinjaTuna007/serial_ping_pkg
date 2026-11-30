@@ -6,6 +6,10 @@ unit both use this encoding.
 
 from collections.abc import Iterable
 
+from serial_ping_pkg.common.dccl_codec import _depth_in_field, pack, unpack
+# After dccl_codec: it registers the dccl options this generated module imports.
+from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
+
 # Over the on-air budget, these go first, in this order; position stays.
 _TRIM_ORDER = ('speed', 'depth', 'svs')
 
@@ -31,10 +35,6 @@ def _encode_dccl(
     speed: float | None,
     max_payload_len: int,
 ) -> bytes:
-    from serial_ping_pkg.common.dccl_codec import _depth_in_field, _ensure_dccl, pack
-    _ensure_dccl()
-    from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
-
     enabled = set(enabled_fields)
     tokens = {
         'position': position,
@@ -87,10 +87,6 @@ def encode_telemetry(
 
 
 def _decode_dccl(payload: bytes) -> dict[str, object] | None:
-    from serial_ping_pkg.common.dccl_codec import _ensure_dccl, unpack
-    _ensure_dccl()
-    from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
-
     try:
         msg = unpack(payload)
     except Exception:

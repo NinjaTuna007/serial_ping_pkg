@@ -3,7 +3,7 @@
 Two layers:
 
 * ``beacon_telemetry``: DCCL ``BeaconTelemetry`` plus CRC-8. Tests need
-  ``python3-dccl4`` (user prefix ``~/.local/opt/dccl4`` is fine).
+  ``python3-dccl4``, or ``DCCL4_PREFIX`` pointing at its unpacked debs.
 * ``inference_node`` helpers; import-guarded for ROS/MQTT. The estimation
   itself is tested in ``test_beacon_estimation.py``.
 """
@@ -18,9 +18,8 @@ from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
     encode_telemetry,
     telemetry_fields,
 )
-from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, pack_pose, unpack
-
-_ensure_dccl()
+from serial_ping_pkg.common.dccl_codec import crc8_atm, pack, pack_pose, unpack
+# After dccl_codec: it registers the dccl options this generated module imports.
 from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
 from full_stack_harness import (

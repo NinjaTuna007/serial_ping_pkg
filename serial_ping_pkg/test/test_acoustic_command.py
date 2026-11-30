@@ -32,10 +32,8 @@ from serial_ping_pkg.common.command_rules import (
     enough_applies,
     enough_task_applies,
 )
-from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack_pose
+from serial_ping_pkg.common.dccl_codec import crc8_atm, pack_pose
 from serial_ping_pkg.common.waraps_signals import current_task_uuid, enough_task_exec_body, enough_tst_body
-
-_ensure_dccl()
 
 from full_stack_harness import (  # noqa: E402
     DRIVER_AVAILABLE,

@@ -24,6 +24,9 @@ Who acts on and acks a heard frame is ``command_rules``.
 from dataclasses import dataclass
 from enum import IntEnum
 
+from serial_ping_pkg.common.dccl_codec import pack, unpack
+# After dccl_codec: it registers the dccl options this generated module imports.
+from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 
@@ -121,17 +124,13 @@ def parse_target(text: str | None) -> int | None:
 
 def pack_command(frame: CommandFrame) -> bytes:
     """Encode ``frame`` as a DCCL ``Command`` plus CRC-8. Raises ``ValueError`` on a bad field."""
-    from serial_ping_pkg.common.dccl_codec import _ensure_dccl, pack
-    _ensure_dccl()
-    from serial_ping_pkg.common import dccl_acoustic_pb2 as pb
-
     code = CommandCode(frame.code)
     for name, value, limit in (
             ('dest', frame.dest, _MODEM_ID_MAX), ('sender', frame.sender, _MODEM_ID_MAX),
             ('seq', frame.seq, SEQ_MAX), ('confirm', frame.confirm, _CONFIRM_MAX)):
         if value < 0 or value > limit:
             raise ValueError(f'{name} {value} out of range')
-    msg = pb.Command(
+    msg = acoustic_pb2.Command(
         code=int(code), dest=frame.dest, sender=frame.sender, seq=frame.seq,
         confirm=frame.confirm)
     return pack(msg)
@@ -143,8 +142,6 @@ def unpack_command(blob: bytes) -> CommandFrame | None:
     A code outside ``CommandCode`` is not a valid command.
     """
     try:
-        from serial_ping_pkg.common.dccl_codec import _ensure_dccl, unpack
-        _ensure_dccl()
         msg = unpack(blob)
     except Exception:
         return None
