@@ -76,13 +76,14 @@ def test_crc8_mismatch_returns_none():
 
 
 def test_full_packet_keeps_position_and_fits_the_modem():
-    """Every field, including position, fits the 64-byte modem packet."""
+    """Every field, including position, fits the application the modem carries with the Teensy envelope."""
     from serial_ping_pkg.common.acoustic_command import CommandCode, parse_command
+    from serial_ping_pkg.owtt_beacon import beacon_telemetry
 
     payload = encode_telemetry(
         ['position', 'depth', 'svs', 'speed'],
         position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2)
-    assert len(payload) <= 64 - 20   # the modem packet less the Teensy's longest envelope
+    assert len(payload) <= beacon_telemetry._MAX_APPLICATION_BYTES
     again = encode_telemetry(
         ['position', 'depth', 'svs', 'speed'],
         position=(58.823300, 17.636100), depth=12.4, svs=1481.6, speed=1.2)
