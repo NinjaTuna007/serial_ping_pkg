@@ -38,27 +38,17 @@ class _HeardReport(RangeReport):
 
 @dataclass(frozen=True)
 class InferenceConfig:
-    """The ``inference.*`` parameters of the inference node; field names are the parameter names.
+    """The locator's ``inference.*`` parameters; field names are the parameter names.
 
     Renaming a field renames a public ROS parameter: every launch file that
-    sets it has to change too.
-
-    The defaults are the parameters' defaults.
-    The locator reads the estimation fields; the node reads the rest
-    (periods, frame, mirror publishing, command timing).
+    sets it has to change too. The defaults are the parameters' defaults: the
+    inference node declares each one with its field here as the default.
     """
 
-    update_period_s: float = 1.0
-    # Faster than update_period_s, so the fix glides along its velocity
-    # between range measurements instead of jumping.
-    publish_period_s: float = 0.1
     freshness_window_s: float = 10.0
     min_units: int = 2
-    frame_id: str = 'map'
     # Which of two candidates the first fix takes before there is a history.
     first_fix_prefer: FirstFixSide = FirstFixSide.NORTH
-    # With two receivers the fix is two-fold ambiguous; publish the mirror too.
-    publish_both: bool = True
     # Beacon depth (m, +down) when telemetry carries none; 0 = horizontal ranges.
     assumed_depth_m: float = 0.0
     # Constant-velocity motion model: resolves the mirror over time, clamps jumps.
@@ -79,9 +69,6 @@ class InferenceConfig:
     # further apart than max_clock_skew_s (an unsynced sender clock).
     use_report_stamp: bool = True
     max_clock_skew_s: float = 30.0
-    # START/STOP: give up after command_timeout_s, re-send every command_repeat_s.
-    command_timeout_s: float = 10.0
-    command_repeat_s: float = 1.5
 
 
 @dataclass

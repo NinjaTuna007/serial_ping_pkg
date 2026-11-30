@@ -409,7 +409,9 @@ locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
 The other `inference.*` parameters (periods, freshness window, `min_units`,
 `frame_id`, `publish_both`, `max_speed_mps`, `use_reported_position`, the EKF
 noise terms, `use_report_stamp`, `max_clock_skew_s`) are set with
-`--ros-args -p`; their defaults are in `InferenceConfig` (`beacon_locator.py`).
+`--ros-args -p`. The locator's defaults are in `InferenceConfig`
+(`beacon_locator.py`); the periods, `frame_id` and `publish_both` are declared
+with their defaults in `inference_node.py`.
 
 
 ## Command orchestration (START / STOP)
