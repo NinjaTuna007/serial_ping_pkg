@@ -23,8 +23,8 @@ def test_silent_until_start_then_seeds_for_the_window() -> None:
     epochs = [world.step(T0 + 1.0 + k) for k in range(5)]
     assert [len(epoch.reports) for epoch in epochs] == [3] * 5
     assert [epoch.seeding for epoch in epochs] == [True, True, True, False, False]
-    # The time gate runs out between broadcasts, so no epoch is the one that ended it.
-    assert not any(epoch.seeding_ended for epoch in epochs)
+    # The time gate runs out between broadcasts: the first broadcast without position says so.
+    assert [epoch.seeding_ended for epoch in epochs] == [False, False, False, True, False]
     assert all('position' in report.telemetry for report in epochs[0].reports)
     assert all('position' not in report.telemetry for report in epochs[3].reports)
 
@@ -35,6 +35,19 @@ def test_seed_count_ends_on_the_last_seeded_report() -> None:
     epochs = [world.step(T0 + k) for k in range(3)]
     assert [epoch.seeding for epoch in epochs] == [True, True, False]
     assert [epoch.seeding_ended for epoch in epochs] == [False, True, False]
+
+
+def test_a_stop_inside_the_seeding_window_closes_it_quietly() -> None:
+    """STOP while seeding: no done message for that window; the new one after START says it once."""
+    world = _world(seed_seconds=3.0)
+    world.on_command('START', T0)
+    assert [world.step(T0 + k).seeding_ended for k in range(2)] == [False, False]
+    world.on_command('STOP', T0 + 1.5)
+    assert world.step(T0 + 2.0) is None
+    world.on_command('START', T0 + 2.5)
+    epochs = [world.step(T0 + 3.0 + k) for k in range(4)]
+    assert [epoch.seeding for epoch in epochs] == [True, True, True, False]
+    assert [epoch.seeding_ended for epoch in epochs] == [False, False, False, True]
 
 
 def test_stop_silences_and_a_restart_measures_speed_afresh() -> None:

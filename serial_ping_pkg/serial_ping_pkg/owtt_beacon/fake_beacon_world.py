@@ -58,6 +58,10 @@ class _FakeBeaconState:
     broadcasting: bool
     seed_until: float        # s, caller's clock: seed position until then...
     seed_remaining: int      # ...and for at least this many more reports
+    # Seeding still open after the last broadcast: the time gate can close
+    # between broadcasts, and the next one has to say it ended. A START re-arms
+    # the window, so a STOP needs no reset.
+    seeding_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -83,7 +87,7 @@ class FakeBeaconEpoch:
     sound_velocity: float
     speed_mps: float
     seeding: bool                   # this epoch's telemetry carries the beacon's position
-    seeding_ended: bool             # ...and it was the last one that does
+    seeding_ended: bool             # seeding ended with this epoch (count ran out) or since the last one (time ran out)
     seed_seconds_left: float
 
 
@@ -247,6 +251,10 @@ class FakeBeaconWorld:
         if state.seed_remaining > 0:
             state.seed_remaining -= 1
         still_seeding = (now < state.seed_until) or (state.seed_remaining > 0)
+        # Was open, is closed now: the count gate closes with a broadcast, the
+        # time gate between two of them.
+        seeding_ended = (seeding or state.seeding_open) and not still_seeding
+        state.seeding_open = still_seeding
         return FakeBeaconEpoch(
             reports=reports,
             ranges_m=ranges_m,
@@ -255,6 +263,6 @@ class FakeBeaconWorld:
             sound_velocity=svs,
             speed_mps=speed,
             seeding=seeding,
-            seeding_ended=seeding and not still_seeding,
+            seeding_ended=seeding_ended,
             seed_seconds_left=max(0.0, state.seed_until - now),
         )
