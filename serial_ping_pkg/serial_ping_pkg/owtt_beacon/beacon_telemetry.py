@@ -6,9 +6,8 @@ unit both use this encoding.
 
 from collections.abc import Iterable
 
-_FORBIDDEN = (';', '\r', '\n')
-_TRIM_ORDER = ('bt', 'speed', 'depth', 'svs')
-_DCCL_BT_MAX = 16
+# Over the on-air budget, these go first, in this order; position stays.
+_TRIM_ORDER = ('speed', 'depth', 'svs')
 
 
 def telemetry_fields(enabled_fields: Iterable[str], sent_count: int, position_seed_count: int) -> list[str]:
@@ -24,36 +23,24 @@ def telemetry_fields(enabled_fields: Iterable[str], sent_count: int, position_se
     return fields
 
 
-def sanitize(text: object) -> str:
-    """Strip delimiter characters from a free-text value (e.g. the bt tip)."""
-    s = str(text)
-    for ch in _FORBIDDEN:
-        s = s.replace(ch, ' ')
-    return s.strip()
-
-
 def _encode_dccl(
     enabled_fields: Iterable[str],
     position: tuple[float, float] | None,
     depth: float | None,
     svs: float | None,
     speed: float | None,
-    bt: str | None,
-    max_bt_len: int,
     max_payload_len: int,
 ) -> bytes:
     from serial_ping_pkg.common.dccl_codec import _depth_in_field, _ensure_dccl, pack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
-    max_bt_len = min(int(max_bt_len), _DCCL_BT_MAX)
     enabled = set(enabled_fields)
     tokens = {
         'position': position,
         'depth': depth,
         'svs': svs,
         'speed': speed,
-        'bt': bt,
     }
 
     def build(toks: dict[str, object]) -> bytes:
@@ -69,11 +56,9 @@ def _encode_dccl(
             msg.svs = float(toks['svs'])
         if 'speed' in enabled and toks.get('speed') is not None:
             msg.speed = float(toks['speed'])
-        if 'bt' in enabled and toks.get('bt') is not None:
-            msg.bt = sanitize(toks['bt'])[:max_bt_len]
         if not (msg.HasField('lat') or msg.HasField('lon')
                 or msg.HasField('depth') or msg.HasField('svs')
-                or msg.HasField('speed') or msg.HasField('bt')):
+                or msg.HasField('speed')):
             return b''
         return pack(msg)
 
@@ -94,14 +79,11 @@ def encode_telemetry(
     depth: float | None = None,
     svs: float | None = None,
     speed: float | None = None,
-    bt: str | None = None,
-    max_bt_len: int = 32,
     max_payload_len: int = 0,
 ) -> bytes:
     """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer (precision is in the proto)."""
     return _encode_dccl(
-        enabled_fields, position, depth, svs, speed, bt,
-        max_bt_len, max_payload_len)
+        enabled_fields, position, depth, svs, speed, max_payload_len)
 
 
 def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
@@ -126,6 +108,7 @@ def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
         out['svs'] = msg.svs
     if msg.HasField('speed'):
         out['speed'] = msg.speed
+    # Nothing sends bt; kept so an older beacon's frame decodes.
     if msg.HasField('bt'):
         out['bt'] = msg.bt
     return out

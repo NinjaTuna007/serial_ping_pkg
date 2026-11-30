@@ -16,10 +16,9 @@ The beacon loops a **simple circle** (radius ``--traj-radius``) centred on a
 configurable offset from the scenario centre (default 90 m west and 150 m south),
 so the beacon -- and its estimate -- are clearly moving round and round.
 
-The simulated telemetry mirrors the beacon's real on-air sentence
-(``P<lat,lon>;D<depth>;C<svs>;S<speed>;B<bt>``): it carries depth, sound velocity,
-speed and the bt tip every report, and the beacon's own **position only while
-seeding** -- the first ``--seed-seconds`` (default 30 s) after each START -- then
+The simulated telemetry mirrors the beacon's DCCL ``BeaconTelemetry``: it
+carries depth, sound velocity and speed every report, and the beacon's own
+**position only while seeding** -- the first ``--seed-seconds`` (default 30 s) after each START -- then
 drops position (just like the real beacon saving acoustic bytes once seeded).
 
 The buoys are spread on a wide **East-West baseline ~4x the circle radius**
@@ -155,7 +154,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help='Include the beacon true GPS in telemetry for the first N seconds after each START (0=disabled)')
     p.add_argument('--seed-count', type=int, default=scenario.seed_count,
                    help='Also seed for at least the first N reports after each START (OR-ed with --seed-seconds; 0=off)')
-    p.add_argument('--bt-text', default=scenario.bt_text, help='Fake bt tip string in telemetry (mimics lolo, already basenamed)')
     p.add_argument('--seed', type=int, default=None, help='RNG seed for reproducible jitter/noise')
     p.add_argument('--autostart', action='store_true', default=scenario.autostart,
                    help='Begin broadcasting immediately instead of waiting for a START command')

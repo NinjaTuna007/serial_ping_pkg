@@ -45,7 +45,6 @@ class FakeBeaconConfig:
     offset_us: float = 0.0  # reported offset_us
     seed_seconds: float = 30.0  # seed position this long after each START, s
     seed_count: int = 0  # ...and for at least this many reports
-    bt_text: str = 'move_to'  # bt tip in telemetry
     beacon_name: str = DEFAULT_BEACON_NAME
     beacon_modem_id: str = DEFAULT_BEACON_MODEM_ID
     autostart: bool = False  # broadcast from the start, without a START
@@ -219,13 +218,12 @@ class FakeBeaconWorld:
             slant = math.hypot(horizontal, config.depth)
             rng = max(0.0, slant + self.rng.gauss(0.0, config.range_noise))
 
-            # Mirror lolo's on-air sentence: depth (D), svs (C), speed (S),
-            # bt (B) every report; position (P) only while seeding.
+            # Mirror the beacon's telemetry: depth, svs and speed every
+            # report; position only while seeding.
             telemetry = {
                 'depth': round(config.depth, 1),
                 'svs': round(svs, 1),
                 'speed': round(speed, 2),
-                'bt': config.bt_text,
             }
             if seeding:
                 telemetry['position'] = {'lat': beacon_lat, 'lon': beacon_lon}

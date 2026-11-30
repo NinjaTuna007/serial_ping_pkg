@@ -27,6 +27,7 @@ message BeaconTelemetry {
   optional double depth = 3 [(dccl.field) = { min: 0 max: 3000 precision: 2 }];
   optional double svs = 4 [(dccl.field) = { min: 1300 max: 1700 precision: 1 }];
   optional double speed = 5 [(dccl.field) = { min: 0 max: 10 precision: 2 }];
+  // Nothing sends bt; it stays so a frame from an older beacon still decodes.
   optional string bt = 6 [(dccl.field) = { max_length: 16 }];
 }
 

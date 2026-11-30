@@ -15,7 +15,6 @@ Telemetry sources, relative to the robot namespace the launch pushes:
     depth     smarc/depth           std_msgs/Float32 (metres, +down)
     svs       smarc/sound_velocity  std_msgs/Float64 (m/s)
     speed     smarc/speed           std_msgs/Float32
-    bt        waraps/sensor/bt      std_msgs/String (JSON, field 'tip')
 
 Broadcasting svs lets the surface units convert travel time to range with the
 beacon's in-situ sound velocity instead of a frozen default.
@@ -31,8 +30,6 @@ Command channel: ``acoustic_cmd_node`` hears the DCCL command and publishes
 follows that topic. It does not broadcast until a start arrives, unless
 ``autostart`` is set. The acoustic command node sends the DCCL ``OK``.
 """
-
-import json
 
 from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
@@ -58,9 +55,9 @@ class BeaconNode(WireSafeSerialNode):
 
         # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
         _ensure_dccl()
-        # Subset of position/depth/svs/speed/bt; empty falls back to bt only (below).
+        # Subset of position/depth/svs/speed.
         self.telemetry_fields = list(self.declare_parameter(
-            'beacon.telemetry_fields', ['position', 'depth', 'svs', 'speed', 'bt']).get_parameter_value().string_array_value)
+            'beacon.telemetry_fields', ['position', 'depth', 'svs', 'speed']).get_parameter_value().string_array_value)
         # The beacon does not broadcast until START_TELEMETRY, unless this is set.
         self.autostart = self.declare_parameter('beacon.autostart', False).get_parameter_value().bool_value
         # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
@@ -87,26 +84,10 @@ class BeaconNode(WireSafeSerialNode):
         commander_ids_raw = self.declare_parameter('beacon.commander_modem_ids', [], id_desc).value or []
         self.commander_modem_ids = {ti.normalize_modem_id(c) for c in commander_ids_raw}
         self.name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
-        # The field pulled from the bt JSON.
-        self.bt_json_field = self.declare_parameter('beacon.bt_json_field', 'tip').get_parameter_value().string_value
-        # Keep only the action-client name from the bt tip, dropping the trailing
-        # status, e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling" (saves bytes).
-        self.bt_name_only = self.declare_parameter('beacon.bt_name_only', True).get_parameter_value().bool_value
-        # The action name is a ROS-topic-like path; keep only the segment after
-        # the last '/', e.g. "/lolo/move_to" -> "move_to" (the prefix is the robot).
-        self.bt_basename = self.declare_parameter('beacon.bt_basename', True).get_parameter_value().bool_value
-        # Strip this leading prefix from the bt name, e.g. "A_Chilling" ->
-        # "Chilling" (the "A_" carries no info). Empty = keep as-is.
-        self.bt_strip_prefix = self.declare_parameter('beacon.bt_strip_prefix', 'A_').get_parameter_value().string_value
         # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64). The
         # encoded application is trimmed to this; the Teensy adds the envelope.
         self.max_onair_bytes = self.declare_parameter('beacon.max_onair_bytes', 64).get_parameter_value().integer_value
         self._max_payload_len = max(0, self.max_onair_bytes)
-        # Cap on the bt text (acoustic bandwidth).
-        self.max_bt_len = self.declare_parameter('beacon.max_bt_len', 32).get_parameter_value().integer_value
-
-        if not self.telemetry_fields:
-            self.telemetry_fields = ['bt']
 
         # Telemetry is gated by START/STOP commands (unless autostart is set).
         self.broadcasting = self.autostart
@@ -117,7 +98,6 @@ class BeaconNode(WireSafeSerialNode):
         self.latest_depth: float | None = None      # metres below surface (+down)
         self.latest_svs: float | None = None        # sound velocity, m/s
         self.latest_speed: float | None = None      # m/s
-        self.latest_bt: str | None = None
 
         # Hold off on $K telemetry until the Teensy reports #Y,OK (mode applied).
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
@@ -176,10 +156,6 @@ class BeaconNode(WireSafeSerialNode):
         if 'speed' in fields:
             sub = self.create_subscription(Float32, Topics.SPEED_TOPIC, self._speed_cb, 10)
             self.get_logger().info(f"Telemetry[speed] <- {sub.topic_name}")
-        if 'bt' in fields:
-            sub = self.create_subscription(
-                String, Topics.WARA_PS_SENSOR_BT_TOPIC, self._bt_cb, 10)
-            self.get_logger().info(f"Telemetry[bt] <- {sub.topic_name}")
 
     # ------------------------------------------------------------------ callbacks
 
@@ -194,30 +170,6 @@ class BeaconNode(WireSafeSerialNode):
 
     def _speed_cb(self, msg: Float32) -> None:
         self.latest_speed = float(msg.data)
-
-    def _bt_cb(self, msg: String) -> None:
-        # bt is published as a JSON string, e.g. {"agent-uuid": ..., "tip": "..."}.
-        # Extract the configured field; fall back to the raw string.
-        raw = msg.data
-        try:
-            obj = json.loads(raw)
-            tip = str(obj.get(self.bt_json_field, raw))
-        except (ValueError, TypeError):
-            tip = raw
-        if self.bt_name_only:
-            # Keep only the action-client name before the status parenthetical,
-            # e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling".
-            tip = tip.split(' (')[0].strip()
-        if self.bt_basename and '/' in tip:
-            # The action name is a ROS-topic-like path; keep the last segment,
-            # e.g. "/lolo/move_to" -> "move_to" or "ActionClient(/lolo/move_to)"
-            # -> "move_to". Strip wrapping punctuation left by parents like
-            # "ActionClient(...)".
-            tip = tip.rsplit('/', 1)[-1].strip(' ()[]{}')
-        if self.bt_strip_prefix and tip.startswith(self.bt_strip_prefix):
-            # Drop the useless leading prefix, e.g. "A_Chilling" -> "Chilling".
-            tip = tip[len(self.bt_strip_prefix):]
-        self.latest_bt = tip
 
     # ------------------------------------------------------------------ runtime
 
@@ -285,8 +237,6 @@ class BeaconNode(WireSafeSerialNode):
             depth=self.latest_depth,
             svs=self.latest_svs,
             speed=self.latest_speed,
-            bt=self.latest_bt,
-            max_bt_len=self.max_bt_len,
             max_payload_len=self._max_payload_len,
         )
         if not payload:
@@ -298,13 +248,12 @@ class BeaconNode(WireSafeSerialNode):
         if self._max_payload_len:
             full = bt_codec.encode_telemetry(
                 fields, position=self.latest_position, depth=self.latest_depth,
-                svs=self.latest_svs, speed=self.latest_speed, bt=self.latest_bt,
-                max_bt_len=self.max_bt_len)
+                svs=self.latest_svs, speed=self.latest_speed)
             if len(full) > self._max_payload_len:
                 self.get_logger().warning(
                     f"Telemetry payload {len(full)}B exceeds the "
                     f"{self.max_onair_bytes}B on-air limit; trimmed to {len(payload)}B. "
-                    f"Shorten bt (beacon.max_bt_len) or drop fields.",
+                    f"Drop fields (beacon.telemetry_fields).",
                     throttle_duration_sec=10.0)
 
         try:

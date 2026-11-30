@@ -16,7 +16,6 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
     decode_telemetry,
     encode_telemetry,
-    sanitize,
     telemetry_fields,
 )
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, pack_pose, unpack
@@ -30,7 +29,6 @@ from full_stack_harness import (
     exe,
     inject_until,
     teensy_replies,
-    wait_until,
 )
 
 
@@ -38,16 +36,11 @@ from full_stack_harness import (
 # Telemetry codec                                                             #
 # --------------------------------------------------------------------------- #
 
-def test_sanitize_strips_delimiters():
-    """Field/line delimiters are replaced with spaces and the result trimmed."""
-    assert sanitize("a;b\nx") == "a b x"
-
-
 def test_encode_decode_round_trip():
     """DCCL+CRC-8 round-trip recovers the numeric fields within proto grain."""
     payload = encode_telemetry(
-        ['position', 'depth', 'svs', 'speed', 'bt'],
-        position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2, bt='move_to')
+        ['position', 'depth', 'svs', 'speed'],
+        position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2)
     assert isinstance(payload, bytes)
     assert payload[-1] == crc8_atm(payload[:-1])
     out = decode_telemetry(payload)
@@ -56,21 +49,29 @@ def test_encode_decode_round_trip():
     assert out['depth'] == pytest.approx(12.3, abs=5e-3)
     assert out['svs'] == pytest.approx(1481.6, abs=5e-2)
     assert out['speed'] == pytest.approx(1.2, abs=5e-3)
-    assert out['bt'] == 'move_to'
+    assert set(out) == {'position', 'depth', 'svs', 'speed'}
+
+
+def test_an_older_beacons_bt_still_decodes():
+    """A frame from a beacon that still sent bt decodes, bt included."""
+    msg = acoustic_pb2.BeaconTelemetry()
+    msg.depth = 4.0
+    msg.bt = 'Chilling'
+    assert decode_telemetry(pack(msg)) == {'depth': pytest.approx(4.0), 'bt': 'Chilling'}
 
 
 def test_dccl_smaller_than_legacy_ascii_pose():
-    """Packed pose+svs+bt is denser than the old tagged ASCII string."""
+    """Packed pose+svs is denser than the old tagged ASCII string."""
     blob = encode_telemetry(
-        ['position', 'depth', 'svs', 'speed', 'bt'],
-        position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2, bt='move_to')
-    ascii_form = 'P58.8232290,17.6359980;D12.30;C1481.6;S1.20;Bmove_to'
+        ['position', 'depth', 'svs', 'speed'],
+        position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2)
+    ascii_form = 'P58.8232290,17.6359980;D12.30;C1481.6;S1.20'
     assert len(blob) < len(ascii_form)
 
 
 def test_crc8_mismatch_returns_none():
     """A flipped trailer byte is dropped, not decoded as a plausible lat."""
-    blob = encode_telemetry(['bt'], bt='hi')
+    blob = encode_telemetry(['speed'], speed=1.0)
     bad = blob[:-1] + bytes([blob[-1] ^ 0xFF])
     assert decode_telemetry(bad) is None
 
@@ -80,14 +81,12 @@ def test_full_packet_keeps_position_and_fits_the_modem():
     from serial_ping_pkg.common.acoustic_command import CommandCode, parse_command
 
     payload = encode_telemetry(
-        ['position', 'depth', 'svs', 'speed', 'bt'],
-        position=(58.823229, 17.635998), depth=12.3, svs=1481.6,
-        speed=1.2, bt='Chilling')
+        ['position', 'depth', 'svs', 'speed'],
+        position=(58.823229, 17.635998), depth=12.3, svs=1481.6, speed=1.2)
     assert len(payload) <= 64
     again = encode_telemetry(
-        ['position', 'depth', 'svs', 'speed', 'bt'],
-        position=(58.823300, 17.636100), depth=12.4, svs=1481.6,
-        speed=1.2, bt='Chilling')
+        ['position', 'depth', 'svs', 'speed'],
+        position=(58.823300, 17.636100), depth=12.4, svs=1481.6, speed=1.2)
     assert 'position' in decode_telemetry(again)
     assert parse_command('enough') is CommandCode.ENOUGH
     assert parse_command('ABORT') is CommandCode.ABORT
@@ -97,25 +96,25 @@ def test_full_packet_keeps_position_and_fits_the_modem():
 
 def test_encode_only_enabled_fields():
     """Fields not in the enabled set are omitted even if a value is given."""
-    payload = encode_telemetry(['bt'], position=(1.0, 2.0), bt='hi')
+    payload = encode_telemetry(['speed'], position=(1.0, 2.0), speed=0.5)
     out = decode_telemetry(payload)
-    assert out == {'bt': 'hi'}
+    assert out == {'speed': pytest.approx(0.5)}
 
 
 def test_telemetry_fields_add_position_only_while_seeding() -> None:
     """Position joins the first position_seed_count broadcasts, once, and never when already enabled."""
-    assert telemetry_fields(['bt'], 0, 2) == ['bt', 'position']
-    assert telemetry_fields(['bt'], 1, 2) == ['bt', 'position']
-    assert telemetry_fields(['bt'], 2, 2) == ['bt']
-    assert telemetry_fields(['bt'], 0, 0) == ['bt']
-    assert telemetry_fields(['position', 'bt'], 0, 3) == ['position', 'bt']
+    assert telemetry_fields(['depth'], 0, 2) == ['depth', 'position']
+    assert telemetry_fields(['depth'], 1, 2) == ['depth', 'position']
+    assert telemetry_fields(['depth'], 2, 2) == ['depth']
+    assert telemetry_fields(['depth'], 0, 0) == ['depth']
+    assert telemetry_fields(['position', 'depth'], 0, 3) == ['position', 'depth']
 
 
 @pytest.mark.parametrize('depth, on_wire', [(12.5, 12.5), (-0.3, 0.0), (5000.0, 3000.0), (float('nan'), None)])
 def test_depth_is_clamped_into_its_dccl_field(depth: float, on_wire: float | None) -> None:
     """Pose and BeaconTelemetry clamp depth to 0..3000 m instead of failing the pack; NaN leaves it out."""
     pose = unpack(pack_pose(59.0, 18.0, depth=depth))
-    telemetry = decode_telemetry(encode_telemetry(['depth', 'bt'], depth=depth, bt='x'))
+    telemetry = decode_telemetry(encode_telemetry(['depth', 'speed'], depth=depth, speed=0.5))
     if on_wire is None:
         assert not pose.HasField('depth') and 'depth' not in telemetry
     else:
@@ -133,14 +132,13 @@ def test_envelope_unwrap_returns_application():
     assert data == app
 
 
-def test_payload_budget_drops_bt_keeps_position():
-    """When over budget the free-text bt is sacrificed; position is preserved."""
+def test_payload_budget_keeps_position():
+    """Over budget, everything but position is dropped; DCCL bit-packing may leave it the same size."""
+    fields = ['position', 'depth', 'svs', 'speed']
+    full = encode_telemetry(fields, position=(1.0, 2.0), depth=3.0, svs=1480.0, speed=0.5)
     payload = encode_telemetry(
-        ['position', 'bt'], position=(1.0, 2.0), bt='X' * 16, max_payload_len=20)
-    out = decode_telemetry(payload)
-    assert out is not None
-    assert 'position' in out
-    assert 'bt' not in out
+        fields, position=(1.0, 2.0), depth=3.0, svs=1480.0, speed=0.5, max_payload_len=len(full) - 1)
+    assert decode_telemetry(payload) == {'position': (1.0, 2.0)}
 
 
 def test_dccl_mode_rejects_ascii():

@@ -20,7 +20,7 @@ beacon, publishing a `sensor_msgs/NavSatFix` for visualisation (e.g. Foxglove).
 ## Data flow
 
 1. **Beacon** subscribes to its telemetry sources, encodes the enabled fields
-  (default: bt tip only) into a compact payload, and sends `$K<nn><payload>` to
+  (default: position, depth, svs and speed) into a compact payload, and sends `$K<nn><payload>` to
    its Teensy (transmitter mode). The Teensy stores those bytes as-is and
    broadcasts `$Bnn<envelope><payload>` on its PPS/OCXO schedule.
 2. **Surface units** (receiver mode) get the relayed broadcast
@@ -44,7 +44,8 @@ Schema: [`proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto). Why
 `14.2334` as glyphs is not the same as DCCL bits, and how that differs from
 the driver byte pipe:
 [`proto/README.md`](../../proto/README.md). Optional fields are lat/lon, depth
-0–3000 m, svs, speed, and bt. Bounds live in that proto. Relay ASCII
+0–3000 m, svs and speed. Bounds live in that proto. `bt` (field 6) is
+decoded when a frame carries it; the beacon does not send it. Relay ASCII
 decimals stay in `ascii_on_air.py` (relay padded `DDD.DD` is still 999.99 m).
 
 Decoded fields stay a Python dict. The surface unit does **not** invent a ROS
@@ -55,10 +56,8 @@ START_TELEMETRY, STOP_TELEMETRY, abort, enough, and OK are DCCL `Command` (id 12
 
 Keep it small — the Succorfish NM3 caps a packet at **64 bytes** (timestamp
 envelope + DCCL + CRC-8). The beacon enforces this via
-`max_onair_bytes`. To save bytes the `bt` tip is reduced to the action-client
-name (`bt_name_only`), last path segment (`bt_basename`), with `A_` stripped
-(`bt_strip_prefix`). Proto `max_length` for `bt` is 16. The **default field
-set is `bt` only**.
+`max_onair_bytes`; over it, speed, then depth, then svs are dropped, and
+position stays. The default field set is position, depth, svs and speed.
 
 > Firmware note: `$K` is the host→Teensy command prefix (it would collide with
 > the modem's own `$T`). The Teensy shunts those opaque bytes on air (envelope
@@ -98,7 +97,6 @@ Subscribes, relative to the `robot_name` namespace the launch puts it in:
 - `smarc/depth` (`std_msgs/Float32`, m +down) — if `depth` enabled
 - `smarc/sound_velocity` (`std_msgs/Float64`, m/s) — if `svs` enabled
 - `smarc/speed` (`std_msgs/Float32`) — if `speed` enabled
-- `waraps/sensor/bt` (`std_msgs/String` JSON, field `tip`) — if `bt` enabled
 - `acoustic_telemetry` (`std_msgs/String`) — `START_TELEMETRY` / `STOP_TELEMETRY`
   from `acoustic_cmd_node`
 
@@ -231,7 +229,7 @@ The subscribe `+` wildcard means the inference node automatically picks up
   "stamp": 1781020261.2, "unit_lat": 58.82, "unit_lon": 17.63,
   "range_m": 62.3, "delta_us": 813649.0, "offset_us": 771600.0,
   "sound_velocity": 1481.6, "sound_velocity_src": "beacon",
-  "telemetry": {"bt": "A_Chilling (Status.RUNNING)", "svs": 1481.6}
+  "telemetry": {"depth": 4.0, "svs": 1481.6}
 }
 ```
 
@@ -256,13 +254,13 @@ false. `telemetry_senders` is the beacon's `commander_modem_ids` list; empty
 means anyone.
 
 ```bash
-# Beacon (on the beacon vehicle, e.g. lolo). Position, depth, sound velocity,
-# speed, and the behaviour-tree tip go out on every broadcast.
+# Beacon (on the beacon vehicle, e.g. lolo). Position, depth, sound velocity
+# and speed go out on every broadcast.
 ros2 launch serial_ping_pkg acoustic_cmd.launch \
     robot_name:=lolo own_modem_id:=007 handle_telemetry:=true
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
     beacon_name:=lolo own_modem_id:=007 \
-    telemetry_fields:="['position','depth','svs','speed','bt']" \
+    telemetry_fields:="['position','depth','svs','speed']" \
     position_seed_count:=0 \
     send_period_s:=0.2 broadcast_interval_s:=5 \
     commander_modem_ids:="[]"
@@ -336,20 +334,15 @@ with `--ros-args -p`.
 | `broadcast_interval_s`                           | `5`                                                    | Teensy on-air cadence in PPS epochs (firmware accepts 1..3600)       |
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
 | `beacon_name`                                    | `lolo`                                                 | beacon name in logs and the agent table (sources are under `robot_name`) |
-| `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`, `bt`              | subset of those five; position stays in every packet                 |
+| `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`                    | subset of those four; position stays in every packet                 |
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |
 | `autostart`                                      | `false`                                                | begin broadcasting without waiting for `START`                       |
 | `commander_modem_ids`                            | `[]`                                                   | modem ids allowed to command; `**[]` = anyone**                      |
 
 
-Shaping the `bt` text has no launch argument; set these parameters with
-`--ros-args -p` when needed: `beacon.bt_json_field` (`tip`, the field pulled
-from the `waraps/sensor/bt` JSON), `beacon.bt_name_only` (`true`, drop
-`(Status.RUNNING)`), `beacon.bt_basename` (`true`, `/lolo/move_to`→`move_to`),
-`beacon.bt_strip_prefix` (`A_`), `beacon.max_bt_len` (`32`; the DCCL proto caps
-`bt` at 16) and `beacon.max_onair_bytes` (`64`, the modem packet cap the
-encoded payload is trimmed to).
+`beacon.max_onair_bytes` (`64`, the modem packet cap the encoded payload is
+trimmed to) has no launch argument; set it with `--ros-args -p` when needed.
 
 > The on-air cadence is `broadcast_interval_s` (PPS-locked, set on the Teensy).
 > `send_period_s` is how often the host pushes a new `$K` over the cable. The
@@ -475,8 +468,7 @@ baseline ~4x the circle radius** (`--buoy-baseline`) just north of lolo's start,
 each **patrolling back and forth** along perpendicular tracks (`--buoy-patrol`,
 `--buoy-patrol-period`). The wide baseline keeps the triangulation geometry
 well-conditioned. The circle is centred on a configurable offset from the
-scenario centre (default **90 m west and 150 m south**). Its telemetry mirrors the beacon's real on-air sentence
-(`P;D;C;S;B` = position, depth, svs, speed, bt): depth/svs/speed/bt every report,
+scenario centre (default **90 m west and 150 m south**). Its telemetry mirrors the beacon's DCCL telemetry: depth/svs/speed every report,
 and **position only while seeding** — the first `--seed-seconds` (default 30 s)
 after each START, then position is dropped (as the real beacon does to save
 acoustic bytes).

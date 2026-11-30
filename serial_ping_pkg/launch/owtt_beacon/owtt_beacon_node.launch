@@ -28,7 +28,7 @@
 
     <!-- Beacon telemetry -->
     <arg name="beacon_name" default="lolo" description="Beacon name in logs and the agent table. Telemetry sources are relative to robot_name."/>
-    <arg name="telemetry_fields" default="['position','depth','svs','speed','bt']" description="Subset of position/depth/svs/speed/bt. Position stays on every broadcast."/>
+    <arg name="telemetry_fields" default="['position','depth','svs','speed']" description="Subset of position/depth/svs/speed. Position stays on every broadcast."/>
     <arg name="send_period_s" default="0.2" description="How often the host pushes a fresh $K to the Teensy. Faster than the 1-epoch payload lifetime so the on-air slot carries current data."/>
     <arg name="position_seed_count" default="0" description="Extra GPS broadcasts when position is not a permanent field. 0 keeps the field list as written."/>
 
