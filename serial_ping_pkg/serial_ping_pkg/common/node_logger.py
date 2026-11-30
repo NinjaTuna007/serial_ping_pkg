@@ -18,7 +18,7 @@ class NodeLogger(Protocol):
     def info(self, message: str, *, throttle_duration_sec: float = ...) -> object:
         """Log at info level."""
 
-    def warn(self, message: str, *, throttle_duration_sec: float = ...) -> object:
+    def warning(self, message: str, *, throttle_duration_sec: float = ...) -> object:
         """Log at warning level."""
 
     def error(self, message: str, *, throttle_duration_sec: float = ...) -> object:

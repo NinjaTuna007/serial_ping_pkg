@@ -106,11 +106,11 @@ class WireSafeSerialNode(Node):
                        and time.monotonic() < deadline):
                     time.sleep(_POLL_S)
                 if self.driver.tx_pub.get_subscription_count() == 0:
-                    self.get_logger().warn(
+                    self.get_logger().warning(
                         "succorfish_driver is up but has not matched our tx "
                         "publisher; the first config command may be dropped.")
             else:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     "succorfish_driver not detected yet; startup commands may be "
                     "dropped until it comes up.")
         return self.driver
@@ -162,7 +162,7 @@ class WireSafeSerialNode(Node):
     def _retry_config_if_needed(self) -> None:
         if self.config_confirmed or not self._config_cmd:
             return
-        self.get_logger().warn(
+        self.get_logger().warning(
             f"No {self._expected_ok_prefix} yet; retrying {self._config_cmd!r}")
         self.send_command(self._config_cmd)
 
@@ -172,7 +172,7 @@ class WireSafeSerialNode(Node):
             return False
         if line.startswith('#E,Y,'):
             # ADDR_TIMEOUT / BUSY / ADDRESS_REJECTED / BAD_*: keep retrying.
-            self.get_logger().warn(f"Teensy config error: {line}")
+            self.get_logger().warning(f"Teensy config error: {line}")
             self.config_confirmed = False
             return True
         if self._expected_ok_prefix and line.startswith(self._expected_ok_prefix):

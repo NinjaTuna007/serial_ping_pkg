@@ -68,7 +68,7 @@ class SmarcPosReceiverNode(Node):
         # Expecting: #B<modem-id(3)><num_chars(2)><data>
         parsed = parse_pos_broadcast(line)
         if parsed is None:
-            self.get_logger().warn(f"Invalid or malformed position broadcast: {line}")
+            self.get_logger().warning(f"Invalid or malformed position broadcast: {line}")
             return
         modem_id, lat, lon, depth, heading = parsed
         if modem_id != self.modem_id:

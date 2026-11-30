@@ -151,7 +151,7 @@ class BeaconNode(WireSafeSerialNode):
 
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
-            self.get_logger().warn("Started in WIRE mode: Teensy is transparent, beacon is passive.")
+            self.get_logger().warning("Started in WIRE mode: Teensy is transparent, beacon is passive.")
             return
 
         # Configure the Teensy as a transmitter; retry until #Y,OK.
@@ -324,7 +324,7 @@ class BeaconNode(WireSafeSerialNode):
                 svs=self.latest_svs, speed=self.latest_speed, bt=self.latest_bt,
                 max_bt_len=self.max_bt_len)
             if len(full) > self._max_payload_len:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f"Telemetry payload {len(full)}B exceeds the "
                     f"{self.max_onair_bytes}B on-air limit; trimmed to {len(payload)}B. "
                     f"Shorten bt (beacon.max_bt_len) or drop fields.",

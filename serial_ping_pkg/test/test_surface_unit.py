@@ -93,17 +93,17 @@ def test_delta_without_telemetry_and_out_of_band_ranges_give_no_report_and_say_w
     log = RecordingLogger()
     unit = _unit(log, auto_calibrate=False)
     assert unit.on_delta(DELTA_US, now=10.0) is None
-    assert 'no preceding telemetry' in log.messages('warn')[-1]
+    assert 'no preceding telemetry' in log.messages('warning')[-1]
     unit.on_telemetry('101', _telemetry(seeded=False))
     assert unit.on_delta(CONFIGURED_US - 1000.0, now=11.0) is None
-    assert 'offset is too large' in log.messages('warn')[-1]
+    assert 'offset is too large' in log.messages('warning')[-1]
     assert unit.on_delta(DELTA_US, now=12.0) is None
-    assert 'no preceding telemetry' in log.messages('warn')[-1]
+    assert 'no preceding telemetry' in log.messages('warning')[-1]
     capped_log = RecordingLogger()
     capped = _unit(capped_log, auto_calibrate=False, max_range_m=100.0)
     capped.on_telemetry('101', _telemetry(seeded=False))
     assert capped.on_delta(DELTA_US, now=10.0) is None
-    assert 'above owtt.max_range_m' in capped_log.messages('warn')[-1]
+    assert 'above owtt.max_range_m' in capped_log.messages('warning')[-1]
 
 
 def test_report_carries_the_unit_and_becomes_the_beacons_contact() -> None:
@@ -124,9 +124,9 @@ def test_telemetry_from_another_modem_or_corrupt_is_dropped() -> None:
     unit = _unit(log)
     assert unit.on_telemetry('055', _telemetry()) is None
     assert unit.on_telemetry('101', b'\x01\x02\x03\x04') is None
-    assert 'CRC-8 / DCCL decode failed' in log.messages('warn')[-1]
+    assert 'CRC-8 / DCCL decode failed' in log.messages('warning')[-1]
     assert unit.on_delta(DELTA_US, now=10.0) is None
-    assert 'no preceding telemetry' in log.messages('warn')[-1]
+    assert 'no preceding telemetry' in log.messages('warning')[-1]
 
 
 def test_commander_transmits_each_request_and_relays_one_ack() -> None:

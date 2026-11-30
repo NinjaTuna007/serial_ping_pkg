@@ -149,7 +149,7 @@ class BeaconLocator:
         skew = recv - float(stamp)      # transport latency (+) plus clock offset
         if -self.config.max_clock_skew_s <= skew <= self.config.max_clock_skew_s:
             return float(stamp)
-        self.logger.warn(
+        self.logger.warning(
             f"Report from '{report.surface_unit}' has stamp {skew:.1f}s from arrival "
             f"(> max_clock_skew_s {self.config.max_clock_skew_s:.0f}s); clock likely "
             "unsynced -- using arrival time.", throttle_duration_sec=10.0)
@@ -249,7 +249,7 @@ class BeaconLocator:
         if not self.ekf.started:
             start = self._single_start_position(report)
             if start is None:
-                self.logger.warn(
+                self.logger.warning(
                     "Single receiver only and no known initial position (set "
                     "inference.initial_lat/lon, broadcast a seed position, or get one "
                     "multi-receiver fix first); cannot start range-only filter.",
@@ -282,8 +282,8 @@ class BeaconLocator:
 
         geos = pair_solutions(anchors, ranges, lat0, lon0)
         if not geos:
-            self.logger.warn("Surface units report identical positions; cannot triangulate.",
-                             throttle_duration_sec=5.0)
+            self.logger.warning("Surface units report identical positions; cannot triangulate.",
+                                throttle_duration_sec=5.0)
             return []
 
         # Refine each candidate seed over ALL anchors. For >=3 receivers both
@@ -302,7 +302,7 @@ class BeaconLocator:
         if d <= 0.0:
             return slant_m
         if slant_m <= d:
-            self.logger.warn(
+            self.logger.warning(
                 f"Slant range {slant_m:.1f}m <= beacon depth {d:.1f}m; "
                 f"clamping horizontal range to {_OVERHEAD_RANGE_M}m.", throttle_duration_sec=10.0)
             return _OVERHEAD_RANGE_M

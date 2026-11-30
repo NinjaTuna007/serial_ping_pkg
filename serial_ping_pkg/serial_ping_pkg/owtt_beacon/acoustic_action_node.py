@@ -93,7 +93,7 @@ class AcousticVerb:
         """Accept a cancel only while the command has not gone to the service yet."""
         with self._lock:
             if self._sent:
-                self._node.get_logger().warn(
+                self._node.get_logger().warning(
                     f'Cannot cancel {self._word}: it is already on the air and cannot be recalled; '
                     'the action ends with the service\'s answer.')
                 return False

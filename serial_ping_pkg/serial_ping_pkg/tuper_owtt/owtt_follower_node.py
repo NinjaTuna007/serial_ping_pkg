@@ -158,7 +158,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
-            self.get_logger().warn("Started in WIRE mode: Teensy is transparent, follower is passive.")
+            self.get_logger().warning("Started in WIRE mode: Teensy is transparent, follower is passive.")
             return
 
         # Put the Teensy into receiver mode; retry until #Y,OK confirms apply.

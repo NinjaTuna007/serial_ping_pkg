@@ -96,7 +96,7 @@ def test_cancel_is_refused_once_the_command_is_on_the_air(monotonic: list[float]
     assert server.loop() is None
     assert client.sent == [('abort', '005')]
     assert server.on_cancel() is False
-    assert node.log.said('warn', 'cannot be recalled')
+    assert node.log.said('warning', 'cannot be recalled')
     client.future.response = type('Response', (), {'success': True, 'message': 'ack from 005'})()
     assert server.loop() is True
 

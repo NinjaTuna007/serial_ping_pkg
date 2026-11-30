@@ -35,7 +35,7 @@ def modem_latlon(
     try:
         geopoint = georef.point_stamped_to_geopoint(modem_origin)
     except TransformException as e:
-        logger.warn(
+        logger.warning(
             f'No position for {frame} from tf yet ({e}); {what_skipped}.',
             throttle_duration_sec=_WARN_PERIOD_S)
         return None

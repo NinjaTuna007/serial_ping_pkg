@@ -213,9 +213,9 @@ class InferenceNode(Node):
         reports = expand_mqtt_reports(
             payload,
             self.beacon_name,
-            lambda problem: self.get_logger().warn(f"{problem} (on {topic})", throttle_duration_sec=5.0))
+            lambda problem: self.get_logger().warning(f"{problem} (on {topic})", throttle_duration_sec=5.0))
         if reports is None:
-            self.get_logger().warn(f"Bad MQTT payload on {topic}", throttle_duration_sec=5.0)
+            self.get_logger().warning(f"Bad MQTT payload on {topic}", throttle_duration_sec=5.0)
             return
         now = node_seconds(self)
         with self._lock:
@@ -230,7 +230,7 @@ class InferenceNode(Node):
         try:
             ack = BeaconCommandAck.from_dict(json.loads(payload))
         except ValueError as e:
-            self.get_logger().warn(f"Ignoring command ack: {e}", throttle_duration_sec=5.0)
+            self.get_logger().warning(f"Ignoring command ack: {e}", throttle_duration_sec=5.0)
             return
         with self._commander_lock:
             closed = self.commander.on_ack(ack)

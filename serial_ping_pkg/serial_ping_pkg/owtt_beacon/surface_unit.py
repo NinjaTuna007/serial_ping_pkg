@@ -136,7 +136,7 @@ class SurfaceUnit:
             return None
         telemetry = bt_codec.decode_telemetry(payload)
         if telemetry is None:
-            self.logger.warn(
+            self.logger.warning(
                 "Dropping telemetry frame (CRC-8 / DCCL decode failed).", throttle_duration_sec=5.0)
             self._pending = None
             return None
@@ -150,7 +150,7 @@ class SurfaceUnit:
         beacon's entry in ``contacts``.
         """
         if self._pending is None:
-            self.logger.warn(
+            self.logger.warning(
                 "Got OWTT delta with no preceding telemetry frame, ignoring.", throttle_duration_sec=5.0)
             return None
         pending, self._pending = self._pending, None
@@ -179,7 +179,7 @@ class SurfaceUnit:
                 why = f"below owtt.min_range_m ({self.min_range_m:.1f} m)"
             else:
                 why = f"above owtt.max_range_m ({self.max_range_m:.1f} m)"
-            self.logger.warn(
+            self.logger.warning(
                 f"Dropping unphysical range {rng:.1f} m ({why}); "
                 f"delta={delta_us} us, offset={offset_us:.0f} us ({offset_src.value}), c={c:.1f} m/s.",
                 throttle_duration_sec=5.0)

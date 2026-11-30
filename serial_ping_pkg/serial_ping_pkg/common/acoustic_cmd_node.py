@@ -219,7 +219,7 @@ class AcousticCmdNode(Node):
         origin = f"{code.name} from {cmd.sender:03d} seq {cmd.seq}"
         if code in (CommandCode.ABORT, CommandCode.ABORT_ALL):
             self._abort_pub.publish(Empty())
-            self.get_logger().warn(f"{origin}; published {self._abort_pub.topic_name}.")
+            self.get_logger().warning(f"{origin}; published {self._abort_pub.topic_name}.")
             return True
         if code is CommandCode.ENOUGH:
             body = enough_tst_body(self._robot_name)
@@ -227,13 +227,13 @@ class AcousticCmdNode(Node):
             msg = String()
             msg.data = json.dumps(body)
             self._enough_pub.publish(msg)
-            self.get_logger().warn(f"{origin}; published {self._enough_pub.topic_name}.")
+            self.get_logger().warning(f"{origin}; published {self._enough_pub.topic_name}.")
             return True
         if code is CommandCode.ENOUGH_TASK:
             with self._lock:
                 task_uuid = self._current_task_uuid
             if not task_uuid:
-                self.get_logger().warn(f"{origin}; no running task, queue left as it is.")
+                self.get_logger().warning(f"{origin}; no running task, queue left as it is.")
                 return False
             body = enough_task_exec_body(task_uuid)
             body['com-uuid'] = (
@@ -241,7 +241,7 @@ class AcousticCmdNode(Node):
             msg = String()
             msg.data = json.dumps(body)
             self._exec_pub.publish(msg)
-            self.get_logger().warn(f"{origin}; task {task_uuid} on {self._exec_pub.topic_name}.")
+            self.get_logger().warning(f"{origin}; task {task_uuid} on {self._exec_pub.topic_name}.")
             return True
         msg = String()
         msg.data = code.name
@@ -312,7 +312,7 @@ class AcousticCmdNode(Node):
                     f"ack from {who:03d} for {code.name} {dest:03d} "
                     f"on attempt {attempt}")
                 return response
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f'No ack from {dest:03d} for seq {seq} (attempt {attempt}).')
         response.success = False
         response.message = (

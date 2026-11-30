@@ -35,12 +35,12 @@ class VehicleRelay:
         try:
             document = json.loads(payload)
         except (TypeError, ValueError):
-            self._node.get_logger().warn(
+            self._node.get_logger().warning(
                 f'Bad acoustic document on {topic}', throttle_duration_sec=5.0)
             return
         publishes, warnings = self._relay.observe(topic, document, now)
         for warning in warnings:
-            self._node.get_logger().warn(warning, throttle_duration_sec=5.0)
+            self._node.get_logger().warning(warning, throttle_duration_sec=5.0)
         for mqtt_topic, body in publishes:
             self._mqtt.publish(mqtt_topic, body, qos=self._qos)
             self._node.get_logger().info(f'-> {mqtt_topic}')

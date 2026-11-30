@@ -69,7 +69,7 @@ class MqttClient:
         try:
             self._client.connect_async(self.host, self.port, self.keepalive)
         except Exception as e:  # pragma: no cover - DNS/socket setup
-            self.logger.warn(f"[mqtt] connect_async failed: {e}")
+            self.logger.warning(f"[mqtt] connect_async failed: {e}")
         self._client.loop_start()
 
     def stop(self) -> None:
@@ -95,11 +95,11 @@ class MqttClient:
             for topic, qos in self._subscriptions:
                 client.subscribe(topic, qos)
         else:
-            self.logger.warn(f"[mqtt] connect failed (rc={rc})")
+            self.logger.warning(f"[mqtt] connect failed (rc={rc})")
 
     def _on_disconnect(self, client: mqtt.Client, userdata: object, rc: int) -> None:
         self.connected = False
-        self.logger.warn(f"[mqtt] disconnected (rc={rc}); will auto-reconnect")
+        self.logger.warning(f"[mqtt] disconnected (rc={rc}); will auto-reconnect")
 
     def _on_message(self, client: mqtt.Client, userdata: object, msg: mqtt.MQTTMessage) -> None:
         if self._message_handler is None:

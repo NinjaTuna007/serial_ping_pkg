@@ -168,7 +168,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
-            self.get_logger().warn("Started in WIRE mode: Teensy is transparent, surface unit is passive.")
+            self.get_logger().warning("Started in WIRE mode: Teensy is transparent, surface unit is passive.")
             return
 
         self.arm_config_retry(
@@ -240,7 +240,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         try:
             request = BeaconCommandRequest.from_dict(json.loads(payload))
         except ValueError as e:
-            self.get_logger().warn(f"Ignoring MQTT command on {topic}: {e}", throttle_duration_sec=5.0)
+            self.get_logger().warning(f"Ignoring MQTT command on {topic}: {e}", throttle_duration_sec=5.0)
             return
         frame = self.unit.on_command_request(request)
         if frame is None:
@@ -326,7 +326,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             self.mqtt.publish(topic, report.to_json(), qos=self.mqtt_qos)
 
         if report.unit_lat is None:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"range={report.range_m:.2f} m but own position unknown ({self.latlon_sub.topic_name} "
                 "not received yet); report has null position.", throttle_duration_sec=5.0)
         self.get_logger().info(

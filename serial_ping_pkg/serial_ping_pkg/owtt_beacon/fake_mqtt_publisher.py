@@ -87,7 +87,7 @@ class _StdoutLogger:
         """Print an info line."""
         self._print('INFO', message)
 
-    def warn(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
+    def warning(self, message: str, *, throttle_duration_sec: float = 0.0) -> None:
         """Print a warning."""
         self._print('WARN', message)
 
@@ -180,8 +180,8 @@ def main(argv: list[str] | None = None) -> None:
              f"({args.traj_offset_east:+.0f} E, {args.traj_offset_north:+.0f} N) m, "
              f"lap={args.loop_period:.0f} s -> speed {v_mean:.2f} m/s, depth {args.depth:.1f} m.")
     if v_max > 2.0:
-        log.warn(f"Beacon speed {v_max:.2f} m/s exceeds the XUUV's ~2 m/s cap; "
-                 "the inference motion clamp may lag. Raise --loop-period or lower --traj-radius.")
+        log.warning(f"Beacon speed {v_max:.2f} m/s exceeds the XUUV's ~2 m/s cap; "
+                    "the inference motion clamp may lag. Raise --loop-period or lower --traj-radius.")
     baseline = world.baseline_m
     log.info(f"{n_units} buoys on a {baseline:.0f} m E-W baseline (~{baseline / args.traj_radius:.0f}x the "
              f"circle radius), {args.buoy_north_gap:.0f} m north of lolo's start, patrolling "
@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             request = BeaconCommandRequest.from_dict(json.loads(payload))
         except ValueError as e:
-            log.warn(f"ignoring command: {e}")
+            log.warning(f"ignoring command: {e}")
             return
         command, rid = request.command, request.request_id
         if command not in ('START', 'STOP'):

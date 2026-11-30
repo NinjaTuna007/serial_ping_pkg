@@ -38,11 +38,11 @@ def test_modem_latlon_reads_the_frame_origin() -> None:
     logger = RecordingLogger()
     assert modem_latlon(georef, MODEM_FRAME, logger, 'not pushing $K') == HERE
     assert georef.frames_asked == [MODEM_FRAME]
-    assert logger.messages('warn') == []
+    assert logger.messages('warning') == []
 
 
 def test_modem_latlon_warns_and_returns_none_before_tf() -> None:
     """Until tf has the frame: None, and a warning naming the frame and what was skipped."""
     logger = RecordingLogger()
     assert modem_latlon(_FakeGeoref(has_frame=False), MODEM_FRAME, logger, 'not pushing $K') is None
-    assert MODEM_FRAME in logger.messages('warn')[-1] and 'not pushing $K' in logger.messages('warn')[-1]
+    assert MODEM_FRAME in logger.messages('warning')[-1] and 'not pushing $K' in logger.messages('warning')[-1]

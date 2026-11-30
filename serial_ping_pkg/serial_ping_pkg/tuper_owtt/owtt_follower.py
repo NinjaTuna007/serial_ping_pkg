@@ -98,7 +98,7 @@ class OwttFollower:
             _, lat, lon = ti.parse_broadcast_position(frame)
         except ValueError as why:
             preview = app if isinstance(app, str) else bytes(app)[:24]
-            self.logger.warn(
+            self.logger.warning(
                 f"No Pose in broadcast from {modem_id} ({preview!r}): {why}", throttle_duration_sec=5.0)
             return None
         track = self._track(modem_id)
@@ -119,7 +119,7 @@ class OwttFollower:
             track.stale = True
         if track.stale:
             if not track.stale_warned:
-                self.logger.warn(
+                self.logger.warning(
                     f"[{name}] GPS position frozen (identical for "
                     f"{track.identical_count} broadcasts: lat={lat}, lon={lon}); "
                     f"suppressing position AND range until it changes "
@@ -140,7 +140,7 @@ class OwttFollower:
         it is only called when the delta can be an auto-cal sample.
         """
         if self._pending_modem_id is None:
-            self.logger.warn("Got OWTT delta with no preceding broadcast, ignoring.")
+            self.logger.warning("Got OWTT delta with no preceding broadcast, ignoring.")
             return None
         modem_id = ti.normalize_modem_id(self._pending_modem_id)
         track = self._track(self._pending_modem_id)
@@ -151,7 +151,7 @@ class OwttFollower:
             self._pending_modem_id, delta_us, track.last_pos, own_modem)
         rng = ti.delta_to_range_m(delta_us, offset_us, self.sound_velocity)
         if not (0.0 < rng <= self.max_range_m):
-            self.logger.warn(
+            self.logger.warning(
                 f"[{modem_id}] dropping unphysical range {rng:.3f} m "
                 f"(delta={delta_us} us, offset={offset_us:.0f} us [{offset_src.value}]) "
                 f"— timing transient on TX or RX stick.")
@@ -199,7 +199,7 @@ class OwttFollower:
             self.holdover_phase = IgnorePpsPhase.IDLE
             return None
         self.holdover_phase = IgnorePpsPhase.CLEAR
-        self.logger.warn(
+        self.logger.warning(
             f"Holdover experiment: clearing PPS-ignore, then arming "
             f"{self.ignore_pps_after_s} s from now (OCXO free-run after that).")
         return _ignore_pps_command(0)
@@ -207,10 +207,10 @@ class OwttFollower:
     def holdover_retry(self) -> str | None:
         """The command to send again while its ack is missing, or None when nothing is waiting."""
         if self.holdover_phase is IgnorePpsPhase.CLEAR:
-            self.logger.warn("No #IGNOREPPSAFTER,0 yet; retrying clear.")
+            self.logger.warning("No #IGNOREPPSAFTER,0 yet; retrying clear.")
             return _ignore_pps_command(0)
         if self.holdover_phase is IgnorePpsPhase.ARM:
-            self.logger.warn(f"No #IGNOREPPSAFTER,{self.ignore_pps_after_s} yet; retrying arm.")
+            self.logger.warning(f"No #IGNOREPPSAFTER,{self.ignore_pps_after_s} yet; retrying arm.")
             return _ignore_pps_command(self.ignore_pps_after_s)
         return None
 
@@ -223,12 +223,12 @@ class OwttFollower:
         """Advance clear -> arm -> done on an ack; the command to send next, or None."""
         payload = line.split(',', 1)[1].strip()
         if payload == 'ERROR' or self.ignore_pps_after_s <= 0:
-            self.logger.warn(f"Ignore-PPS ACK unexpected: {line}")
+            self.logger.warning(f"Ignore-PPS ACK unexpected: {line}")
             return None
         try:
             value = int(payload)
         except ValueError:
-            self.logger.warn(f"Ignore-PPS ACK parse failed: {line}")
+            self.logger.warning(f"Ignore-PPS ACK parse failed: {line}")
             return None
         if self.holdover_phase is IgnorePpsPhase.CLEAR and value == 0:
             self.holdover_phase = IgnorePpsPhase.ARM
@@ -236,7 +236,7 @@ class OwttFollower:
             return _ignore_pps_command(self.ignore_pps_after_s)
         if self.holdover_phase is IgnorePpsPhase.ARM and value == self.ignore_pps_after_s:
             self.holdover_phase = IgnorePpsPhase.DONE
-            self.logger.warn(
+            self.logger.warning(
                 f"Holdover armed: Teensy will ignore PPS in {self.ignore_pps_after_s} s from now.")
             return None
         self.logger.info(f"Ignore-PPS status: {line}")

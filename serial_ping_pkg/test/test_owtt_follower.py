@@ -43,7 +43,7 @@ def test_broadcast_publishes_the_leader_and_pairs_the_next_delta() -> None:
 def test_delta_before_any_broadcast_has_no_range_and_says_so() -> None:
     log = RecordingLogger()
     assert _follower(log).on_delta(DELTA_US, lambda: HERE) is None
-    assert log.said('warn', 'no preceding broadcast')
+    assert log.said('warning', 'no preceding broadcast')
 
 
 def test_a_broadcast_without_a_pose_still_pairs_the_delta() -> None:
@@ -51,7 +51,7 @@ def test_a_broadcast_without_a_pose_still_pairs_the_delta() -> None:
     log = RecordingLogger()
     follower = _follower(log, auto_calibrate=False)
     assert follower.on_broadcast(b'#B00714T04|003A|P|1,2') is None
-    assert log.said('warn', 'No Pose in broadcast from 007')
+    assert log.said('warning', 'No Pose in broadcast from 007')
     assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE)[0] == '007'
 
 
@@ -63,7 +63,7 @@ def test_frozen_leader_holds_back_position_and_range_until_it_moves() -> None:
         assert follower.on_broadcast(_frame('007', THERE)) is not None
         assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE) is not None
     assert follower.on_broadcast(_frame('007', THERE)) is None
-    assert log.said('warn', 'GPS position frozen')
+    assert log.said('warning', 'GPS position frozen')
     assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE) is None
     moved = offset_latlon(*THERE, 1.0, 0.0)
     assert follower.on_broadcast(_frame('007', moved)) is not None
@@ -78,7 +78,7 @@ def test_unphysical_range_is_dropped_with_a_reason() -> None:
     follower.on_broadcast(_frame('007', THERE))
     assert follower.on_delta(CONFIGURED_US - 10.0, lambda: HERE) is None
     assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE) is None
-    assert log.said('warn', 'dropping unphysical range')
+    assert log.said('warning', 'dropping unphysical range')
 
 
 def test_auto_cal_locks_and_then_stops_asking_tf() -> None:
@@ -135,5 +135,5 @@ def test_holdover_off_and_bad_acks() -> None:
     assert on.on_holdover_ack('#IGNOREPPSAFTER,ERROR') is None
     assert on.on_holdover_ack('#IGNOREPPSAFTER,x') is None
     assert on.holdover_phase is IgnorePpsPhase.CLEAR
-    assert log.said('warn', 'Ignore-PPS ACK unexpected') and log.said('warn', 'Ignore-PPS ACK parse failed')
+    assert log.said('warning', 'Ignore-PPS ACK unexpected') and log.said('warning', 'Ignore-PPS ACK parse failed')
     assert not on.is_holdover_ack('#I412000')

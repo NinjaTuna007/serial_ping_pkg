@@ -31,7 +31,7 @@ def test_mqtt_disconnect_warns_through_the_logger() -> None:
     client.set_message_handler(broken_handler)
     client._on_disconnect(None, None, 7)
     client._on_message(None, None, _Message())
-    assert log.lines == [('warn', '[mqtt] disconnected (rc=7); will auto-reconnect'),
+    assert log.lines == [('warning', '[mqtt] disconnected (rc=7); will auto-reconnect'),
                          ('error', '[mqtt] message handler error on owtt/cmd: bad json')]
 
 

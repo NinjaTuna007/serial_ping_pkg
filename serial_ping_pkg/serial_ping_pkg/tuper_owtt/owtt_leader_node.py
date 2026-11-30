@@ -101,7 +101,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
-            self.get_logger().warn("Started in WIRE mode: Teensy is transparent, leader is passive.")
+            self.get_logger().warning("Started in WIRE mode: Teensy is transparent, leader is passive.")
             return
 
         # Put the Teensy into transmitter mode; gate $K on #Y,OK (not merely #A).
@@ -137,7 +137,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         self._last_position_stamp = self.get_clock().now()
         if self._position_stale:
             self._position_stale = False
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"Position topic {self.subscription.topic_name!r} resumed; "
                 "resuming $K pose pushes to Teensy.")
 
@@ -181,7 +181,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         if age_s > self.max_position_age_s:
             if not self._position_stale:
                 self._position_stale = True
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f"Position topic {self.subscription.topic_name!r} silent for {age_s:.1f}s "
                     f"(limit {self.max_position_age_s:.1f}s); stopping $K pose pushes to Teensy.")
             return
