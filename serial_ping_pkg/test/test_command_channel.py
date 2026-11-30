@@ -8,6 +8,10 @@ from serial_ping_pkg.owtt_beacon.command_channel import (
     ACK_STATUS_OK,
     BeaconCommandAck,
     BeaconCommandRequest,
+    cmd_ack_topic,
+    cmd_topic,
+    range_subscription,
+    range_topic,
 )
 
 
@@ -52,3 +56,10 @@ def test_ack_missing_a_key_raises():
     del data['unit']
     with pytest.raises(ValueError, match='unit'):
         BeaconCommandAck.from_dict(data)
+
+
+def test_beacon_topics_share_one_family():
+    assert range_topic('tuper/owtt_beacon', 'lolo', 'stick_2') == 'tuper/owtt_beacon/lolo/range/stick_2'
+    assert range_subscription('tuper/owtt_beacon', '+') == 'tuper/owtt_beacon/+/range/+'
+    assert cmd_topic('tuper/owtt_beacon', 'lolo') == 'tuper/owtt_beacon/lolo/cmd'
+    assert cmd_ack_topic('tuper/owtt_beacon', 'lolo') == 'tuper/owtt_beacon/lolo/cmd_ack'

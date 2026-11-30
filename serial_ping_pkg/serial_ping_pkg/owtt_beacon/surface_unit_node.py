@@ -46,7 +46,7 @@ from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document
 from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_MODEM_ID, DEFAULT_BEACON_NAME, Agent
-from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
+from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest, cmd_ack_topic, cmd_topic, range_topic
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
 
@@ -117,7 +117,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         mqtt_keepalive = self.declare_parameter('mqtt.keepalive', 30).get_parameter_value().integer_value
         mqtt_username = self.declare_parameter('mqtt.username', '').get_parameter_value().string_value
         mqtt_password = self.declare_parameter('mqtt.password', '').get_parameter_value().string_value
-        # Report topics: <prefix>/<beacon>/range/<unit>, commands under <prefix>/<beacon>/cmd.
+        # Prefix of the beacon topics command_channel spells (range_topic, cmd_topic, ...).
         self.mqtt_topic_prefix = self.declare_parameter(
             'mqtt.topic_prefix', 'tuper/owtt_beacon').get_parameter_value().string_value
         self.mqtt_qos = self.declare_parameter('mqtt.qos', 0).get_parameter_value().integer_value
@@ -162,9 +162,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"{self.default_sound_velocity} m/s until a sample arrives.")
 
         # --- MQTT uplink + command channel ---
-        self.report_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/range/{self.unit_name}"
-        self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
-        self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd_ack"
+        self.cmd_topic = cmd_topic(self.mqtt_topic_prefix, self.beacon_name)
+        self.cmd_ack_topic = cmd_ack_topic(self.mqtt_topic_prefix, self.beacon_name)
         if mqtt_enabled:
             self.mqtt = MqttClient(
                 mqtt_host, mqtt_port, keepalive=mqtt_keepalive,
@@ -173,8 +172,9 @@ class SurfaceUnitNode(WireSafeSerialNode):
             self.mqtt.set_message_handler(self._on_mqtt)
             self.mqtt.add_subscription(self.cmd_topic, qos=1)
             self.mqtt.start()
+            report_topic = range_topic(self.mqtt_topic_prefix, self.beacon_name, self.unit_name)
             self.get_logger().info(
-                f"MQTT uplink -> {self.mqtt.host}:{self.mqtt.port} topic '{self.report_topic}'; "
+                f"MQTT uplink -> {self.mqtt.host}:{self.mqtt.port} topic '{report_topic}'; "
                 f"command channel <- '{self.cmd_topic}'"
                 + (" (this unit is the COMMANDER)." if self.is_commander else " (listener)."))
 
@@ -287,8 +287,10 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.acoustic_pub.publish(
             String(data=json.dumps(acoustic_document(self.unit.contacts.values()))))
         if self.mqtt is not None:
-            topic = f"{self.mqtt_topic_prefix}/{report.beacon}/range/{self.unit_name}"
-            self.mqtt.publish(topic, report.to_json(), qos=self.mqtt_qos)
+            self.mqtt.publish(
+                range_topic(self.mqtt_topic_prefix, report.beacon, self.unit_name),
+                report.to_json(),
+                qos=self.mqtt_qos)
 
         if report.unit_lat is None:
             self.get_logger().warning(

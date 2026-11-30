@@ -68,6 +68,9 @@ from serial_ping_pkg.owtt_beacon.command_channel import (
     ACK_STATUS_OK,
     BeaconCommandAck,
     BeaconCommandRequest,
+    cmd_ack_topic,
+    cmd_topic,
+    range_topic,
 )
 from serial_ping_pkg.owtt_beacon.fake_beacon_world import FakeBeaconConfig, FakeBeaconWorld, estimate_speed
 from serial_ping_pkg.owtt_beacon.mqtt_helper import DEFAULT_BROKER_HOST, DEFAULT_BROKER_PORT, MqttClient
@@ -189,7 +192,7 @@ def main(argv: list[str] | None = None) -> None:
              f"circle radius), {config.buoy_north_gap:.0f} m north of lolo's start, patrolling "
              f"+/-{config.buoy_patrol:.0f} m on perpendicular tracks (period {config.buoy_patrol_period:.0f} s), "
              f"publishing every {args.period:.1f} s to "
-             f"{args.topic_prefix}/{config.beacon_name}/range/<unit>. Ctrl+C to stop.")
+             f"{range_topic(args.topic_prefix, config.beacon_name, '<unit>')}. Ctrl+C to stop.")
 
     mqtt = MqttClient(
         args.mqtt_host, args.mqtt_port,
@@ -200,12 +203,12 @@ def main(argv: list[str] | None = None) -> None:
     # services drive the fake stack. The command channel is the inference
     # node's .../cmd; acting as the beacon we relay an idempotent OK on
     # .../cmd_ack (unless --no-command-ack, when a real unit closes the loop).
-    cmd_topic = f"{args.topic_prefix}/{config.beacon_name}/cmd"
-    cmd_ack_topic = f"{args.topic_prefix}/{config.beacon_name}/cmd_ack"
+    request_topic = cmd_topic(args.topic_prefix, config.beacon_name)
+    ack_topic = cmd_ack_topic(args.topic_prefix, config.beacon_name)
     ack_unit = world.buoy_names[0]
 
     def on_cmd(topic: str, payload: str) -> None:
-        if not topic.endswith('/cmd'):
+        if topic != request_topic:
             return
         try:
             request = BeaconCommandRequest.from_dict(json.loads(payload))
@@ -234,15 +237,15 @@ def main(argv: list[str] | None = None) -> None:
                 request_id=rid,
                 stamp=time.time(),
             )
-            mqtt.publish(cmd_ack_topic, ack.to_json(), qos=1)
-            log.info(f"beacon OK for {command} (req {rid}) -> {cmd_ack_topic}")
+            mqtt.publish(ack_topic, ack.to_json(), qos=1)
+            log.info(f"beacon OK for {command} (req {rid}) -> {ack_topic}")
 
     if not config.ignore_commands:
         mqtt.set_message_handler(on_cmd)
-        mqtt.add_subscription(cmd_topic, qos=1)
-        ack_note = (f"relaying OK on {cmd_ack_topic} (ack unit '{ack_unit}')"
+        mqtt.add_subscription(request_topic, qos=1)
+        ack_note = (f"relaying OK on {ack_topic} (ack unit '{ack_unit}')"
                     if not args.no_command_ack else "NOT relaying OK (real unit will)")
-        log.info(f"command channel <- {cmd_topic}; {ack_note}.")
+        log.info(f"command channel <- {request_topic}; {ack_note}.")
         if not world.broadcasting:
             log.info("Silent until START (call the inference /start service).")
     else:
@@ -260,7 +263,7 @@ def main(argv: list[str] | None = None) -> None:
                 time.sleep(0.1)
                 continue
             for report in epoch.reports:
-                mqtt.publish(f"{args.topic_prefix}/{config.beacon_name}/range/{report.surface_unit}",
+                mqtt.publish(range_topic(args.topic_prefix, config.beacon_name, report.surface_unit),
                              report.to_json())
             sent += 1
             # Log the transition when seeding ends (both gates elapsed).

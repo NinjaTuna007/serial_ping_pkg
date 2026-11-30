@@ -35,6 +35,7 @@ import uuid
 from dataclasses import fields
 
 import rclpy
+from paho.mqtt.client import topic_matches_sub
 from rclpy.node import Node
 from rclpy.publisher import Publisher
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -51,7 +52,13 @@ from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_NAME
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
-from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandAck, BeaconCommandRequest
+from serial_ping_pkg.owtt_beacon.command_channel import (
+    BeaconCommandAck,
+    BeaconCommandRequest,
+    cmd_ack_topic,
+    cmd_topic,
+    range_subscription,
+)
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
 # Hex digits of a uuid4 in a command's request id: unique among the few
@@ -94,12 +101,12 @@ class InferenceNode(Node):
             String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon=self.beacon_name), 10)
 
         # START/STOP command orchestration state.
-        # Report topics: <prefix>/<beacon>/range/<unit>, commands under <prefix>/<beacon>/cmd.
+        # The beacon's MQTT topics are command_channel's; '' listens to any beacon.
         self.mqtt_topic_prefix = self.declare_parameter(
             'mqtt.topic_prefix', 'tuper/owtt_beacon').get_parameter_value().string_value
         beacon_sel = self.beacon_name if self.beacon_name else '+'
-        self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
-        self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/cmd_ack"
+        self.cmd_topic = cmd_topic(self.mqtt_topic_prefix, self.beacon_name)
+        self.cmd_ack_topic = cmd_ack_topic(self.mqtt_topic_prefix, beacon_sel)
         self._cmd_lock = threading.Lock()     # one command in flight at a time
         self.commander = BeaconCommander(
             self.beacon_name, self.config.command_timeout_s, self.config.command_repeat_s, self.get_logger())
@@ -111,7 +118,7 @@ class InferenceNode(Node):
         # end the service's wait early.
         self._acked = threading.Event()
 
-        self.sub_topic = f"{self.mqtt_topic_prefix}/{beacon_sel}/range/+"
+        self.sub_topic = range_subscription(self.mqtt_topic_prefix, beacon_sel)
         # An empty host or port 0 is MqttClient's default broker.
         mqtt_host = self.declare_parameter('mqtt.host', '').get_parameter_value().string_value
         mqtt_port = self.declare_parameter('mqtt.port', 0).get_parameter_value().integer_value
@@ -180,7 +187,7 @@ class InferenceNode(Node):
     # ------------------------------------------------------------------ MQTT thread
 
     def _on_mqtt(self, topic: str, payload: str) -> None:
-        if topic.endswith('/cmd_ack'):
+        if topic_matches_sub(self.cmd_ack_topic, topic):
             self._on_cmd_ack(payload)
             return
         reports = expand_mqtt_reports(
@@ -193,9 +200,11 @@ class InferenceNode(Node):
         now = node_seconds(self)
         with self._lock:
             for report in reports:
-                # A unit that left its name out is named by its MQTT topic.
+                # The locator keys reports by unit: one without a name cannot be placed.
                 if not report.surface_unit:
-                    report.surface_unit = topic.rsplit('/', 1)[-1]
+                    self.get_logger().warning(
+                        f"Range report without a surface_unit on {topic}; skipped.", throttle_duration_sec=5.0)
+                    continue
                 self.locator.add_report(report, now)
 
     def _on_cmd_ack(self, payload: str) -> None:

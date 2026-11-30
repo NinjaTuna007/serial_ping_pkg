@@ -18,6 +18,29 @@ from dataclasses import asdict, dataclass, fields
 ACK_STATUS_OK = 'OK'
 
 
+# The MQTT topics of one beacon, under the nodes' ``mqtt.topic_prefix``. These
+# four are the only place the family is spelled; every node and tool reads them.
+
+def range_topic(prefix: str, beacon: str, unit: str) -> str:
+    """Where surface unit ``unit`` publishes its range reports to ``beacon``."""
+    return f'{prefix}/{beacon}/range/{unit}'
+
+
+def range_subscription(prefix: str, beacon: str) -> str:
+    """The range reports of every unit to ``beacon`` (``beacon`` may be the MQTT wildcard ``+``)."""
+    return range_topic(prefix, beacon, '+')
+
+
+def cmd_topic(prefix: str, beacon: str) -> str:
+    """Where ``BeaconCommandRequest``s for ``beacon`` are published."""
+    return f'{prefix}/{beacon}/cmd'
+
+
+def cmd_ack_topic(prefix: str, beacon: str) -> str:
+    """Where ``BeaconCommandAck``s from ``beacon`` are published (``beacon`` may be ``+``)."""
+    return f'{prefix}/{beacon}/cmd_ack'
+
+
 @dataclass
 class BeaconCommandRequest:
     """Ask the commander stick to transmit ``command`` to the beacon."""
