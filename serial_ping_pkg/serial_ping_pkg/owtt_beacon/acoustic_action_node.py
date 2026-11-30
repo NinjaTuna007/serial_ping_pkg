@@ -3,8 +3,18 @@
 Each verb is its own action server. ``waraps_officer`` lists the name in
 ``tasks-available`` and a ``start-task`` on that stick is the transmitter.
 The goal JSON names the underwater agent. This process also publishes
-vehicle-health READY, which the officer requires before it will run a task. The modem work stays in ``acoustic_cmd_node``.
+vehicle health, which the officer requires to read READY before it will run a
+task: READY while the ``acoustic_command`` service is up, WAITING while it is
+not. The modem work stays in ``acoustic_cmd_node``.
+
+A command cannot be recalled once it is on the air, so a cancel is refused
+from then on and the action ends with the service's answer. An action also
+fails, instead of waiting forever, when the service does not come up or does
+not answer in time.
 """
+
+import threading
+import time
 
 from rclpy.client import Client
 from rclpy.node import Node
@@ -15,6 +25,7 @@ from std_msgs.msg import Int8
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
 from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
+from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.owtt_beacon.agent_map import (
     Agent,
     build_agent_tables,
@@ -25,8 +36,16 @@ from serial_ping_pkg.utils import load_yaml_config
 # How often each action polls its service call for the answer.
 _ACTION_LOOP_HZ = 2.0
 # waraps_officer runs a task only while vehicle health reads READY; this
-# process says so once a second.
+# process says once a second whether the service that does the work is up.
 _HEALTH_PERIOD_S = 1.0
+# How long a goal waits for acoustic_cmd_node's service to appear (laptop
+# time: it waits for a process on the graph, not for the world).
+_SERVICE_WAIT_S = 10.0
+# How long a sent command waits for the service's answer (node clock: the
+# service times its acks on it). acoustic_cmd_node's own retries end well
+# inside this (3 attempts of 3 s, or 3 panic shouts 2 s apart, by default), so
+# only a hung or dead service reaches it.
+_ANSWER_WAIT_S = 60.0
 
 
 class AcousticVerb:
@@ -44,7 +63,13 @@ class AcousticVerb:
         self._client = client
         self._target = ''
         self._future: Future | None = None
+        # The action thread sends while a cancel arrives on another; the lock
+        # makes "sent" and "cancelled" exclusive, so a cancelled goal never transmits.
+        self._lock = threading.Lock()
         self._sent = False
+        self._cancelled = False
+        self._waiting_since = 0.0   # s, time.monotonic(), when the goal began waiting for the service
+        self._sent_at = 0.0         # s, node clock, when the command was handed to the service
         self._server = server_cls(
             node,
             action_name,
@@ -65,26 +90,53 @@ class AcousticVerb:
         return True
 
     def _on_cancel(self) -> bool:
-        self._future = None
-        self._sent = False
-        return True
+        """Accept a cancel only while the command has not gone to the service yet."""
+        with self._lock:
+            if self._sent:
+                self._node.get_logger().warn(
+                    f'Cannot cancel {self._word}: it is already on the air and cannot be recalled; '
+                    'the action ends with the service\'s answer.')
+                return False
+            self._cancelled = True
+            return True
 
     def _prepare(self) -> None:
-        self._future = None
-        self._sent = False
+        with self._lock:
+            self._future = None
+            self._sent = False
+            self._cancelled = False
+            self._waiting_since = time.monotonic()
 
     def _loop(self) -> bool | None:
-        """Send once, then None until the service answers; its success ends the action."""
-        if not self._sent:
-            if not self._client.service_is_ready():
+        """Send once, then None until the service answers; its success ends the action.
+
+        False when the service does not appear within ``_SERVICE_WAIT_S`` or
+        does not answer within ``_ANSWER_WAIT_S``.
+        """
+        with self._lock:
+            if self._cancelled:
+                # GentlerActionServer ends the goal as cancelled at its next check.
                 return None
-            request = AcousticCommand.Request()
-            request.command = self._word
-            request.target = self._target
-            self._future = self._client.call_async(request)
-            self._sent = True
-            return None
+            if not self._sent:
+                if not self._client.service_is_ready():
+                    if time.monotonic() - self._waiting_since > _SERVICE_WAIT_S:
+                        self._node.get_logger().error(
+                            f'{self._word}: acoustic_command service not up after {_SERVICE_WAIT_S:.0f} s; not sent.')
+                        return False
+                    return None
+                request = AcousticCommand.Request()
+                request.command = self._word
+                request.target = self._target
+                self._future = self._client.call_async(request)
+                self._sent = True
+                self._sent_at = node_seconds(self._node)
+                return None
         if self._future is None or not self._future.done():
+            if node_seconds(self._node) - self._sent_at > _ANSWER_WAIT_S:
+                self._node.get_logger().error(
+                    f'{self._word}: no answer from acoustic_command after {_ANSWER_WAIT_S:.0f} s; '
+                    'whether it went out is unknown.')
+                return False
             return None
         response = self._future.result()
         if response is None:
@@ -125,19 +177,19 @@ def main(args: list[str] | None = None) -> None:
     beacon_modem = node.get_parameter('beacon.modem_id').value
     agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
 
+    group = ReentrantCallbackGroup()
+    client = node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, callback_group=group)
     health_pub = node.create_publisher(Int8, Topics.VEHICLE_HEALTH_TOPIC, 10)
 
     def _pulse_health() -> None:
         msg = Int8()
-        msg.data = Topics.VEHICLE_HEALTH_READY
+        # The tasks here only work through acoustic_cmd_node: READY means it is there.
+        msg.data = Topics.VEHICLE_HEALTH_READY if client.service_is_ready() else Topics.VEHICLE_HEALTH_WAITING
         health_pub.publish(msg)
 
     node.create_timer(_HEALTH_PERIOD_S, _pulse_health)
     _pulse_health()
-
-    group = ReentrantCallbackGroup()
-    client = node.create_client(
-        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE, callback_group=group)
     verbs = [
         AcousticVerb(node, command, agents_by_name, client, GentlerActionServer)
         for command in REQUEST_CODES
