@@ -617,8 +617,9 @@ def test_follower_auto_calibrates_against_own_modem_from_tf():
     """Auto-cal takes the follower's own modem position from tf.
 
     The leader is 300 m north of the follower's modem and the pair's true
-    offset is 78 ms. With min_samples 1 the first sample locks, so the range
-    comes out at the true 300 m. Without the tf position it would stay on the
+    offset is 78 ms. With min_samples 1 and a near-zero stability window
+    (25 m spread, since each retry moves the leader) the second sample locks,
+    and the range comes out at the true 300 m. Without the tf position it would stay on the
     configured 0 offset: (78000 + 200000) us x 1500 m/s = 417 m.
     """
     from std_msgs.msg import Float32
@@ -631,15 +632,17 @@ def test_follower_auto_calibrates_against_own_modem_from_tf():
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
                    '-p', 'owtt.offset_us:=0.0',
-                   '-p', 'owtt.calib_min_samples:=1'])
+                   '-p', 'owtt.calib_min_samples:=1',
+                   '-p', 'owtt.calib_stable_window_s:=0.001',
+                   '-p', 'owtt.calib_max_spread_m:=25.0'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     leader_lat, leader_lon = offset_latlon(MODEM_LAT, MODEM_LON, 0.0, 300.0)
     # Each retry moves the leader LAT_STEP (~1 m) north, so allow a few metres.
     ok = inject_until(st.fake, lambda n: _leader_frames('007', leader_lat + n * LAT_STEP, leader_lon,
                                                         '#I278000'),
-                      lambda: any(abs(r.data - 300.0) < 25.0 for r in ranges), timeout=10.0)
+                      lambda: sum(abs(r.data - 300.0) < 25.0 for r in ranges) >= 2, timeout=10.0)
     node_out, _ = st.stop()
     del broadcaster
-    assert ok, f"no auto-calibrated range near 300 m; got {[r.data for r in ranges]}; out:\n{node_out}"
+    assert ok, f"no two auto-calibrated ranges near 300 m; got {[r.data for r in ranges]}; out:\n{node_out}"
     assert 'Locked.' in node_out

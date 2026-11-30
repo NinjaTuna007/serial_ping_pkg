@@ -23,12 +23,17 @@ DELTA_US = TRUE_OFFSET_US + 500.0 / C_MPS * 1e6
 OFFSET_TOL_US = 20.0
 
 
+
+def _ungated() -> OffsetCalibrator:
+    """Lock after two samples, with no stability gate."""
+    return OffsetCalibrator(CONFIGURED_US, min_samples=2, stable_window_s=None, max_spread_m=None)
+
 def _unit(log: RecordingLogger, **overrides: object) -> SurfaceUnit:
     """A unit at HERE for beacon 'lolo' on modem 101, locking the offset after 2 samples."""
     config = dict(
         unit_name='stick_2', beacon_name='lolo', beacon_modem_id='101', own_modem_id='067',
         min_range_m=1.0, max_range_m=0.0,
-        auto_calibrate=True, offset_calibrator=OffsetCalibrator(CONFIGURED_US, min_samples=2),
+        auto_calibrate=True, offset_calibrator=_ungated(),
         sound_velocity=C_MPS, is_commander=True, logger=log)
     config.update(overrides)
     unit = SurfaceUnit(**config)

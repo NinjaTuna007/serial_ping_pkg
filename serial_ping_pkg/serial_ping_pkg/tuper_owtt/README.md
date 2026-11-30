@@ -191,6 +191,8 @@ changes in the field as arguments; any other parameter can still be set with
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
+| `owtt.calib_stable_window_s` | `30.0` | auto-cal locks only once the GPS-truth range has held still this long (s) |
+| `owtt.calib_max_spread_m` | `0.5` | how far (m) the GPS-truth range may move inside that window. Leader and follower must hold still while calibrating: a moving pair never locks and its range follows the GPS range. A biased but steady float fix still locks |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `acoustic.broadcast_interval_s` | `4` | seconds between leader broadcasts on the air (bringup passes 2 with two leaders); a `$Y` retry keeps out of each |
 | `acoustic.broadcast_offset_s` | `0.0` | seconds after a UTC second divisible by the interval that a leader broadcast starts |

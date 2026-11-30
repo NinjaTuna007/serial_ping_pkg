@@ -152,7 +152,7 @@ class SurfaceUnit:
 
         # The offset for this modem pair: auto-calibrated while the beacon
         # seeds its GPS, else the configured one.
-        offset_us, offset_src = self._resolve_offset(pending.modem_id, delta_us, c, pending.telemetry)
+        offset_us, offset_src = self._resolve_offset(pending.modem_id, delta_us, c, pending.telemetry, now)
         rng = ti.delta_to_range_m(delta_us, offset_us, c)
 
         # Sanity guard: an OWTT range can't be negative, and is usually bounded.
@@ -195,6 +195,7 @@ class SurfaceUnit:
         delta_us: float,
         c: float,
         telemetry: dict,
+        now: float,
     ) -> tuple[float, OffsetSource]:
         """Feed this delta to the calibrator if the beacon seeded its GPS, then return its offset.
 
@@ -208,7 +209,7 @@ class SurfaceUnit:
             slant = math.hypot(geodesic_m(*self.unit_position, *beacon_pos), depth)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'beacon {modem_id}', self.own_modem_id,
-                modem_id, delta_us, slant, c)
+                modem_id, delta_us, slant, c, now)
         return self.offset_calibrator.offset_for(modem_id)
 
     # -------------------------------------------------------- command channel

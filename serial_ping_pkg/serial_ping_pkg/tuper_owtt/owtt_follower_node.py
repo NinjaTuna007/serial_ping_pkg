@@ -16,8 +16,9 @@ into a range using::
 beacon surface unit): while this stick has a GPS fix and the leader's broadcast
 carries a position, each sample solves
 ``offset = delta_us - true_range / c * 1e6``, folds it into a running median,
-and locks after ``calib_min_samples``. Until then (or if auto-cal is off) the
-configured ``owtt.offset_us`` is used.
+and locks once it has ``calib_min_samples`` and the true range has stayed
+within ``calib_max_spread_m`` (0.5 m) for ``calib_stable_window_s`` (30 s).
+Until then (or if auto-cal is off) the configured ``owtt.offset_us`` is used.
 
 True range is **modem-to-modem**, the slant through both depths: the leader
 broadcast carries the leader modem's lat/lon (``owtt_leader_node`` reads it from
@@ -60,6 +61,7 @@ from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.broadcast_slot import declare_broadcast_slot
 from serial_ping_pkg.common.geo import altitude_from_depth
+from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
@@ -97,11 +99,19 @@ class OwttFollowerNode(WireSafeSerialNode):
         # firmware's 3 s TOF ceiling at nominal 1500 m/s sound speed.
         max_range_m = self.declare_parameter('owtt.max_range_m', 4500.0).get_parameter_value().double_value
         # Auto-calibrate offset_us per leader modem from modem-modem GPS truth:
-        # offset = delta_us - range / c * 1e6. Locks after calib_min_samples.
+        # offset = delta_us - range / c * 1e6.
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
         # Per-leader offset (us) until auto-cal locks; the stick fleet's measured value.
         offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
         calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
+        # Lock only once the GPS-truth range has held within calib_max_spread_m
+        # for calib_stable_window_s, so a GNSS fix still moving does not lock
+        # (HIL 2026-11-30: +8.3 m). Assumes leader and follower hold still while
+        # calibrating; a moving pair never locks. Values are a first guess.
+        calib_stable_window_s = self.declare_parameter(
+            'owtt.calib_stable_window_s', 30.0).get_parameter_value().double_value
+        calib_max_spread_m = self.declare_parameter(
+            'owtt.calib_max_spread_m', 0.5).get_parameter_value().double_value
         # Used until a sound velocity sample arrives.
         self.default_sound_velocity = self.declare_parameter(
             'owtt.default_sound_velocity', 1500.0).get_parameter_value().double_value
@@ -119,6 +129,8 @@ class OwttFollowerNode(WireSafeSerialNode):
             offset_calibrator=OffsetCalibrator(
                 configured_offset_us=offset_us,
                 min_samples=calib_min_samples,
+                stable_window_s=calib_stable_window_s,
+                max_spread_m=calib_max_spread_m,
             ),
             sound_velocity=self.default_sound_velocity,
             ignore_pps_after_s=ignore_pps_after_s,
@@ -274,7 +286,8 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Absolute #I TOF -> range, paired with the most recent broadcast.
         delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
-            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon, self._own_depth_m)
+            ranged = self.follower.on_delta(
+                delta_us, self._own_modem_latlon, self._own_depth_m, node_seconds(self))
             if ranged is not None:
                 modem_id, range_m = ranged
                 self._publishers_for(modem_id).range.publish(Float32(data=range_m))

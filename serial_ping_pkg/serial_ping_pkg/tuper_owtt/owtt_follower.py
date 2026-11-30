@@ -139,13 +139,15 @@ class OwttFollower:
         delta_us: float,
         own_modem: Callable[[], tuple[float, float] | None],
         own_depth_m: float | None,
+        now_s: float,
     ) -> tuple[str, float] | None:
         """A ``#I`` delta: (modem_id, range_m) for the latest broadcast's leader, or None (logged).
 
         ``own_modem`` gives this vehicle's modem (lat, lon) from tf, or None;
         it is only called when the delta can be an auto-cal sample.
         ``own_depth_m`` is this vehicle's depth (+down), None for one with no
-        depth sensor, which is at the surface.
+        depth sensor, which is at the surface. ``now_s`` is when the delta
+        arrived, on the caller's clock; the auto-cal stability window runs on it.
         """
         if self._pending_modem_id is None:
             self.logger.warning("Got OWTT delta with no preceding broadcast, ignoring.")
@@ -156,7 +158,7 @@ class OwttFollower:
             self.logger.debug(f"[{modem_id}] range suppressed: leader position is frozen/stale.")
             return None
         offset_us, offset_src = self._resolve_offset(
-            self._pending_modem_id, delta_us, track, own_modem, own_depth_m)
+            self._pending_modem_id, delta_us, track, own_modem, own_depth_m, now_s)
         rng = ti.delta_to_range_m(delta_us, offset_us, self.sound_velocity)
         if not (0.0 < rng <= self.max_range_m):
             self.logger.warning(
@@ -179,6 +181,7 @@ class OwttFollower:
         leader: _LeaderTrack,
         own_modem: Callable[[], tuple[float, float] | None],
         own_depth_m: float | None,
+        now_s: float,
     ) -> tuple[float, OffsetSource]:
         """Feed this delta to the calibrator if both modem positions are known, then return its offset.
 
@@ -199,7 +202,7 @@ class OwttFollower:
             slant = math.hypot(geodesic_m(*own, *leader_pos), depth_difference_m)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'leader {ti.normalize_modem_id(modem_id)}',
-                self.own_modem_id, modem_id, delta_us, slant, c)
+                self.own_modem_id, modem_id, delta_us, slant, c, now_s)
         return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------ holdover experiment
