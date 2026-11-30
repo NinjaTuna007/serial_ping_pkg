@@ -24,10 +24,17 @@ Teensy shunts those bytes and does timing. ``$G`` remains a valid ASCII store
 command but the OWTT leader does not use it.
 """
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 
-from serial_ping_pkg.tuper_owtt.teensy_envelope import unwrap_timestamp_envelope
+# stick-v1 on-air envelope the Teensy puts in front of every broadcast's application:
+#   T<ss>|<seq:hex>|<P|H|W>[|<holdover_age_s:hex>]|<application>
+# ss is the TX UTC second of the minute (0-59): broadcasts are PPS-aligned and
+# propagation takes seconds, so the Teensy resolves the minute against its own
+# UTC. The holdover age is there exactly when the mode is H (TX free-running).
+# Ranging uses the Teensy's #I, so the host only strips the envelope.
+_ENVELOPE_RE = re.compile(rb'T(?P<second>[0-9]+)\|(?P<seq>[0-9A-Fa-f]+)\|(?:[PW]|H\|[0-9A-Fa-f]+)\|')
 
 
 class TeensyMode(str, Enum):
@@ -123,6 +130,20 @@ def build_broadcast_command(data: bytes, prefix: str = "$B") -> bytes:
     """
     from succorfish_driver.nm3_frame import length_prefixed
     return length_prefixed(prefix, data)
+
+
+def unwrap_timestamp_envelope(data: bytes) -> bytes:
+    """The application after a stick-v1 timestamp envelope, or ``data`` unchanged when it is not one.
+
+    A control word, raw DCCL or a malformed envelope comes back as it was.
+    The envelope fields are checked for shape but not returned: nothing on
+    the host reads them.
+    """
+    head = _ENVELOPE_RE.match(data)
+    if (head is None or int(head['second']) > 59 or int(head['seq'], 16) > 0xFFFF
+            or head.end() == len(data)):
+        return data
+    return data[head.end():]
 
 
 def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str, bytes] | None:

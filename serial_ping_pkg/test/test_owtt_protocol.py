@@ -22,7 +22,6 @@ import pytest
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
-from serial_ping_pkg.tuper_owtt.teensy_envelope import unwrap_timestamp_envelope
 
 from full_stack_harness import (
     DRIVER_AVAILABLE,
@@ -127,22 +126,22 @@ def test_parse_broadcast_timestamped_gps():
 
 def test_unwrap_timestamp_envelope():
     """The envelope is stripped; a non-envelope or malformed buffer is left alone."""
-    assert unwrap_timestamp_envelope(b'T04|003A|P|59.1,18.2') == b'59.1,18.2'
-    assert unwrap_timestamp_envelope(b'59.1,18.2') == b'59.1,18.2'
-    assert unwrap_timestamp_envelope(b'TEL:P1,2') == b'TEL:P1,2'
+    assert ti.unwrap_timestamp_envelope(b'T04|003A|P|59.1,18.2') == b'59.1,18.2'
+    assert ti.unwrap_timestamp_envelope(b'59.1,18.2') == b'59.1,18.2'
+    assert ti.unwrap_timestamp_envelope(b'TEL:P1,2') == b'TEL:P1,2'
     # TX second over 59 and a sequence over 0xFFFF are not envelopes.
-    assert unwrap_timestamp_envelope(b'T60|003A|P|x') == b'T60|003A|P|x'
-    assert unwrap_timestamp_envelope(b'T04|10000|P|x') == b'T04|10000|P|x'
+    assert ti.unwrap_timestamp_envelope(b'T60|003A|P|x') == b'T60|003A|P|x'
+    assert ti.unwrap_timestamp_envelope(b'T04|10000|P|x') == b'T04|10000|P|x'
     # An envelope with nothing after it is not one either.
-    assert unwrap_timestamp_envelope(b'T04|003A|P|') == b'T04|003A|P|'
+    assert ti.unwrap_timestamp_envelope(b'T04|003A|P|') == b'T04|003A|P|'
 
 
 def test_unwrap_timestamp_envelope_holdover():
     """holdover field present only when TX is free-running."""
-    assert unwrap_timestamp_envelope(b'T04|003A|H|0000000B|59.1,18.2') == b'59.1,18.2'
+    assert ti.unwrap_timestamp_envelope(b'T04|003A|H|0000000B|59.1,18.2') == b'59.1,18.2'
     # H without its holdover field is not an envelope.
-    assert unwrap_timestamp_envelope(b'T04|003A|H|59.1') == b'T04|003A|H|59.1'
-    assert unwrap_timestamp_envelope(b'T04|003A|W|\xff\x00') == b'\xff\x00'
+    assert ti.unwrap_timestamp_envelope(b'T04|003A|H|59.1') == b'T04|003A|H|59.1'
+    assert ti.unwrap_timestamp_envelope(b'T04|003A|W|\xff\x00') == b'\xff\x00'
 
 
 def test_parse_broadcast_timestamped_telemetry_not_gps():

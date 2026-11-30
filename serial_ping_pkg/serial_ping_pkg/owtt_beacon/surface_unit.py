@@ -110,7 +110,7 @@ class SurfaceUnit:
         """True for the configured beacon's modem, or any modem when none is configured."""
         return not self.beacon_modem_id or ti.normalize_modem_id(modem_id) == self.beacon_modem_id
 
-    def on_telemetry(self, modem_id: str, payload: bytes | str) -> dict | None:
+    def on_telemetry(self, modem_id: str, payload: bytes) -> dict | None:
         """Decode a telemetry broadcast and wait for its delta.
 
         Returns the telemetry ready for JSON (position as ``{'lat', 'lon'}``),
