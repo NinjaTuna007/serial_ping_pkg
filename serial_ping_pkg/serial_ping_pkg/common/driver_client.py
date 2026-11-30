@@ -1,8 +1,7 @@
 """Client helper for talking to ``succorfish_driver`` over ROS.
 
-The ``succorfish_driver`` node exclusively owns the physical serial port. Every
-node in ``serial_ping_pkg`` therefore no longer opens a serial port itself;
-instead it uses this thin helper to:
+The ``succorfish_driver`` node owns the physical serial port; every node in
+``serial_ping_pkg`` reaches it through this helper, to:
 
 * write raw commands by publishing ``std_msgs/String`` on ``TX_TOPIC``
   (the driver appends the configured line terminator),
@@ -23,8 +22,8 @@ framing needed to deliver vendor-legal binary payloads. Application codecs
 
 Topic and service names come from ``succorfish_msgs/Topics`` and are *relative*
 (``succorfish/...``), so a node and its driver line up automatically when they
-share a namespace. Remap or namespace them together to address a specific driver
-(e.g. the 9600-baud Succorfish vs. the 115200-baud Teensy profile).
+share a namespace. To address a specific driver (e.g. the 9600-baud Succorfish
+vs. the 115200-baud Teensy profile), namespace or remap the node, not this class.
 """
 
 from collections.abc import Callable
@@ -70,50 +69,32 @@ class DriverClient:
                  on_line: Callable[[str], None] | None = None,
                  on_status: Callable[[bool], None] | None = None,
                  on_frame: Callable[[bytes, Time], None] | None = None,
-                 rx_topic: str = Topics.RX_TOPIC, tx_topic: str = Topics.TX_TOPIC,
-                 rx_bytes_topic: str = Topics.RX_BYTES_TOPIC,
-                 tx_bytes_topic: str = Topics.TX_BYTES_TOPIC,
-                 status_topic: str = Topics.STATUS_TOPIC,
-                 service_name: str = Topics.SEND_COMMAND_SERVICE,
-                 shutdown_topic: str = Topics.SHUTDOWN_COMMAND_TOPIC,
                  callback_group: CallbackGroup | None = None) -> None:
         self.node = node
-        self._on_line = on_line
-        self._on_frame = on_frame
-        self._cbg = callback_group
 
-        self.tx_pub = node.create_publisher(String, tx_topic, 10)
-        self.tx_bytes_pub = node.create_publisher(
-            SerialFrame, tx_bytes_topic, 10)
+        self.tx_pub = node.create_publisher(String, Topics.TX_TOPIC, 10)
+        self.tx_bytes_pub = node.create_publisher(SerialFrame, Topics.TX_BYTES_TOPIC, 10)
 
         if on_line is not None:
             node.create_subscription(
-                SerialLine, rx_topic, self._rx_cb, 10, callback_group=callback_group)
+                SerialLine, Topics.RX_TOPIC, lambda msg: on_line(msg.line), 10,
+                callback_group=callback_group)
 
         if on_frame is not None:
             node.create_subscription(
-                SerialFrame, rx_bytes_topic, self._rx_bytes_cb, 10,
+                SerialFrame, Topics.RX_BYTES_TOPIC, lambda msg: on_frame(bytes(msg.data), msg.stamp), 10,
                 callback_group=callback_group)
 
         if on_status is not None:
             latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(
-                Bool, status_topic, lambda m: on_status(m.data), latched,
+                Bool, Topics.STATUS_TOPIC, lambda m: on_status(m.data), latched,
                 callback_group=callback_group)
 
         self.cmd_client = node.create_client(
-            SendCommand, service_name, callback_group=callback_group)
+            SendCommand, Topics.SEND_COMMAND_SERVICE, callback_group=callback_group)
 
-        self._shutdown_topic = shutdown_topic
         self._shutdown_pub: Publisher | None = None   # created on first register_shutdown_command
-
-    # -- inbound -------------------------------------------------------------
-
-    def _rx_cb(self, msg: SerialLine) -> None:
-        self._on_line(msg.line)
-
-    def _rx_bytes_cb(self, msg: SerialFrame) -> None:
-        self._on_frame(bytes(msg.data), msg.stamp)
 
     # -- outbound ------------------------------------------------------------
 
@@ -182,7 +163,7 @@ class DriverClient:
         if self._shutdown_pub is None:
             latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
             self._shutdown_pub = self.node.create_publisher(
-                String, self._shutdown_topic, latched)
+                String, Topics.SHUTDOWN_COMMAND_TOPIC, latched)
         self._shutdown_pub.publish(String(data=command))
 
     def wait_for_driver(self, timeout_sec: float | None = None) -> bool:
