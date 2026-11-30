@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from serial_ping_pkg.common.geo import enu_from_latlon, offset_latlon
+from serial_ping_pkg.common.geo import clamp_speed, enu_from_latlon, offset_latlon
 
 # Floors that keep the step finite: a zero dt (two ranges stamped alike)
 # would give a singular prediction, and a receiver exactly on the predicted
@@ -110,10 +110,7 @@ class RangeOnlyEkf:
         P = (np.eye(4) - np.outer(K, H)) @ P
 
         # Clamp the estimated speed to the vehicle's budget.
-        sp = math.hypot(x[2], x[3])
-        if sp > self.max_speed_mps and sp > 0.0:
-            scale = self.max_speed_mps / sp
-            x[2], x[3] = x[2] * scale, x[3] * scale
+        x[2], x[3] = clamp_speed(x[2], x[3], self.max_speed_mps)
 
         self._state, self._cov, self._t = x, P, now
         lat, lon = offset_latlon(*self._origin, x[0], x[1])

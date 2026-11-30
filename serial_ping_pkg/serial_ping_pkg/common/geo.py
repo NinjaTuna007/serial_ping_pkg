@@ -38,6 +38,20 @@ def enu_from_latlon(lat0: float, lon0: float, lat: float, lon: float) -> tuple[f
     return line['s12'] * math.sin(azimuth_rad), line['s12'] * math.cos(azimuth_rad)
 
 
+def clamp_speed(v_east_mps: float, v_north_mps: float, max_speed_mps: float) -> tuple[float, float]:
+    """(v_east_mps, v_north_mps) scaled down to ``max_speed_mps`` if faster; the heading is kept.
+
+    ``max_speed_mps`` must be >= 0: a negative limit would flip the heading.
+    """
+    if max_speed_mps < 0.0:
+        raise ValueError(f'clamp_speed: max_speed_mps={max_speed_mps} must be >= 0')
+    speed_mps = math.hypot(v_east_mps, v_north_mps)
+    if speed_mps <= max_speed_mps:
+        return v_east_mps, v_north_mps
+    scale = max_speed_mps / speed_mps
+    return v_east_mps * scale, v_north_mps * scale
+
+
 def altitude_from_depth(depth: object) -> float:
     """Altitude (m) for a published GeoPoint/NavSatFix from a depth (m, +down).
 

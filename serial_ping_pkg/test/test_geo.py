@@ -2,7 +2,13 @@
 
 import pytest
 
-from serial_ping_pkg.common.geo import altitude_from_depth, enu_from_latlon, geodesic_m, offset_latlon
+from serial_ping_pkg.common.geo import (
+    altitude_from_depth,
+    clamp_speed,
+    enu_from_latlon,
+    geodesic_m,
+    offset_latlon,
+)
 
 
 def test_geodesic_known_wgs84_pair() -> None:
@@ -52,3 +58,22 @@ def test_altitude_is_minus_depth_and_zero_when_unknown(depth: object, altitude: 
     """Up from the sea surface; a missing, junk or negative depth is 0, never -0.0 or NaN."""
     got = altitude_from_depth(depth)
     assert got == altitude and str(got) == str(altitude)
+
+
+def test_clamp_speed_keeps_a_velocity_within_the_limit() -> None:
+    """A velocity at or under the limit comes back unchanged, including standing still."""
+    assert clamp_speed(0.6, -0.8, 1.0) == (0.6, -0.8)
+    assert clamp_speed(0.0, 0.0, 1.0) == (0.0, 0.0)
+
+
+def test_clamp_speed_scales_down_and_keeps_the_heading() -> None:
+    """A velocity over the limit is cut to the limit along the same heading."""
+    v_east_mps, v_north_mps = clamp_speed(3.0, -4.0, 2.0)
+    assert v_east_mps == pytest.approx(1.2)
+    assert v_north_mps == pytest.approx(-1.6)
+
+
+def test_clamp_speed_refuses_a_negative_limit() -> None:
+    """A negative max speed is a configuration mistake: say so instead of flipping the heading."""
+    with pytest.raises(ValueError, match='max_speed_mps'):
+        clamp_speed(1.0, 0.0, -1.0)

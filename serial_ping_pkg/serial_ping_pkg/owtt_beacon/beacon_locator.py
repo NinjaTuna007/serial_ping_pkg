@@ -20,7 +20,7 @@ import math
 from dataclasses import dataclass, field
 from operator import attrgetter
 
-from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
+from serial_ping_pkg.common.geo import clamp_speed, enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
@@ -105,10 +105,7 @@ def glide_fix(
     if dt_s > freshness_window_s:
         return None
     dt_s = max(0.0, dt_s)
-    v_east, v_north = fix.velocity
-    speed = math.hypot(v_east, v_north)
-    if speed > max_speed_mps:
-        v_east, v_north = v_east * max_speed_mps / speed, v_north * max_speed_mps / speed
+    v_east, v_north = clamp_speed(*fix.velocity, max_speed_mps)
     return offset_latlon(*fix.latlon, v_east * dt_s, v_north * dt_s)
 
 
