@@ -181,17 +181,15 @@ def main(args: list[str] | None = None) -> None:
 
     rclpy.init(args=args)
     node = Node('acoustic_action_node')
+    beacon_name = node.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+    # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
     id_desc = ParameterDescriptor(dynamic_typing=True)
+    beacon_modem = node.declare_parameter('beacon.modem_id', '101', id_desc).value
+    # The agent table is shared data, not this node's parameters: it stays in the stack's yaml.
     config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-    beacon_cfg = config.get('beacon', {})
-    node.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
-    node.declare_parameter('beacon.modem_id', beacon_cfg.get('modem_id', ''), id_desc)
-
-    beacon_name = node.get_parameter('beacon.name').get_parameter_value().string_value
-    beacon_modem = node.get_parameter('beacon.modem_id').value
+    agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
     service_wait_s = node.declare_parameter('action.service_wait_s', _SERVICE_WAIT_S).get_parameter_value().double_value
     answer_wait_s = node.declare_parameter('action.answer_wait_s', _ANSWER_WAIT_S).get_parameter_value().double_value
-    agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
 
     group = ReentrantCallbackGroup()
     client = node.create_client(

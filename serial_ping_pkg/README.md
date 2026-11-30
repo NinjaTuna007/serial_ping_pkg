@@ -159,7 +159,7 @@ source install/setup.bash
 
 Start the `succorfish_driver` first (it owns the serial port), then bring up the
 node(s) you need in the same namespace. Launch files take `arg:=value` overrides;
-the YAML files are the fallback for a bare `ros2 run`. See each sub-package
+a bare `ros2 run` uses the defaults in each node's code. See each sub-package
 README for the full command lines, and the
 [driver README](../succorfish_driver/README.md) for its profiles. A few entry
 points:

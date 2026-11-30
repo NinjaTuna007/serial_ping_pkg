@@ -1,87 +1,9 @@
-# Default config for the "owtt_beacon" stack.
+# Underwater agents the owtt_beacon stack knows by modem id, read by the
+# surface unit, the vehicle relay and the acoustic action node. Each node's
+# parameters have their defaults in its code.
 #
-# Scenario:
-#   * A BEACON (default 'lolo') broadcasts a small telemetry frame over the
-#     acoustic link via a Teensy 4.1 (transmitter mode). Default payload is the
-#     behaviour-tree tip only; position/speed are optional.
-#   * Two SURFACE UNITS (receivers) decode the telemetry, measure a one-way
-#     travel-time range to the beacon, and publish a JSON range report (own GPS
-#     + range + telemetry) straight to an MQTT broker.
-#   * An INFERENCE node (e.g. laptop) subscribes to those reports over MQTT and
-#     triangulates the beacon, publishing a NavSatFix for visualisation.
-#
-# The inference node's parameters have their defaults in code (InferenceConfig);
-# the sections below are still read by the nodes that have not moved yet.
-#
-# The physical serial link (port/baud) now lives with the succorfish_driver node
-# (use its "teensy" profile: /dev/ttyACM0 @ 115200), which owns the port.
-
-# How the Teensy is configured on startup ($Y command). Per-role overrides come
-# from the launch files (beacon -> transmitter, surface unit -> receiver).
-teensy:
-  mode: "receiver"              # receiver | transmitter | wire
-  own_modem_id: "067"           # this node's own modem address
-  listen_for_modem_id: "000"    # transmitter-only: "000" = go first
-  broadcast_interval_s: 5       # transmitter-only: on-air cadence in PPS epochs (1..3600)
-
-# One-way-travel-time -> range conversion (surface-unit side).
-owtt:
-  delta_prefix: "#I"
-  offset_us: 771600.0           # calibrated (lolo <-> floatsam, Askö 2026)
-  min_range_m: 0.0              # drop ranges below this (negatives = bad offset / unsynced clocks)
-  max_range_m: 0.0              # drop ranges above this (0 = no upper cap)
-  auto_calibrate: true          # learn offset_us per modem pair from the beacon's seeded GPS
-  calib_min_samples: 5          # seeded samples to lock the auto offset (needs position_seed_count >= this)
-  default_sound_velocity: 1500.0   # m/s until smarc/sound_velocity or the beacon's svs arrives
-
-# The beacon being tracked / transmitted.
-beacon:
-  name: "lolo"
-  # Acoustic modem id of the beacon. Surface units accept only telemetry frames
-  # from this id; leave empty to accept any (single-beacon deployments).
-  modem_id: "101"
-  # Which telemetry fields the beacon broadcasts. Subset of:
-  #   position | depth | svs | speed | bt
-  # Position stays in every packet. position_seed_count only adds GPS for the
-  # first N broadcasts when 'position' is not already in this list.
-  telemetry_fields: ["position", "depth", "svs", "speed", "bt"]
-  # Application after the timestamp envelope: libdccl BeaconTelemetry + CRC-8.
-  # Telemetry sources are smarc/latlon, smarc/depth, smarc/sound_velocity,
-  # smarc/speed and waraps/sensor/bt under the beacon's robot_name.
-  bt_json_field: "tip"          # field pulled out of the bt JSON
-  bt_name_only: true            # keep only the action-client name, drop "(Status.RUNNING)"
-  bt_basename: true             # keep only the last path segment ("/lolo/move_to" -> "move_to")
-  bt_strip_prefix: "A_"         # strip this leading prefix from the bt name ("A_Chilling" -> "Chilling")
-  max_bt_len: 32                # cap bt text length (acoustic bandwidth)
-  max_onair_bytes: 64           # Succorfish NM3 packet cap; encoded payload is trimmed to fit
-  send_period_s: 0.2            # host $K refresh. Teensy drops a stored packet after 1 PPS epoch, so this stays well under that.
-  position_seed_count: 0        # extra GPS broadcasts before dropping it; 0 because position is permanent
-  # DCCL START_TELEMETRY / STOP_TELEMETRY addressed to this beacon's modem.
-  # A command for another modem is ignored. Each accepted command is acked
-  # with a DCCL OK addressed to the commander.
-  autostart: false              # true = start broadcasting immediately
-  commander_modem_ids: []       # modem ids allowed to command; empty = accept anyone
-
-# This surface unit (receiver side).
-surface_unit:
-  name: "surface_unit"          # override per unit (e.g. floatsam_usv_1); own GPS is smarc/latlon
-  commander: false              # exactly ONE unit = true: only it transmits acoustic START/STOP
-
-# MQTT uplink/downlink. Defaults to the smarc/WARA-PS broker; use localhost:1889
-# for a local mosquitto. Topics live under the "tuper" context in an
-# "owtt_beacon" subcontext, i.e.  tuper/owtt_beacon/<beacon>/range/<unit>.
-mqtt:
-  enabled: true
-  host: "20.240.40.232"         # smarc / WARA-PS broker
-  port: 1884
-  keepalive: 30
-  username: ""
-  password: ""
-  topic_prefix: "tuper/owtt_beacon"   # legacy report topic: <prefix>/<beacon>/range/<unit>
-  qos: 0
-
-# Underwater agents besides the beacon row. beacon.name / beacon.modem_id
-# overwrite the entry of that name, so a launch arg still retargets it.
-# A further vehicle is another block: modem_id, domain, and the commands
-# that stick is allowed to send it.
+# The beacon row comes from beacon.name / beacon.modem_id, which overwrite the
+# entry of that name, so a launch arg still retargets it. A further vehicle is
+# another block: modem_id, domain, and the commands that stick is allowed to
+# send it.
 agents: {}

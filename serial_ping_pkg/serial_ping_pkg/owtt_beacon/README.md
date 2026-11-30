@@ -206,7 +206,8 @@ agent). The stick bridge forwards it to
 subscribes to `+/unit/surface/+/+/sensor/acoustic` as well as the legacy
 range topics. `owtt_vehicle_relay` is the single writer that copies a
 contact's lat, lon, depth, and speed onto that vehicle's sensor topics
-while the vehicle heartbeat is stale.
+while the vehicle heartbeat is stale. Vehicles besides the beacon go in the
+`agents:` table of `config/owtt_beacon/owtt_beacon_config.yaml`.
 
 Acoustic commands for the broker are action servers (`acoustic_abort`,
 `acoustic_abort_all`, `acoustic_start_telemetry`, `acoustic_stop_telemetry`,

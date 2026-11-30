@@ -268,8 +268,8 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 > Launch **argument** names differ from the internal parameter names (e.g. the
 > launch arg `own_modem_id` → `teensy.own_modem_id`; `robot_name` is both the
 > node's namespace and its `robot_name` parameter). Use the launch-argument names below on the command
-> line. Anything you set on the launch file **overrides** the YAML config, so
-> these args are the effective source of truth for a launched run.
+> line. A parameter you do not set keeps the default in the node's code; set
+> any parameter without a launch argument with `--ros-args -p`.
 
 ### Leader (transmitter) — every argument, shown at its default
 
@@ -330,7 +330,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=leader1
 
 # Real bring-up over a non-default port (the config file owns port/baud now;
-# copy config/teensy.yaml, edit serial.port, and pass it in):
+# copy succorfish_driver/config/teensy.yaml, edit serial.port, and pass it in):
 #   ros2 launch succorfish_driver succorfish_driver.launch \
 #       profile:=teensy config_file:=/abs/path/to/my_teensy.yaml
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=leader1
