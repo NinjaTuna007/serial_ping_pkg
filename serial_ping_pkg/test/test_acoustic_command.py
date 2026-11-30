@@ -2,12 +2,14 @@
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from smarc_msgs.msg import Topics
+from succorfish_msgs.msg import Topics as DriverTopics
 from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     SEQ_MAX,
@@ -290,6 +292,8 @@ _skip = pytest.mark.skipif(
     not DRIVER_AVAILABLE, reason="succorfish_driver not built/sourced")
 
 
+# How long _start_cmd waits for the node on the graph before the warm-up.
+_GRAPH_TIMEOUT_S = 15.0
 # How long _inject_until_heard keeps trying; how long what it has heard must
 # stay unchanged before it returns, so acts from earlier tries still in flight
 # are counted; and the most it waits for that.
@@ -315,6 +319,13 @@ def _start_cmd(**params):
     st = Stack(responder=teensy_replies, profile='teensy').start_driver()
     st.start_probe()
     st.start_node(exe('acoustic_cmd_node'), args)
+    # Wait for the node's driver subscription and publisher to be on the graph
+    # before the warm-up: under load the node can take longer to start than
+    # the warm-up's injection window, and frames injected before then are lost.
+    graph = st.probe.node
+    assert wait_until(lambda: graph.count_subscribers(DriverTopics.RX_BYTES_TOPIC) > 0
+                      and graph.count_publishers(DriverTopics.TX_BYTES_TOPIC) > 0,
+                      timeout=_GRAPH_TIMEOUT_S), 'acoustic_cmd_node never joined the driver topics'
     assert _wait_until_on_air(st), 'acoustic_cmd_node never acked over the driver'
     return st
 
@@ -338,6 +349,9 @@ def _wait_until_on_air(st):
         ok = _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=_WARM_UP_SENDER, sender=7, seq=seq)))
         st.fake.inject(_frame(_WARM_UP_SENDER, blob))
         if wait_until(lambda: ok in st.fake.raw_bytes(), timeout=0.3):
+            # An earlier try can still be acked after this one: let those OKs
+            # land, or the test would count them as its own traffic.
+            _wait_until_quiet(lambda: sum(c.dest == _WARM_UP_SENDER for c in _commands(st)))
             return True
         seq += 1
     return False
@@ -353,14 +367,14 @@ def _ok_for(seq):
     return _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=67, sender=7, seq=seq)))
 
 
-def _wait_until_quiet(heard):
-    """Return once ``heard`` has not grown for _SETTLE_S, or after _SETTLE_MAX_S."""
+def _wait_until_quiet(size: Callable[[], int]) -> None:
+    """Return once ``size()`` has not changed for _SETTLE_S, or after _SETTLE_MAX_S."""
     end = time.time() + _SETTLE_MAX_S
-    count, since = len(heard), time.time()
+    count, since = size(), time.time()
     while time.time() < end:
         time.sleep(0.05)
-        if len(heard) != count:
-            count, since = len(heard), time.time()
+        if size() != count:
+            count, since = size(), time.time()
         elif time.time() - since >= _SETTLE_S:
             return
 
@@ -389,7 +403,7 @@ def _inject_until_heard(st, frame_for_seq, heard, first_seq, acked=True, each_tr
                 timeout=0.3):
             # Let any act from an earlier try that was still in flight land
             # before the caller counts what was heard.
-            _wait_until_quiet(heard)
+            _wait_until_quiet(lambda: len(heard))
             return seq
         seq += 1
     return None
