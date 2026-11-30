@@ -28,6 +28,9 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+# The Teensy's one-way travel-time report: #I<delta_us>.
+_OWTT_DELTA_PREFIX = '#I'
+
 # stick-v1 on-air envelope the Teensy puts in front of every broadcast's application:
 #   T<ss>|<seq:hex>|<P|H|W>[|<holdover_age_s:hex>]|<application>
 # ss is the TX UTC second of the minute (0-59): broadcasts are PPS-aligned and
@@ -178,10 +181,10 @@ def parse_owtt_delta(line: bytes | bytearray | str) -> float | None:
             line = bytes(line).decode('ascii')
         except UnicodeDecodeError:
             return None
-    if not line.startswith('#I'):
+    if not line.startswith(_OWTT_DELTA_PREFIX):
         return None
     try:
-        return float(line[len('#I'):].strip())
+        return float(line[len(_OWTT_DELTA_PREFIX):].strip())
     except ValueError:
         return None
 

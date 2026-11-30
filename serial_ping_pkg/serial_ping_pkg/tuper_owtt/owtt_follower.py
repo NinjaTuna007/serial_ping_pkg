@@ -88,7 +88,7 @@ class OwttFollower:
     # ------------------------------------------------------------- broadcasts
 
     def on_broadcast(self, frame: bytes | str) -> tuple[str, ti.BroadcastPosition] | None:
-        """A ``#B``/``#U`` frame: the (modem_id, position) to publish, or None (the reason is logged).
+        """A ``#B`` frame: the (modem_id, position) to publish, or None (the reason is logged).
 
         Any parseable broadcast pairs the next delta with its modem, even one
         that carries no pose.
