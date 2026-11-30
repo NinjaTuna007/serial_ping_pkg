@@ -77,10 +77,6 @@ def _ensure_dccl() -> None:
 _CRC8_POLY = 0x07
 _CRC8_INIT = 0x00
 
-ID_BEACON_TELEMETRY = 124
-ID_POSE = 125
-ID_COMMAND = 126
-
 
 def crc8_atm(data: bytes) -> int:
     """CRC-8-ATM (poly 0x07, init 0x00, no reflect, xorout 0)."""
@@ -172,18 +168,3 @@ def unpack(blob: bytes | bytearray | memoryview) -> Message:
     if got != expect:
         raise ValueError(f'CRC-8 mismatch (got 0x{got:02x}, expect 0x{expect:02x})')
     return _codec().decode(body)
-
-
-def message_id(blob: bytes) -> int | None:
-    """DCCL id byte, ignoring a trailing CRC if present."""
-    raw = bytes(blob)
-    if not raw:
-        return None
-    body = raw[:-1] if len(raw) >= 2 else raw
-    ident = getattr(_codec(), 'id', None)
-    if ident is None:
-        return body[0]
-    try:
-        return int(ident(body))
-    except Exception:
-        return body[0]
