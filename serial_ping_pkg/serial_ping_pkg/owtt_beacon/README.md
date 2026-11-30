@@ -369,7 +369,7 @@ trimmed to) has no launch argument; set it with `--ros-args -p` when needed.
 
 
 Parameters without a launch argument (set with `--ros-args -p`):
-`owtt.delta_prefix` (`#I`), `owtt.min_range_m` / `owtt.max_range_m` (`0.0` /
+`owtt.min_range_m` / `owtt.max_range_m` (`0.0` /
 `0.0`: drop ranges outside this band; negative = bad offset or sync, max 0 = no
 cap), `owtt.calib_min_samples` (`5`, seeded samples whose median becomes the
 locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and

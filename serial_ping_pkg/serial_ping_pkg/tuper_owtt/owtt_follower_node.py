@@ -134,8 +134,6 @@ class OwttFollowerNode(WireSafeSerialNode):
                 "robot_name:=<vehicle>, or auto_calibrate:=false.")
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         self.georef: GeorefUtils | None = GeorefUtils(node=self) if uses_tf else None
-        # The Teensy's one-way travel-time line.
-        self.delta_prefix = self.declare_parameter('owtt.delta_prefix', '#I').get_parameter_value().string_value
 
         # Lines other than config ACKs are ignored until fully initialised
         # (guards against an inbound broadcast racing robots/state setup).
@@ -269,7 +267,7 @@ class OwttFollowerNode(WireSafeSerialNode):
     def handle_line(self, line: str) -> None:
         # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
         # Absolute #I TOF -> range, paired with the most recent broadcast.
-        delta_us = ti.parse_owtt_delta(line, self.delta_prefix)
+        delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
             ranged = self.follower.on_delta(delta_us, self._own_modem_latlon, self._own_depth_m)
             if ranged is not None:

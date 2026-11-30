@@ -190,7 +190,6 @@ changes in the field as arguments; any other parameter can still be set with
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `owtt.delta_prefix` | `#I` | Teensy OWTT delta line prefix |
 | `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 

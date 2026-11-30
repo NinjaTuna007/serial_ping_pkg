@@ -74,7 +74,7 @@ def normalize_modem_id(value: int | float | str | None, width: int = 3, default:
 
 
 def build_config_command(mode: TeensyMode | str, own_modem_id: int | str, listen_for_modem_id: int | str = "000",
-                         broadcast_interval_s: int = 4, prefix: str = "$Y") -> str:
+                         broadcast_interval_s: int = 4) -> str:
     """Build the ``$Y<own_id><mode><args>`` config command sent to the Teensy.
 
     ``own_modem_id`` is THIS node's modem address (set on the modem by the
@@ -89,22 +89,22 @@ def build_config_command(mode: TeensyMode | str, own_modem_id: int | str, listen
     own = normalize_modem_id(own_modem_id)
     if mode == TeensyMode.TRANSMITTER:
         listen = normalize_modem_id(listen_for_modem_id)
-        return f"{prefix}{own}{code}{listen}{broadcast_interval_s}s"
+        return f"$Y{own}{code}{listen}{broadcast_interval_s}s"
     # Receiver is forcibly a non-broadcasting follower; wire is a pure passthrough.
-    return f"{prefix}{own}{code}"
+    return f"$Y{own}{code}"
 
 
-def build_gps_command(lat: float, lon: float, prefix: str = "$G") -> str:
+def build_gps_command(lat: float, lon: float) -> str:
     """Build the ``$G<lat>,<lon>`` command that updates the transmitter's GPS.
 
     Lat/lon are formatted with ``ascii_on_air.LATLON_DECIMALS``. The Teensy stores the
     substring after ``$G`` and puts it on air unchanged.
     """
     from serial_ping_pkg.common.ascii_on_air import format_latlon
-    return f'{prefix}{format_latlon(lat, lon)}'
+    return f'$G{format_latlon(lat, lon)}'
 
 
-def build_telemetry_command(payload: bytes, prefix: str = "$K") -> bytes:
+def build_telemetry_command(payload: bytes) -> bytes:
     """Build ``$K<nn><payload>`` for the transmitter.
 
     ``$K`` is used (not ``$T``) because ``$T`` is a Succorfish modem command.
@@ -116,10 +116,10 @@ def build_telemetry_command(payload: bytes, prefix: str = "$K") -> bytes:
     ``write_bytes``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    return length_prefixed(prefix, payload)
+    return length_prefixed(b'$K', payload)
 
 
-def build_broadcast_command(data: bytes, prefix: str = "$B") -> bytes:
+def build_broadcast_command(data: bytes) -> bytes:
     """Build a one-shot Succorfish broadcast command ``$B<nn><data>``.
 
     ``nn`` is the 2-digit byte length of ``data``. In transmitter mode the
@@ -129,7 +129,7 @@ def build_broadcast_command(data: bytes, prefix: str = "$B") -> bytes:
     The command goes out with ``write_bytes``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    return length_prefixed(prefix, data)
+    return length_prefixed(b'$B', data)
 
 
 def unwrap_timestamp_envelope(data: bytes) -> bytes:
@@ -146,7 +146,7 @@ def unwrap_timestamp_envelope(data: bytes) -> bytes:
     return data[head.end():]
 
 
-def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str, bytes] | None:
+def parse_broadcast_payload(line: bytes | str) -> tuple[str, bytes] | None:
     """Parse a Succorfish broadcast frame into ``(modem_id, application_data)``.
 
     Format: ``#B<modem_id(3)><num_chars(2)><data>``. ``data`` may be a stick-v1
@@ -159,18 +159,12 @@ def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str,
     """
     from succorfish_driver.nm3_frame import parse
     msg = parse(line)
-    if msg is None:
+    if msg is None or msg.kind != 'broadcast':
         return None
-    want = 'unicast' if prefix in ('#U', b'#U') else 'broadcast'
-    if msg.kind != want:
-        return None
-    application = unwrap_timestamp_envelope(msg.payload)
-    if msg.kind == 'broadcast':
-        return msg.source_id, application
-    return '000', application
+    return msg.source_id, unwrap_timestamp_envelope(msg.payload)
 
 
-def parse_owtt_delta(line: bytes | bytearray | str, prefix: str = "#I") -> float | None:
+def parse_owtt_delta(line: bytes | bytearray | str) -> float | None:
     """Return the raw OWTT delta (microseconds) from a Teensy report line.
 
     Returns ``None`` if the line is not an OWTT-delta line.
@@ -184,10 +178,10 @@ def parse_owtt_delta(line: bytes | bytearray | str, prefix: str = "#I") -> float
             line = bytes(line).decode('ascii')
         except UnicodeDecodeError:
             return None
-    if not line.startswith(prefix):
+    if not line.startswith('#I'):
         return None
     try:
-        return float(line[len(prefix):].strip())
+        return float(line[len('#I'):].strip())
     except ValueError:
         return None
 

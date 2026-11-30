@@ -108,8 +108,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         # 'receiver', or 'wire' for a passive, transparent Teensy.
         self.mode = self.declare_parameter('teensy.mode', 'receiver').get_parameter_value().string_value.lower()
-        # The Teensy's one-way travel-time line.
-        self.delta_prefix = self.declare_parameter('owtt.delta_prefix', '#I').get_parameter_value().string_value
         # MQTT is set up last, but its params are declared here, before the
         # wire-mode return and whether or not MQTT is enabled, so they always
         # show in `ros2 param list` and a launch value is never dropped silently.
@@ -274,7 +272,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
                 self.telemetry_pub.publish(String(data=json.dumps(telemetry)))
             return
 
-        delta_us = ti.parse_owtt_delta(line, self.delta_prefix)
+        delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
             self._handle_delta(delta_us)
             return
