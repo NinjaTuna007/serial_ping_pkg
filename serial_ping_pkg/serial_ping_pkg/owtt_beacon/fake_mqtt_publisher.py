@@ -60,52 +60,17 @@ Examples:
 
 import argparse
 import json
-import math
-from dataclasses import dataclass
 import random
+import threading
 import time
 
-from serial_ping_pkg.common.geo import offset_latlon
-from serial_ping_pkg.common.offset_calibration import OffsetSource
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
 from serial_ping_pkg.owtt_beacon.command_channel import (
     ACK_STATUS_OK,
     BeaconCommandAck,
     BeaconCommandRequest,
 )
+from serial_ping_pkg.owtt_beacon.fake_beacon_world import FakeBeaconWorld, estimate_speed
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
-
-
-@dataclass
-class _FakeBeaconState:
-    """Whether the fake beacon broadcasts, and how long it keeps seeding its position."""
-
-    broadcasting: bool
-    seed_until: float        # s, wall clock: seed position until then...
-    seed_remaining: int      # ...and for at least this many more reports
-
-
-def beacon_enu(phase, args):
-    """Beacon ENU position (m) at trajectory ``phase`` in [0, 2*pi).
-
-    A simple circle of radius ``traj_radius`` centred on the configured offset,
-    looping round and round so the beacon (and its estimate) are clearly moving.
-    """
-    be = args.traj_offset_east + args.traj_radius * math.cos(phase)
-    bn = args.traj_offset_north + args.traj_radius * math.sin(phase)
-    return be, bn
-
-
-def estimate_speed(args, samples=720):
-    """Numerically estimate (mean, max) ground speed (m/s) over one lap."""
-    pts = [beacon_enu(2.0 * math.pi * i / samples, args) for i in range(samples + 1)]
-    seglens = [math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
-               for i in range(samples)]
-    dt = args.loop_period / samples
-    perimeter = sum(seglens)
-    v_mean = perimeter / max(1e-6, args.loop_period)
-    v_max = max(seglens) / max(1e-6, dt)
-    return v_mean, v_max
 
 
 class _StdoutLogger:
@@ -204,34 +169,11 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.seed is not None:
-        random.seed(args.seed)
-
     log = _StdoutLogger()
-
-    lat0, lon0 = args.center_lat, args.center_lon
-    n_units = max(1, args.num_units)
-
-    # The buoys are spread along an East-West baseline ~4x the circle radius (so
-    # the triangulation geometry is well-conditioned), centred just north of
-    # lolo's start (shiftable E/W via buoy_east_shift). buoy_1 is the WEST buoy
-    # patrolling E-W; buoy_2 is the EAST buoy patrolling N-S (axis rotates 90 deg
-    # per index), with a quarter-lap phase stagger.
-    baseline = args.buoy_baseline if args.buoy_baseline > 0.0 else 4.0 * args.traj_radius
-    start_e, start_n = beacon_enu(0.0, args)
-    cluster_e, cluster_n = start_e + args.buoy_east_shift, start_n + args.buoy_north_gap
-    buoys = []
-    for i in range(n_units):
-        offset_e = (-0.5 * baseline + baseline * i / (n_units - 1)) if n_units > 1 else 0.0
-        axis = 0.5 * math.pi * i        # 0, 90, 180, 270 deg -> alternating E-W / N-S
-        buoys.append({
-            'name': f'buoy_{i + 1}',
-            'e': cluster_e + offset_e,
-            'n': cluster_n,
-            'axis_e': math.cos(axis),
-            'axis_n': math.sin(axis),
-            'phase': 0.5 * math.pi * i,
-        })
+    # Commands arrive on the paho thread; the loop below reads the same world.
+    world_lock = threading.Lock()
+    world = FakeBeaconWorld(args, random.Random(args.seed), time.time())
+    n_units = len(world.buoy_names)
 
     v_mean, v_max = estimate_speed(args)
     log.info(f"Beacon circle r={args.traj_radius:.0f} m, centre offset "
@@ -240,7 +182,7 @@ def main(argv=None):
     if v_max > 2.0:
         log.warn(f"Beacon speed {v_max:.2f} m/s exceeds the XUUV's ~2 m/s cap; "
                  "the inference motion clamp may lag. Raise --loop-period or lower --traj-radius.")
-    baseline = args.buoy_baseline if args.buoy_baseline > 0.0 else 4.0 * args.traj_radius
+    baseline = world.baseline_m
     log.info(f"{n_units} buoys on a {baseline:.0f} m E-W baseline (~{baseline / args.traj_radius:.0f}x the "
              f"circle radius), {args.buoy_north_gap:.0f} m north of lolo's start, patrolling "
              f"+/-{args.buoy_patrol:.0f} m on perpendicular tracks (period {args.buoy_patrol_period:.0f} s), "
@@ -258,16 +200,7 @@ def main(argv=None):
     # .../cmd_ack (unless --no-command-ack, when a real unit closes the loop).
     cmd_topic = f"{args.topic_prefix}/{args.beacon_name}/cmd"
     cmd_ack_topic = f"{args.topic_prefix}/{args.beacon_name}/cmd_ack"
-    ack_unit = buoys[0]['name']
-    # Shared with the paho-thread handler, which mutates it (attribute writes are
-    # atomic in CPython). Seeding is (re)armed on each START: position is reported
-    # until both seed_until (wall clock) and seed_remaining (report count) have elapsed.
-    started = args.autostart or args.ignore_commands
-    state = _FakeBeaconState(
-        broadcasting=started,
-        seed_until=(time.time() + args.seed_seconds) if started else 0.0,
-        seed_remaining=args.seed_count if started else 0,
-    )
+    ack_unit = world.buoy_names[0]
 
     def on_cmd(topic, payload):
         if not topic.endswith('/cmd'):
@@ -280,19 +213,13 @@ def main(argv=None):
         command, rid = request.command, request.request_id
         if command not in ('START', 'STOP'):
             return
-        # Toggle the broadcast lifecycle, like a real beacon.
-        want = (command == 'START')
-        if want != state.broadcasting:
-            log.info(f"{command} (req {rid}) -> {'begin' if want else 'stop'} broadcasting.")
-        state.broadcasting = want
-        # Each START re-arms position seeding (beacon re-announces its GPS, then
-        # drops position once seeded) -- exactly what the real beacon does.
-        if want:
-            state.seed_until = time.time() + args.seed_seconds
-            state.seed_remaining = args.seed_count
-            if args.seed_seconds > 0 or args.seed_count > 0:
-                log.info(f"seeding position for the next {args.seed_seconds:.0f} s "
-                         f"(and >= {args.seed_count} reports).")
+        with world_lock:
+            switched = world.on_command(command, time.time())
+        if switched:
+            log.info(f"{command} (req {rid}) -> {'begin' if command == 'START' else 'stop'} broadcasting.")
+        if command == 'START' and (args.seed_seconds > 0 or args.seed_count > 0):
+            log.info(f"seeding position for the next {args.seed_seconds:.0f} s "
+                     f"(and >= {args.seed_count} reports).")
         # Relay the beacon's OK (idempotent: ack every valid command).
         if not args.no_command_ack:
             time.sleep(max(0.0, args.command_ack_delay))   # fake acoustic round-trip
@@ -314,99 +241,36 @@ def main(argv=None):
         ack_note = (f"relaying OK on {cmd_ack_topic} (ack unit '{ack_unit}')"
                     if not args.no_command_ack else "NOT relaying OK (real unit will)")
         log.info(f"command channel <- {cmd_topic}; {ack_note}.")
-        if not state.broadcasting:
+        if not world.broadcasting:
             log.info("Silent until START (call the inference /start service).")
     else:
         log.info("Ignoring the command channel; broadcasting immediately.")
 
     mqtt.start()
 
-    t0 = time.time()
     sent = 0
-    prev_pt = None        # (be, bn, t) for finite-difference ground speed
     try:
         while True:
-            if not state.broadcasting:
-                # Beacon is "off" — emit nothing, just wait for a START.
-                prev_pt = None
+            with world_lock:
+                epoch = world.step(time.time())
+            if epoch is None:
+                # Beacon is "off" -- emit nothing, just wait for a START.
                 time.sleep(0.1)
                 continue
-            now = time.time()
-            phase = 2.0 * math.pi * ((now - t0) % args.loop_period) / args.loop_period
-            be, bn = beacon_enu(phase, args)
-            beacon_lat, beacon_lon = offset_latlon(lat0, lon0, be, bn)
-
-            # Beacon's in-situ sound velocity this cycle (jittered, not frozen).
-            svs = args.sound_velocity + random.gauss(0.0, args.svs_drift)
-
-            # Ground speed from successive positions (mimics the beacon's S field).
-            if prev_pt is not None and now > prev_pt[2]:
-                speed = math.hypot(be - prev_pt[0], bn - prev_pt[1]) / (now - prev_pt[2])
-            else:
-                speed = 0.0
-            prev_pt = (be, bn, now)
-
-            seeding = (now < state.seed_until) or (state.seed_remaining > 0)
-            patrol_w = 2.0 * math.pi / max(1e-6, args.buoy_patrol_period)
-            ranges_dbg = []
-            for b in buoys:
-                # Patrol back and forth along the buoy's (perpendicular) axis, plus
-                # a little bob about the moving point.
-                s = args.buoy_patrol * math.sin(patrol_w * now + b['phase'])
-                ue = b['e'] + s * b['axis_e'] + random.gauss(0.0, args.buoy_jitter)
-                un = b['n'] + s * b['axis_n'] + random.gauss(0.0, args.buoy_jitter)
-                unit_lat, unit_lon = offset_latlon(lat0, lon0, ue, un)
-
-                horizontal = math.hypot(be - ue, bn - un)
-                slant = math.hypot(horizontal, args.depth)
-                rng = max(0.0, slant + random.gauss(0.0, args.range_noise))
-
-                # Mirror lolo's on-air sentence: depth (D), svs (C), speed (S),
-                # bt (B) every report; position (P) only while seeding.
-                telemetry = {
-                    'depth': round(args.depth, 1),
-                    'svs': round(svs, 1),
-                    'speed': round(speed, 2),
-                    'bt': args.bt_text,
-                }
-                if seeding:
-                    telemetry['position'] = {'lat': beacon_lat, 'lon': beacon_lon}
-
-                report = RangeReport(
-                    surface_unit=b['name'],
-                    beacon=args.beacon_name,
-                    beacon_modem_id=args.beacon_modem_id,
-                    stamp=now,
-                    unit_lat=unit_lat,
-                    unit_lon=unit_lon,
-                    range_m=round(rng, 2),
-                    delta_us=round(rng / svs * 1e6 + args.offset_us, 1),
-                    offset_us=args.offset_us,
-                    # Fake ranges come straight from geometry, i.e. as if the unit
-                    # had already auto-calibrated its per-pair offset.
-                    offset_src=OffsetSource.AUTO_LOCKED,
-                    sound_velocity=round(svs, 1),
-                    sound_velocity_src=SoundVelocitySource.BEACON,
-                    telemetry=telemetry,
-                )
-                topic = f"{args.topic_prefix}/{args.beacon_name}/range/{b['name']}"
-                mqtt.publish(topic, report.to_json())
-                ranges_dbg.append(f"{b['name']}={rng:.1f}m")
-
+            for report in epoch.reports:
+                mqtt.publish(f"{args.topic_prefix}/{args.beacon_name}/range/{report.surface_unit}",
+                             report.to_json())
             sent += 1
-            if state.seed_remaining > 0:
-                state.seed_remaining -= 1
             # Log the transition when seeding ends (both gates elapsed).
-            if seeding and not ((now < state.seed_until) or (state.seed_remaining > 0)):
+            if epoch.seeding_ended:
                 log.info("position seeding done; dropping position from telemetry.")
             if sent % 5 == 1:
-                if seeding:
-                    secs_left = max(0.0, state.seed_until - now)
-                    seed_note = f" [seeding {secs_left:.0f}s left]"
-                else:
-                    seed_note = ""
-                log.info(f"beacon @ ({beacon_lat:.6f}, {beacon_lon:.6f})  svs={svs:.1f} m/s  "
-                         f"spd={speed:.2f} m/s  {', '.join(ranges_dbg)}{seed_note}")
+                seed_note = f" [seeding {epoch.seed_seconds_left:.0f}s left]" if epoch.seeding else ""
+                ranges = ', '.join(f"{report.surface_unit}={range_m:.1f}m"
+                                   for report, range_m in zip(epoch.reports, epoch.ranges_m))
+                log.info(f"beacon @ ({epoch.beacon_lat:.6f}, {epoch.beacon_lon:.6f})  "
+                         f"svs={epoch.sound_velocity:.1f} m/s  "
+                         f"spd={epoch.speed_mps:.2f} m/s  {ranges}{seed_note}")
             time.sleep(args.period)
     except KeyboardInterrupt:
         log.info("Ctrl+C received; stopping.")
