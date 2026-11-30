@@ -13,9 +13,10 @@ import json
 from dataclasses import dataclass
 
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import vehicle_namespace
+from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
 
-def _float_or_none(value):
+def _float_or_none(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     try:
@@ -24,10 +25,10 @@ def _float_or_none(value):
         return None
 
 
-def sensor_payloads(telemetry):
+def sensor_payloads(telemetry: dict | None) -> list[tuple[str, str]]:
     """MQTT bodies for the standard WARA-PS sensors this payload can fill."""
     telemetry = telemetry or {}
-    out = []
+    out: list[tuple[str, str]] = []
     position = telemetry.get('position')
     lat = lon = None
     if isinstance(position, dict):
@@ -61,14 +62,19 @@ class _OpenBroadcast:
 
 
 class ContactRelay:
-    def __init__(self, agents_by_name, stale_s=10.0, cluster_window_s=1.5):
+    """Stick contacts in, the agent's WARA-PS sensor publishes out; first copy of a broadcast wins."""
+
+    def __init__(self, agents_by_name: dict[str, Agent], stale_s: float = 10.0,
+                 cluster_window_s: float = 1.5) -> None:
+        """Hand over to the vehicle while its heartbeat is under ``stale_s`` old."""
         self.agents_by_name = agents_by_name
         self.stale_s = float(stale_s)
         self.cluster_window_s = float(cluster_window_s)
-        self._heartbeat = {}
+        self._heartbeat: dict[str, float] = {}   # vehicle namespace -> arrival time
         self._open: dict[str, _OpenBroadcast] = {}   # by vehicle namespace
 
-    def note_heartbeat(self, topic, payload, now):
+    def note_heartbeat(self, topic: str, payload: str, now: float) -> None:
+        """Record that the vehicle under ``topic`` is alive at ``now``."""
         if not topic.endswith('/heartbeat'):
             return
         namespace = topic[: -len('/heartbeat')]
@@ -82,19 +88,20 @@ class ContactRelay:
         # on ours, so keep the arrival time.
         self._heartbeat[namespace] = now
 
-    def heartbeat_fresh(self, namespace, now):
+    def heartbeat_fresh(self, namespace: str, now: float) -> bool:
+        """True while the vehicle's own heartbeat is under ``stale_s`` old."""
         stamp = self._heartbeat.get(namespace)
         if stamp is None:
             return False
         return (now - stamp) <= self.stale_s
 
-    def observe(self, stick_topic, document, now):
+    def observe(self, stick_topic: str, document: object, now: float) -> tuple[list[tuple[str, str]], list[str]]:
         """Return ``(publishes, warnings)``.
 
         ``publishes`` is a list of ``(mqtt_topic, payload)``.
         """
-        publishes = []
-        warnings = []
+        publishes: list[tuple[str, str]] = []
+        warnings: list[str] = []
         if not isinstance(document, dict):
             return publishes, warnings
         for contact in document.get('contacts') or []:

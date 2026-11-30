@@ -18,8 +18,8 @@ from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 
 class Agent:
-    def __init__(self, name, modem_id, domain='subsurface', realsim='real',
-                 commands: Iterable[CommandCode] | None = None, mqtt_name=''):
+    def __init__(self, name: str, modem_id: str, domain: str = 'subsurface', realsim: str = 'real',
+                 commands: Iterable[CommandCode] | None = None, mqtt_name: str = '') -> None:
         """``commands`` are what a stick may send this agent; None allows every request."""
         self.name = str(name)
         self.modem_id = modem_id
@@ -29,7 +29,8 @@ class Agent:
         self.mqtt_name = mqtt_name or ''
 
 
-def _modem(value):
+def _modem(value: int | str | None) -> str:
+    """Three-digit modem id, or '' when ``value`` is missing or not an id."""
     if value in (None, ''):
         return ''
     number = modem_int(value)
@@ -55,7 +56,8 @@ def _command_codes(name: str, words: str | list | None) -> list[CommandCode] | N
     return codes
 
 
-def _one(name, spec):
+def _one(name: str, spec: dict | None) -> Agent | None:
+    """The ``Agent`` for one yaml row, or None when it has no usable modem id."""
     spec = spec or {}
     modem_id = _modem(spec.get('modem_id'))
     if not modem_id:
@@ -71,13 +73,17 @@ def _one(name, spec):
     )
 
 
-def build_agent_tables(config, beacon_name=None, beacon_modem_id=None):
+def build_agent_tables(
+    config: dict | None,
+    beacon_name: str | None = None,
+    beacon_modem_id: int | str | None = None,
+) -> tuple[dict[str, Agent], dict[str, Agent]]:
     """Return ``(by_name, by_modem)``.
 
     A launch override of the beacon modem replaces the yaml row for
     ``beacon_name``. Two names that share a modem keep the later row.
     """
-    by_name = {}
+    by_name: dict[str, Agent] = {}
     raw = {}
     if isinstance(config, dict):
         raw = config.get('agents') or {}
@@ -99,13 +105,17 @@ def build_agent_tables(config, beacon_name=None, beacon_modem_id=None):
             mqtt_name=previous.mqtt_name if previous else '',
         )
 
-    by_modem = {}
+    by_modem: dict[str, Agent] = {}
     for agent in by_name.values():
         by_modem[agent.modem_id] = agent
     return by_name, by_modem
 
 
-def resolve_acoustic_goal(command: CommandCode, goal, agents_by_name):
+def resolve_acoustic_goal(
+    command: CommandCode,
+    goal: object,
+    agents_by_name: dict[str, Agent],
+) -> tuple[bool, str, str]:
     """Map a WARA-PS action goal onto an ``AcousticCommand`` target.
 
     Returns ``(ok, modem_id, error)``. ``ABORT_ALL`` has an empty target.

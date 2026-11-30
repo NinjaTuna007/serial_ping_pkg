@@ -34,6 +34,7 @@ follows that topic. It does not broadcast until a start arrives, unless
 
 import json
 
+from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from smarc_msgs.msg import Topics
@@ -50,7 +51,9 @@ from serial_ping_pkg.common.ascii_on_air import LATLON_DECIMALS
 
 
 class BeaconNode(WireSafeSerialNode):
-    def __init__(self):
+    """Packs this vehicle's telemetry and hands it to the Teensy, between START and STOP."""
+
+    def __init__(self) -> None:
         super().__init__('owtt_beacon_node')
 
         config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
@@ -139,11 +142,11 @@ class BeaconNode(WireSafeSerialNode):
 
         # Latest telemetry values.
         self._telemetry_sent = 0      # count of telemetry broadcasts pushed
-        self.latest_position = None   # (lat, lon)
-        self.latest_depth = None      # float, metres below surface (+down)
-        self.latest_svs = None        # float, sound velocity m/s
-        self.latest_speed = None      # float
-        self.latest_bt = None         # str
+        self.latest_position: tuple[float, float] | None = None   # (lat, lon)
+        self.latest_depth: float | None = None      # metres below surface (+down)
+        self.latest_svs: float | None = None        # sound velocity, m/s
+        self.latest_speed: float | None = None      # m/s
+        self.latest_bt: str | None = None
 
         # Hold off on $K telemetry until the Teensy reports #Y,OK (mode applied).
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
@@ -185,7 +188,7 @@ class BeaconNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ setup
 
-    def _setup_subscriptions(self):
+    def _setup_subscriptions(self) -> None:
         fields = set(self.telemetry_fields)
         # Subscribe to position if it is a permanent field OR we are seeding it.
         if 'position' in fields or self.position_seed_count > 0:
@@ -209,19 +212,19 @@ class BeaconNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ callbacks
 
-    def _latlon_cb(self, msg):
+    def _latlon_cb(self, msg: GeoPoint) -> None:
         self.latest_position = (msg.latitude, msg.longitude)
 
-    def _depth_cb(self, msg):
+    def _depth_cb(self, msg: Float32) -> None:
         self.latest_depth = float(msg.data)
 
-    def _svs_cb(self, msg):
+    def _svs_cb(self, msg: Float64) -> None:
         self.latest_svs = float(msg.data)
 
-    def _speed_cb(self, msg):
+    def _speed_cb(self, msg: Float32) -> None:
         self.latest_speed = float(msg.data)
 
-    def _bt_cb(self, msg):
+    def _bt_cb(self, msg: String) -> None:
         # bt is published as a JSON string, e.g. {"agent-uuid": ..., "tip": "..."}.
         # Extract the configured field; fall back to the raw string.
         raw = msg.data
@@ -247,12 +250,12 @@ class BeaconNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data, stamp):
+    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
         del stamp
         if data.startswith(b'#B') or data.startswith(b'#U'):
             self.handle_line(data)
 
-    def _on_serial_line(self, line):
+    def _on_serial_line(self, line: str | bytes) -> None:
         """Parse an inbound line: config confirmation + DCCL START/STOP.
 
         The Teensy forwards every received modem broadcast to the host even in
@@ -270,11 +273,12 @@ class BeaconNode(WireSafeSerialNode):
             return
         self.handle_line(line)
 
-    def handle_line(self, line):
+    def handle_line(self, line: str | bytes) -> None:
+        """Config acks only; a heard ``#B``/``#U`` needs nothing here (acoustic_cmd_node takes commands)."""
         if isinstance(line, str) and self.handle_config_line(line):
             return
 
-    def _on_telemetry_command(self, msg):
+    def _on_telemetry_command(self, msg: String) -> None:
         verb = (msg.data or '').split(' ', 1)[0]
         if verb not in (CommandCode.START_TELEMETRY.name, CommandCode.STOP_TELEMETRY.name):
             return
@@ -290,7 +294,8 @@ class BeaconNode(WireSafeSerialNode):
                 f"{verb}: already "
                 f"{'broadcasting' if self.broadcasting else 'stopped'}.")
 
-    def push_telemetry(self):
+    def push_telemetry(self) -> None:
+        """Timer: hand the Teensy a fresh ``$K`` while broadcasting and configured."""
         if not self.broadcasting:
             return
         if not self.config_confirmed:
@@ -348,7 +353,7 @@ class BeaconNode(WireSafeSerialNode):
             self.get_logger().error(f"Serial communication error: {e}")
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
     run_node(BeaconNode, args=args, before_shutdown=BeaconNode.to_wire_mode)
 

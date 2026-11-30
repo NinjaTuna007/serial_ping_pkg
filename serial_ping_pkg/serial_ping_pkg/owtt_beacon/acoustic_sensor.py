@@ -9,13 +9,18 @@ vehicle is another entry, not another yaml line.
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields
 from enum import Enum
 
 from serial_ping_pkg.common.offset_calibration import OffsetSource
+from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
 DOCUMENT_TYPE = 'AcousticContacts'
+
+# Hex digits kept of a payload's SHA-1: 48 bits, so two different broadcasts
+# inside one cluster window never share an id, while a log line stays short.
+_CLUSTER_ID_HEX_DIGITS = 12
 
 
 class SoundVelocitySource(Enum):
@@ -30,11 +35,11 @@ _STICK_TOPIC = re.compile(
 )
 
 
-def cluster_id(modem_id, telemetry):
+def cluster_id(modem_id: str, telemetry: dict | None) -> str:
     """Stable id for one decoded payload. The same broadcast hashes the same on every stick."""
     body = json.dumps(telemetry or {}, sort_keys=True, separators=(',', ':'), default=str)
     digest = hashlib.sha1(f'{modem_id}|{body}'.encode('utf-8')).hexdigest()
-    return digest[:12]
+    return digest[:_CLUSTER_ID_HEX_DIGITS]
 
 
 @dataclass
@@ -113,7 +118,8 @@ def make_contact(report: RangeReport) -> dict:
     }
 
 
-def acoustic_document(contacts):
+def acoustic_document(contacts: Iterable[dict]) -> dict:
+    """The ``AcousticContacts`` document holding ``contacts`` (entries from ``make_contact``)."""
     return {'type': DOCUMENT_TYPE, 'contacts': list(contacts)}
 
 
@@ -183,7 +189,7 @@ def expand_mqtt_reports(
         return None
 
 
-def vehicle_namespace(stick_topic, surface_unit, agent):
+def vehicle_namespace(stick_topic: str | None, surface_unit: str, agent: Agent | None) -> str | None:
     """WARA-PS namespace of the underwater agent, copied from the stick topic's user prefix.
 
     ``tuper/unit/surface/real/totallynotsmarc_stick_2/sensor/acoustic`` and

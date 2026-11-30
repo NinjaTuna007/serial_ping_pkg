@@ -13,6 +13,12 @@ import numpy as np
 
 from serial_ping_pkg.common.geo import enu_from_latlon, offset_latlon
 
+# Floors that keep the step finite: a zero dt (two ranges stamped alike)
+# would give a singular prediction, and a receiver exactly on the predicted
+# beacon would divide by zero in the range Jacobian.
+_MIN_DT_S = 1e-3
+_MIN_PREDICTED_RANGE_M = 1e-3
+
 
 class RangeOnlyEkf:
     """Constant-velocity EKF updated by horizontal ranges to one receiver at a time."""
@@ -77,7 +83,7 @@ class RangeOnlyEkf:
         """
         if self._state is None:
             raise RuntimeError('RangeOnlyEkf.step before start: no position to predict from')
-        dt = min(self.max_dt_s, max(1e-3, now - self._t))
+        dt = min(self.max_dt_s, max(_MIN_DT_S, now - self._t))
 
         # Predict: constant-velocity model with white-noise acceleration Q.
         F = np.array([[1.0, 0.0, dt, 0.0],
@@ -96,7 +102,7 @@ class RangeOnlyEkf:
         # Update: range to the receiver (nonlinear; linearise about the prediction).
         rE, rN = enu_from_latlon(*self._origin, *receiver)
         dx, dy = x[0] - rE, x[1] - rN
-        pred = max(1e-3, math.hypot(dx, dy))
+        pred = max(_MIN_PREDICTED_RANGE_M, math.hypot(dx, dy))
         H = np.array([dx / pred, dy / pred, 0.0, 0.0])
         S = float(H @ P @ H) + self.range_std_m ** 2
         K = (P @ H) / S

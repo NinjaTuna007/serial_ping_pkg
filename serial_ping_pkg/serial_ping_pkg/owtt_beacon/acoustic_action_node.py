@@ -6,6 +6,9 @@ The goal JSON names the underwater agent. This process also publishes
 vehicle-health READY, which the officer requires before it will run a task. The modem work stays in ``acoustic_cmd_node``.
 """
 
+from rclpy.client import Client
+from rclpy.node import Node
+from rclpy.task import Future
 from smarc_msgs.msg import Topics
 from std_msgs.msg import Int8
 
@@ -13,16 +16,25 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
 from serial_ping_pkg.common.acoustic_command import REQUEST_CODES, CommandCode
 from serial_ping_pkg.owtt_beacon.agent_map import (
+    Agent,
     build_agent_tables,
     resolve_acoustic_goal,
 )
 from serial_ping_pkg.utils import load_yaml_config
 
+# How often each action polls its service call for the answer.
+_ACTION_LOOP_HZ = 2.0
+# waraps_officer runs a task only while vehicle health reads READY; this
+# process says so once a second.
+_HEALTH_PERIOD_S = 1.0
+
 
 class AcousticVerb:
     """One action server, ``acoustic_<word>``, that sends one CommandCode through the service."""
 
-    def __init__(self, node, command: CommandCode, agents_by_name, client, server_cls):
+    def __init__(self, node: Node, command: CommandCode, agents_by_name: dict[str, Agent], client: Client,
+                 server_cls: type) -> None:
+        """Serve ``acoustic_<word>`` on ``node`` with ``server_cls`` (smarc's GentlerActionServer)."""
         self._node = node
         self._command = command
         # The lowercase name is both the action's suffix and the service word.
@@ -31,7 +43,7 @@ class AcousticVerb:
         self._agents = agents_by_name
         self._client = client
         self._target = ''
-        self._future = None
+        self._future: Future | None = None
         self._sent = False
         self._server = server_cls(
             node,
@@ -41,10 +53,10 @@ class AcousticVerb:
             self._prepare,
             self._loop,
             self._feedback,
-            loop_frequency=2.0,
+            loop_frequency=_ACTION_LOOP_HZ,
         )
 
-    def _on_goal(self, goal):
+    def _on_goal(self, goal: object) -> bool:
         ok, target, error = resolve_acoustic_goal(self._command, goal, self._agents)
         if not ok:
             self._node.get_logger().error(error)
@@ -52,16 +64,17 @@ class AcousticVerb:
         self._target = target
         return True
 
-    def _on_cancel(self):
+    def _on_cancel(self) -> bool:
         self._future = None
         self._sent = False
         return True
 
-    def _prepare(self):
+    def _prepare(self) -> None:
         self._future = None
         self._sent = False
 
-    def _loop(self):
+    def _loop(self) -> bool | None:
+        """Send once, then None until the service answers; its success ends the action."""
         if not self._sent:
             if not self._client.service_is_ready():
                 return None
@@ -79,7 +92,7 @@ class AcousticVerb:
         self._node.get_logger().info(response.message)
         return bool(response.success)
 
-    def _feedback(self):
+    def _feedback(self) -> str:
         if not self._sent:
             return f'waiting for acoustic_command ({self._word})'
         if self._future is not None and not self._future.done():
@@ -87,12 +100,11 @@ class AcousticVerb:
         return self._word
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     import rclpy
     from rcl_interfaces.msg import ParameterDescriptor
     from rclpy.callback_groups import ReentrantCallbackGroup
     from rclpy.executors import MultiThreadedExecutor
-    from rclpy.node import Node
 
     try:
         from smarc_action_base.gentler_action_server import GentlerActionServer
@@ -115,12 +127,12 @@ def main(args=None):
 
     health_pub = node.create_publisher(Int8, Topics.VEHICLE_HEALTH_TOPIC, 10)
 
-    def _pulse_health():
+    def _pulse_health() -> None:
         msg = Int8()
         msg.data = Topics.VEHICLE_HEALTH_READY
         health_pub.publish(msg)
 
-    node.create_timer(1.0, _pulse_health)
+    node.create_timer(_HEALTH_PERIOD_S, _pulse_health)
     _pulse_health()
 
     group = ReentrantCallbackGroup()

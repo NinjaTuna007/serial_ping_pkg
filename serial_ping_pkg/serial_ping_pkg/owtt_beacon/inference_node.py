@@ -36,6 +36,7 @@ from dataclasses import fields
 
 import rclpy
 from rclpy.node import Node
+from rclpy.publisher import Publisher
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from sensor_msgs.msg import NavSatFix
@@ -46,16 +47,22 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.utils import load_yaml_config
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import expand_mqtt_reports
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandAck, BeaconCommandRequest
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
+# Hex digits of a uuid4 in a command's request id: unique among the few
+# commands of one session, and short in the logs and the MQTT ack.
+_REQUEST_ID_HEX_DIGITS = 8
+
 
 class InferenceNode(Node):
-    def __init__(self):
+    """Range reports from MQTT in, the beacon's NavSatFix out; START/STOP services out to MQTT."""
+
+    def __init__(self) -> None:
         super().__init__('owtt_inference_node')
 
         config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
@@ -93,13 +100,13 @@ class InferenceNode(Node):
         self.locator = BeaconLocator(self.config, logger=self.get_logger())
 
         # NavSatFix publishers for each surface receiver's own GPS, created lazily.
-        self._receiver_pubs = {}      # unit_name -> publisher
+        self._receiver_pubs: dict[str, Publisher] = {}      # unit_name -> publisher
 
         # Smooth-output dead-reckoning target: (lat, lon, vE, vN, t). The fast
         # publish timer glides this forward along the velocity between range
         # updates, so the estimate moves continuously instead of jumping. Stored
         # as one tuple so the timer thread reads it atomically (no torn reads).
-        self._smooth = None
+        self._smooth: tuple[float, float, float, float, float] | None = None
 
         self.fix_pub = self.create_publisher(
             NavSatFix, PackageTopics.OWTT_BEACON_ESTIMATE_TOPIC.format(beacon=self.beacon_name), 10)
@@ -199,7 +206,7 @@ class InferenceNode(Node):
 
     # ------------------------------------------------------------------ MQTT thread
 
-    def _on_mqtt(self, topic, payload):
+    def _on_mqtt(self, topic: str, payload: str) -> None:
         if topic.endswith('/cmd_ack'):
             self._on_cmd_ack(payload)
             return
@@ -218,7 +225,7 @@ class InferenceNode(Node):
                     report.surface_unit = topic.rsplit('/', 1)[-1]
                 self.locator.add_report(report, now)
 
-    def _on_cmd_ack(self, payload):
+    def _on_cmd_ack(self, payload: str) -> None:
         """A surface unit relayed the beacon's OK for the in-flight command."""
         try:
             ack = BeaconCommandAck.from_dict(json.loads(payload))
@@ -232,13 +239,13 @@ class InferenceNode(Node):
 
     # ------------------------------------------------------------------ services
 
-    def _on_start_service(self, request, response):
+    def _on_start_service(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         return self._run_command('START', response)
 
-    def _on_stop_service(self, request, response):
+    def _on_stop_service(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         return self._run_command('STOP', response)
 
-    def _run_command(self, command, response):
+    def _run_command(self, command: str, response: Trigger.Response) -> Trigger.Response:
         """Publish the command to MQTT, re-sending until a surface unit relays
         the beacon's OK, or the timeout elapses. Returns a std_srvs/Trigger."""
         if not self._cmd_lock.acquire(blocking=False):
@@ -246,7 +253,7 @@ class InferenceNode(Node):
             response.message = "another acoustic command is already in progress"
             return response
         try:
-            request_id = uuid.uuid4().hex[:8]
+            request_id = uuid.uuid4().hex[:_REQUEST_ID_HEX_DIGITS]
             self._acked.clear()
             # Node clock, so a sim running faster or slower than the laptop
             # times the command the way the world sees it.
@@ -290,7 +297,7 @@ class InferenceNode(Node):
         finally:
             self._cmd_lock.release()
 
-    def _reset_filter(self):
+    def _reset_filter(self) -> None:
         """Clear the tracker hypotheses, last estimate, and buffered range
         reports so the next update() starts a fresh estimation run."""
         with self._lock:
@@ -306,7 +313,8 @@ class InferenceNode(Node):
 
     # ------------------------------------------------------------------ ROS timer
 
-    def update(self):
+    def update(self) -> None:
+        """Timer: publish the receivers and telemetry, then the fix when there is one."""
         now = node_seconds(self)
         with self._lock:
             located = self.locator.located(now)
@@ -343,7 +351,7 @@ class InferenceNode(Node):
 
     # ----------------------------------------------------- smooth output
 
-    def _publish_smooth(self):
+    def _publish_smooth(self) -> None:
         """Fast timer: dead-reckon the latest fix along its velocity and publish.
 
         Glides the primary estimate between range updates so it moves smoothly
@@ -366,7 +374,7 @@ class InferenceNode(Node):
         lat, lon = offset_latlon(lat0, lon0, vE * dt, vN * dt)
         self._publish_fix(self.fix_pub, lat, lon)
 
-    def _publish_receivers(self, fresh):
+    def _publish_receivers(self, fresh: list[RangeReport]) -> None:
         """Re-publish each surface unit's own GPS as a NavSatFix on
         ``owtt_beacon/<beacon>/receiver/<unit>`` (publishers created lazily)."""
         for r in fresh:
@@ -384,14 +392,14 @@ class InferenceNode(Node):
             self._publish_fix(pub, float(r.unit_lat), float(r.unit_lon))
 
     @staticmethod
-    def _safe_token(name):
+    def _safe_token(name: str) -> str:
         """Sanitise a unit name into a valid ROS topic token."""
         token = re.sub(r'[^0-9A-Za-z_]', '_', str(name))
         if not token or not (token[0].isalpha() or token[0] == '_'):
             token = '_' + token
         return token
 
-    def _publish_latest_telemetry(self, located):
+    def _publish_latest_telemetry(self, located: list[RangeReport]) -> None:
         """Republish the newest report's telemetry dict as JSON (Foxglove); ``located`` is newest first."""
         if not located:
             return
@@ -403,7 +411,7 @@ class InferenceNode(Node):
         if isinstance(pos, dict) and pos.get('lat') is not None and pos.get('lon') is not None:
             self._publish_fix(self.reported_pub, float(pos['lat']), float(pos['lon']))
 
-    def _publish_fix(self, pub, lat, lon):
+    def _publish_fix(self, pub: Publisher, lat: float, lon: float) -> None:
         msg = NavSatFix()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.config.frame_id
@@ -412,7 +420,8 @@ class InferenceNode(Node):
         msg.altitude = 0.0
         pub.publish(msg)
 
-    def destroy_node(self):
+    def destroy_node(self) -> None:
+        """Stop the MQTT loop before the node goes."""
         try:
             self.mqtt.stop()
         except Exception:
@@ -420,7 +429,7 @@ class InferenceNode(Node):
         super().destroy_node()
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node = InferenceNode()
     # Multi-threaded so a blocking START/STOP service call (waiting on the MQTT

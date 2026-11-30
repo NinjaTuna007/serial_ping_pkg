@@ -30,7 +30,9 @@ owns the parameters, subscriptions, MQTT, publishers and serial callbacks.
 
 import json
 
+from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
+from rclpy.publisher import Publisher
 from geographic_msgs.msg import GeoPoint
 from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32, Float64, String
@@ -53,7 +55,9 @@ from serial_ping_pkg.owtt_beacon.surface_unit import SurfaceUnit
 
 
 class SurfaceUnitNode(WireSafeSerialNode):
-    def __init__(self):
+    """One surface unit: Teensy deltas and beacon telemetry in, ranges out on ROS and MQTT."""
+
+    def __init__(self) -> None:
         super().__init__('owtt_surface_unit_node')
 
         config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
@@ -185,7 +189,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # forwards it from /<robot>/waraps/sensor/acoustic.
         self.acoustic_pub = self.create_publisher(
             String, PackageTopics.WARA_PS_SENSOR_ACOUSTIC_TOPIC, 10)
-        self._range_pubs = {self.beacon_name: self.range_pub}
+        self._range_pubs: dict[str, Publisher] = {self.beacon_name: self.range_pub}
 
         # --- subscriptions ---
         self.latlon_sub = self.create_subscription(
@@ -231,7 +235,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
     # ---------------------------------------------------- command channel (MQTT)
 
-    def _on_mqtt(self, topic, payload):
+    def _on_mqtt(self, topic: str, payload: str) -> None:
         """MQTT thread: a START/STOP request from the inference node.
 
         The commander transmits a DCCL START_TELEMETRY or STOP_TELEMETRY
@@ -268,7 +272,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data: bytes, stamp) -> None:
+    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
         """Every serial record in wire order: ``#B``/``#U`` as bytes, the rest as text.
 
         An ``#I`` pairs with the last ``#B`` heard, so both must come on the
@@ -337,7 +341,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"c={report.sound_velocity:.1f} m/s ({report.sound_velocity_src.value}) "
             f"-> range={report.range_m:.2f} m")
 
-    def _range_publisher(self, beacon_label: str):
+    def _range_publisher(self, beacon_label: str) -> Publisher:
         """The range publisher for ``beacon_label``, created the first time that beacon is heard."""
         pub = self._range_pubs.get(beacon_label)
         if pub is None:
@@ -346,7 +350,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             self._range_pubs[beacon_label] = pub
         return pub
 
-    def to_wire_mode(self):
+    def to_wire_mode(self) -> None:
         # Stop the MQTT loop alongside the Teensy reset.
         if getattr(self, 'mqtt', None) is not None:
             try:
@@ -356,7 +360,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         super().to_wire_mode()
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
     run_node(SurfaceUnitNode, args=args, before_shutdown=SurfaceUnitNode.to_wire_mode)
 

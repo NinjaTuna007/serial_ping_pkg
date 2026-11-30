@@ -11,12 +11,14 @@ This wraps paho-mqtt so that:
   * subscriptions are re-applied on every (re)connect.
 """
 
+from collections.abc import Callable
+
 import paho.mqtt.client as mqtt
 
 from serial_ping_pkg.common.node_logger import NodeLogger
 
 
-def _make_client(client_id):
+def _make_client(client_id: str) -> mqtt.Client:
     """Construct an mqtt.Client using the v1 callback API on paho 1.x or 2.x."""
     try:
         # paho-mqtt >= 2.0 requires an explicit callback API version.
@@ -37,8 +39,8 @@ class MqttClient:
         self.logger = logger
         self.connected = False
 
-        self._subscriptions = []          # list of (topic, qos)
-        self._message_handler = None      # callable(topic, payload_str)
+        self._subscriptions: list[tuple[str, int]] = []                  # (topic, qos)
+        self._message_handler: Callable[[str, str], None] | None = None   # (topic, payload)
 
         self._client = _make_client(client_id)
         if username:
@@ -48,17 +50,17 @@ class MqttClient:
         self._client.on_message = self._on_message
 
     # ------------------------------------------------------------------ lifecycle
-    def set_message_handler(self, handler):
+    def set_message_handler(self, handler: Callable[[str, str], None]) -> None:
         """Register ``handler(topic: str, payload: str)`` for incoming messages."""
         self._message_handler = handler
 
-    def add_subscription(self, topic, qos=0):
+    def add_subscription(self, topic: str, qos: int = 0) -> None:
         """Register a subscription; applied now if connected, else on connect."""
         self._subscriptions.append((topic, qos))
         if self.connected:
             self._client.subscribe(topic, qos)
 
-    def start(self):
+    def start(self) -> None:
         """Begin connecting (non-blocking) and run the network loop in a thread."""
         # Each message logs from its own line: rclpy keys a logger call on its
         # caller location and raises if one location changes severity, which
@@ -70,7 +72,8 @@ class MqttClient:
             self.logger.warn(f"[mqtt] connect_async failed: {e}")
         self._client.loop_start()
 
-    def stop(self):
+    def stop(self) -> None:
+        """Disconnect and stop the network thread; errors on the way down are ignored."""
         try:
             self._client.disconnect()
         except Exception:
@@ -80,11 +83,12 @@ class MqttClient:
         except Exception:
             pass
 
-    def publish(self, topic, payload, qos=0, retain=False):
+    def publish(self, topic: str, payload: str, qos: int = 0, retain: bool = False) -> mqtt.MQTTMessageInfo:
+        """Queue ``payload`` on ``topic``; paho sends it from its thread (and later, if disconnected)."""
         return self._client.publish(topic, payload, qos=qos, retain=retain)
 
     # ------------------------------------------------------------------ callbacks
-    def _on_connect(self, client, userdata, flags, rc):
+    def _on_connect(self, client: mqtt.Client, userdata: object, flags: dict, rc: int) -> None:
         self.connected = (rc == 0)
         if rc == 0:
             self.logger.info("[mqtt] connected")
@@ -93,11 +97,11 @@ class MqttClient:
         else:
             self.logger.warn(f"[mqtt] connect failed (rc={rc})")
 
-    def _on_disconnect(self, client, userdata, rc):
+    def _on_disconnect(self, client: mqtt.Client, userdata: object, rc: int) -> None:
         self.connected = False
         self.logger.warn(f"[mqtt] disconnected (rc={rc}); will auto-reconnect")
 
-    def _on_message(self, client, userdata, msg):
+    def _on_message(self, client: mqtt.Client, userdata: object, msg: mqtt.MQTTMessage) -> None:
         if self._message_handler is None:
             return
         try:

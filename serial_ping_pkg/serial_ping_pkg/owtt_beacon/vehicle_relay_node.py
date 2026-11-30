@@ -7,6 +7,8 @@ namespace, and only while that vehicle's heartbeat is stale.
 
 import json
 
+from rclpy.node import Node
+
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.contact_relay import ContactRelay
@@ -15,13 +17,17 @@ from serial_ping_pkg.utils import load_yaml_config
 
 
 class VehicleRelay:
-    def __init__(self, node, relay, mqtt, qos):
+    """MQTT messages in, the agent's sensor topics out, through one ContactRelay."""
+
+    def __init__(self, node: Node, relay: ContactRelay, mqtt: MqttClient, qos: int) -> None:
+        """Publish through ``mqtt`` at ``qos``; ``node`` gives the clock and the log."""
         self._node = node
         self._relay = relay
         self._mqtt = mqtt
         self._qos = qos
 
-    def on_message(self, topic, payload):
+    def on_message(self, topic: str, payload: str) -> None:
+        """A heartbeat or a stick's acoustic document, from the MQTT thread."""
         now = node_seconds(self._node)
         if topic.endswith('/heartbeat'):
             self._relay.note_heartbeat(topic, payload, now)
@@ -40,10 +46,9 @@ class VehicleRelay:
             self._node.get_logger().info(f'-> {mqtt_topic}')
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     import rclpy
     from rcl_interfaces.msg import ParameterDescriptor
-    from rclpy.node import Node
 
     rclpy.init(args=args)
     node = Node('owtt_vehicle_relay')

@@ -57,7 +57,7 @@ class _Epoch:
     seed_seconds_left: float
 
 
-def beacon_enu(phase, args):
+def beacon_enu(phase: float, args: argparse.Namespace) -> tuple[float, float]:
     """Beacon ENU position (m) at trajectory ``phase`` in [0, 2*pi).
 
     A simple circle of radius ``traj_radius`` centred on the configured offset,
@@ -68,7 +68,7 @@ def beacon_enu(phase, args):
     return be, bn
 
 
-def estimate_speed(args, samples=720):
+def estimate_speed(args: argparse.Namespace, samples: int = 720) -> tuple[float, float]:
     """Numerically estimate (mean, max) ground speed (m/s) over one lap."""
     pts = [beacon_enu(2.0 * math.pi * i / samples, args) for i in range(samples + 1)]
     seglens = [math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])

@@ -4,6 +4,9 @@ Application bytes sit after the Teensy timestamp envelope. Beacon and surface
 unit both use this encoding.
 """
 
+from collections.abc import Iterable
+
+
 CODEC_DCCL = 'dccl'
 DEFAULT_CODEC = CODEC_DCCL
 
@@ -12,7 +15,7 @@ _TRIM_ORDER = ('bt', 'speed', 'depth', 'svs')
 _DCCL_BT_MAX = 16
 
 
-def normalize_codec(codec):
+def normalize_codec(codec: str | None) -> str:
     """Return ``'dccl'``. ``None`` and ``'dccl'`` are accepted."""
     name = DEFAULT_CODEC if codec is None else str(codec).strip().lower()
     if name != CODEC_DCCL:
@@ -21,7 +24,7 @@ def normalize_codec(codec):
     return name
 
 
-def require_codec_runtime(codec):
+def require_codec_runtime(codec: str | None) -> str:
     """Validate the codec and load libdccl before the first encode."""
     name = normalize_codec(codec)
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl
@@ -29,7 +32,7 @@ def require_codec_runtime(codec):
     return name
 
 
-def sanitize(text):
+def sanitize(text: object) -> str:
     """Strip delimiter characters from a free-text value (e.g. the bt tip)."""
     s = str(text)
     for ch in _FORBIDDEN:
@@ -37,8 +40,16 @@ def sanitize(text):
     return s.strip()
 
 
-def _encode_dccl(enabled_fields, position, depth, svs, speed, bt,
-                 max_bt_len, max_payload_len):
+def _encode_dccl(
+    enabled_fields: Iterable[str],
+    position: tuple[float, float] | None,
+    depth: float | None,
+    svs: float | None,
+    speed: float | None,
+    bt: str | None,
+    max_bt_len: int,
+    max_payload_len: int,
+) -> bytes:
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl, pack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
@@ -53,7 +64,7 @@ def _encode_dccl(enabled_fields, position, depth, svs, speed, bt,
         'bt': bt,
     }
 
-    def build(toks):
+    def build(toks: dict[str, object]) -> bytes:
         msg = acoustic_pb2.BeaconTelemetry()
         if 'position' in enabled and toks.get('position') is not None:
             lat, lon = toks['position']
@@ -84,9 +95,18 @@ def _encode_dccl(enabled_fields, position, depth, svs, speed, bt,
     return payload
 
 
-def encode_telemetry(enabled_fields, position=None, depth=None, svs=None,
-                     speed=None, bt=None, precision=None, max_bt_len=32,
-                     max_payload_len=0, codec=DEFAULT_CODEC):
+def encode_telemetry(
+    enabled_fields: Iterable[str],
+    position: tuple[float, float] | None = None,
+    depth: float | None = None,
+    svs: float | None = None,
+    speed: float | None = None,
+    bt: str | None = None,
+    precision: int | None = None,
+    max_bt_len: int = 32,
+    max_payload_len: int = 0,
+    codec: str = DEFAULT_CODEC,
+) -> bytes:
     """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer.
 
     ``precision`` is unused (DCCL precision lives in the proto). It remains
@@ -99,7 +119,7 @@ def encode_telemetry(enabled_fields, position=None, depth=None, svs=None,
         max_bt_len, max_payload_len)
 
 
-def _decode_dccl(payload):
+def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl, unpack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
@@ -112,7 +132,7 @@ def _decode_dccl(payload):
         return None
     if not isinstance(msg, acoustic_pb2.BeaconTelemetry):
         return None
-    out = {}
+    out: dict[str, object] = {}
     if msg.HasField('lat') and msg.HasField('lon'):
         out['position'] = (msg.lat, msg.lon)
     if msg.HasField('depth'):
@@ -126,7 +146,7 @@ def _decode_dccl(payload):
     return out
 
 
-def decode_telemetry(payload, codec=DEFAULT_CODEC):
+def decode_telemetry(payload: bytes | bytearray | str | None, codec: str = DEFAULT_CODEC) -> dict[str, object] | None:
     """Decode a DCCL telemetry payload to a dict.
 
     Returns ``None`` if decode fails. Returns ``{}`` for empty input.

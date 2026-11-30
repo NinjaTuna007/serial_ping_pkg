@@ -96,7 +96,7 @@ class _StdoutLogger:
         self._print('ERROR', message)
 
 
-def parse_args(argv=None):
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Publish fake OWTT range reports to MQTT for testing.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -167,7 +167,7 @@ def parse_args(argv=None):
     return p.parse_known_args(argv)[0]
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     log = _StdoutLogger()
     # Commands arrive on the paho thread; the loop below reads the same world.
@@ -202,7 +202,7 @@ def main(argv=None):
     cmd_ack_topic = f"{args.topic_prefix}/{args.beacon_name}/cmd_ack"
     ack_unit = world.buoy_names[0]
 
-    def on_cmd(topic, payload):
+    def on_cmd(topic: str, payload: str) -> None:
         if not topic.endswith('/cmd'):
             return
         try:
