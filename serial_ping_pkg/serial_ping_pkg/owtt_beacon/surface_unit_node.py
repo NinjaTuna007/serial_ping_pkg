@@ -139,8 +139,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # #I arrives after the #B it follows on the wire (see _on_serial_frame).
         self.connect_driver(on_frame=self._on_serial_frame, wait_timeout=5.0)
 
-        self.install_shutdown_guard()
-
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, surface unit is passive.")
@@ -309,13 +307,10 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"-> range={report.range_m:.2f} m")
 
     def to_wire_mode(self) -> None:
-        # Stop the MQTT loop alongside the Teensy reset.
-        if self.mqtt is not None:
-            try:
-                self.mqtt.stop()
-            except Exception:
-                pass
+        # The Teensy first, so a broker that will not let go cannot keep it out of WIRE.
         super().to_wire_mode()
+        if self.mqtt is not None:
+            self.mqtt.stop()
 
 
 def main(args: list[str] | None = None) -> None:

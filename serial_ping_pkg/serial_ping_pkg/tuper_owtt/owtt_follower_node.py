@@ -146,9 +146,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         # #I arrives after the #B it follows on the wire (see _on_serial_frame).
         self.connect_driver(on_frame=self._on_serial_frame, wait_timeout=5.0)
 
-        # Always leave the Teensy as a tame wire when this process exits.
-        self.install_shutdown_guard()
-
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))

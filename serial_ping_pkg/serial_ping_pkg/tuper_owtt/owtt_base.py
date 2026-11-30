@@ -1,29 +1,19 @@
-"""Shared base for the OWTT nodes.
+"""Shared base for the OWTT nodes that configure the Teensy through succorfish_driver.
 
-These nodes no longer own a serial port: the ``succorfish_driver`` node owns the
-Teensy/modem link, and every command/response travels over its ROS interface
-(see ``serial_ping_pkg.common.driver_client.DriverClient``). This base wires that
-client in and *guarantees* the Teensy is returned to WIRE mode (``$YW``) whenever
-the process goes away -- clean shutdown, Ctrl-C, an unhandled exception/crash, or
-a SIGTERM -- by publishing the wire-mode command to the driver before exit.
+The ``succorfish_driver`` node owns the Teensy/modem port; every command and
+response travels over its ROS interface (``common.driver_client.DriverClient``).
+The Teensy goes back to WIRE mode (``$YW``) when a node goes away, in two ways:
 
-The guard is installed in three layers so it survives every exit path we can
-intercept:
-
+  * ``connect_driver`` registers ``$YW`` as the driver's shutdown command. The
+    driver holds the port longest and sends it when it exits, so that is the
+    guarantee, whatever ended this node.
   * ``common.spin.run_node`` calls ``to_wire_mode`` as its ``before_shutdown``
-    hook, after the spin ends and while rclpy can still publish,
-  * an ``atexit`` hook fires on normal interpreter exit (incl. crashes),
-  * a SIGTERM handler raises ``KeyboardInterrupt`` while the node is being
-    built, before ``run_node`` installs its own stop handler.
+    hook, after the spin ends and while rclpy can still publish, so a node that
+    stops while the driver stays up hands the Teensy back at once.
 
-Because the driver owns the port persistently, the wire-mode command still
-reaches the Teensy as long as the driver stays up; we give DDS a brief moment to
-flush it before tearing the node down. Only an uncatchable ``SIGKILL`` / power
-loss (or the driver being down) can bypass this.
+Only a driver that is down (or killed with it) can skip both.
 """
 
-import atexit
-import signal
 import time
 from collections.abc import Callable
 
@@ -44,7 +34,7 @@ _WIRE_FLUSH_S = 0.5
 
 
 class WireSafeSerialNode(Node):
-    """Base node talking to the Teensy via the driver, with a wire-mode guard."""
+    """Base node that talks to the Teensy through the driver and hands it back to WIRE when it goes."""
 
     # Teensy only keeps a $Y pending for ~1–5 s waiting for modem #A<id>.
     # Resend after that window so a slow/missed ACK cannot leave us stuck in
@@ -56,10 +46,8 @@ class WireSafeSerialNode(Node):
         super().__init__(name)
         self.driver: DriverClient | None = None
         # This node's modem address; used in the $Y config command. Subclasses
-        # overwrite it from their parameters before installing the guard.
+        # overwrite it from their parameters before connect_driver.
         self.own_modem_id = '001'
-        self._went_wire = False
-        self._guard_installed = False
         self.config_confirmed = True  # True until a $Y retry loop is armed
         self._config_cmd = ''
         self._expected_ok_prefix = ''
@@ -89,11 +77,8 @@ class WireSafeSerialNode(Node):
         # Register wire-mode as the driver's on-exit command, so the Teensy is
         # returned to WIRE even if the driver outlives us or we are torn down
         # together (the driver is the guaranteed last holder of the open port).
-        try:
-            self.driver.register_shutdown_command(
-                ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
-        except Exception:
-            pass
+        self.driver.register_shutdown_command(
+            ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
         if wait_timeout is not None:
             if self.driver.wait_for_driver(timeout_sec=wait_timeout):
                 # The service being up does not mean our tx publisher has
@@ -186,44 +171,16 @@ class WireSafeSerialNode(Node):
             return True
         return False
 
-    def install_shutdown_guard(self) -> None:
-        """Register atexit + SIGTERM hooks. Call once, after connect_driver."""
-        if self._guard_installed:
-            return
-        self._guard_installed = True
-        atexit.register(self.to_wire_mode)
-        try:
-            signal.signal(signal.SIGTERM, self._on_sigterm)
-        except (ValueError, OSError):
-            # Not running in the main thread; run_node's before_shutdown still covers us.
-            pass
-
-    def _on_sigterm(self, signum: int, frame: object) -> None:
-        raise KeyboardInterrupt()
-
     def to_wire_mode(self) -> None:
-        """Ask the driver to put the Teensy in ``$YW``. Idempotent, exception-safe."""
-        if self._went_wire:
-            return
-        self._went_wire = True
+        """Ask the driver to put the Teensy in ``$YW`` now; ``run_node``'s shutdown hook."""
         if self.driver is None:
             return
-        try:
-            cmd = ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id)
-            self.driver.write(cmd)
-            # Give DDS a window to flush the command to the driver before the
-            # node (and its publisher) are torn down. This publish is best-effort:
-            # once we return main() destroys the node, so anything not yet
-            # delivered is lost. The race-free guarantee is the driver replaying
-            # its registered shutdown command when *it* exits (it is the last
-            # holder of the open port), so we keep this window short.
-            if rclpy.ok():
-                deadline = time.time() + _WIRE_FLUSH_S
-                while time.time() < deadline:
-                    rclpy.spin_once(self, timeout_sec=_POLL_S)
-            try:
-                self.get_logger().info("Requested Teensy WIRE mode on shutdown.")
-            except Exception:
-                pass
-        except Exception:
-            pass
+        self.driver.write(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
+        # Give DDS a window to hand the command to the driver before main()
+        # destroys this node and its publisher. Best effort: the driver's
+        # registered shutdown command is the guarantee, so the window is short.
+        if rclpy.ok():
+            deadline = time.time() + _WIRE_FLUSH_S
+            while time.time() < deadline:
+                rclpy.spin_once(self, timeout_sec=_POLL_S)
+        self.get_logger().info("Requested Teensy WIRE mode on shutdown.")

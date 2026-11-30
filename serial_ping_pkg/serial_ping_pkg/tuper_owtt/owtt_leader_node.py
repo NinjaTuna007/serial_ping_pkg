@@ -80,9 +80,6 @@ class OwttLeaderNode(WireSafeSerialNode):
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
 
-        # Always leave the Teensy as a tame wire when this process exits.
-        self.install_shutdown_guard()
-
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))

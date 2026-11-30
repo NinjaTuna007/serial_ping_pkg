@@ -99,9 +99,6 @@ class BeaconNode(WireSafeSerialNode):
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
 
-        # Always leave the Teensy as a tame wire when this process exits.
-        self.install_shutdown_guard()
-
         if self.mode == 'wire':
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, beacon is passive.")
