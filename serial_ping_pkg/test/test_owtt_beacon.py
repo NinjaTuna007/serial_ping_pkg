@@ -28,6 +28,7 @@ from full_stack_harness import (
     DRIVER_AVAILABLE,
     Stack,
     exe,
+    inject_until,
     teensy_replies,
     wait_until,
 )
@@ -251,13 +252,15 @@ def test_owtt_surface_unit_publishes_range():
          '-p', 'owtt.offset_us:=771600.0'])
     assert st.fake.wait_for_command('$Y067R', timeout=8), \
         f"no receiver config; got {st.fake.commands()!r}"
-    time.sleep(0.5)
-    blob = encode_telemetry(['svs'], svs=1500.0)     # default DCCL+CRC-8
-    st.fake.inject(b'#B101' + f'{len(blob):02d}'.encode('ascii') + blob)
-    got_tel = wait_until(lambda: len(telems) > 0, timeout=8)
-    st.fake.inject('#I871600')                       # (871600-771600)*1e-6*1500 = 150 m
-    ok = wait_until(lambda: len(ranges) > 0, timeout=8)
+    # The beacon's svs differs from the node's 1500 m/s default, so the range proves it was used.
+    blob = encode_telemetry(['svs'], svs=1480.0)     # default DCCL+CRC-8
+    frame = b'#B101' + f'{len(blob):02d}'.encode('ascii') + blob
+    # The beacon repeats its broadcast, and so does this until both outputs
+    # arrive: under load a single pair can land before the probe has matched
+    # the node's publishers (runs with every core busy took 10-13 s).
+    # (871600-771600)*1e-6*1480 = 148 m.
+    ok = inject_until(st.fake, lambda _attempt: [frame, '#I871600'], lambda: telems and ranges, timeout=12)
     node_out, _ = st.stop()
-    assert got_tel, f"surface unit did not decode DCCL telemetry; out:\n{node_out}"
+    assert telems, f"surface unit did not decode DCCL telemetry; out:\n{node_out}"
     assert ok, f"surface unit did not publish a range; out:\n{node_out}"
-    assert ranges[0].data == pytest.approx(150.0, rel=1e-2)
+    assert ranges[0].data == pytest.approx(148.0, abs=0.1)
