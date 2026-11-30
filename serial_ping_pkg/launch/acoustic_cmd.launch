@@ -9,10 +9,6 @@
     <arg name="handle_telemetry" default="false" description="Ack START_TELEMETRY/STOP_TELEMETRY addressed to this modem and publish acoustic_telemetry"/>
     <arg name="telemetry_senders" default="" description="Modem ids allowed to start or stop telemetry; empty = anyone"/>
     <arg name="allowed_senders" default="" description="Comma-separated modem ids allowed to abort this vehicle; empty = anyone"/>
-    <arg name="ack_timeout_s" default="3.0" description="How long a targeted abort waits for one OK"/>
-    <arg name="max_attempts" default="3" description="Targeted abort sends this many times"/>
-    <arg name="panic_shouts" default="3" description="ABORT_ALL repeats, then the service returns"/>
-    <arg name="panic_gap_s" default="2.0" description="Gap between panic shouts"/>
 
     <node pkg="serial_ping_pkg"
           exec="acoustic_cmd_node"
@@ -25,9 +21,5 @@
         <param name="allowed_senders" type="str" value="$(var allowed_senders)"/>
         <param name="handle_telemetry" value="$(var handle_telemetry)"/>
         <param name="telemetry_senders" type="str" value="$(var telemetry_senders)"/>
-        <param name="ack_timeout_s" value="$(var ack_timeout_s)"/>
-        <param name="max_attempts" value="$(var max_attempts)"/>
-        <param name="panic_shouts" value="$(var panic_shouts)"/>
-        <param name="panic_gap_s" value="$(var panic_gap_s)"/>
     </node>
 </launch>

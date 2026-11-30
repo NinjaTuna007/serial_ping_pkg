@@ -82,33 +82,27 @@ class AcousticCmdNode(Node):
 
     def __init__(self) -> None:
         super().__init__('acoustic_cmd_node')
-        id_desc = ParameterDescriptor(dynamic_typing=True)
-        self.declare_parameter('robot_name', '')
-        self.declare_parameter('own_modem_id', '', id_desc)
-        self.declare_parameter('allowed_senders', '')
-        self.declare_parameter('handle_telemetry', False)
-        self.declare_parameter('telemetry_senders', '')
-        self.declare_parameter('ack_timeout_s', 3.0)
-        self.declare_parameter('max_attempts', 3)
-        self.declare_parameter('panic_shouts', 3)
-        self.declare_parameter('panic_gap_s', 2.0)
-
         # The vehicle an acoustic ENOUGH signals, as the tst unit name.
-        self._robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
+        self._robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
         if not self._robot_name:
             raise ValueError(
                 'acoustic_cmd_node: robot_name is empty; an acoustic ENOUGH needs the unit to signal. '
                 'Launch it with robot_name:=<vehicle>.')
-        self._own = modem_int(self.get_parameter('own_modem_id').value)
-        self._ack_timeout_s = self.get_parameter('ack_timeout_s').get_parameter_value().double_value
-        self._max_attempts = max(1, self.get_parameter('max_attempts').get_parameter_value().integer_value)
-        self._panic_shouts = max(1, self.get_parameter('panic_shouts').get_parameter_value().integer_value)
-        self._panic_gap_s = self.get_parameter('panic_gap_s').get_parameter_value().double_value
-        allow_text = self.get_parameter('allowed_senders').get_parameter_value().string_value
-        self._allow = self._id_list(allow_text)
-        self._handle_telemetry = self.get_parameter('handle_telemetry').get_parameter_value().bool_value
-        telem_text = self.get_parameter('telemetry_senders').get_parameter_value().string_value
-        self._telemetry_allow = self._id_list(telem_text)
+        # Dynamic type: ros2 launch turns 007 into the int 7.
+        id_desc = ParameterDescriptor(dynamic_typing=True)
+        self._own = modem_int(self.declare_parameter('own_modem_id', '', id_desc).value)
+        # A targeted command waits this long for its OK, and is sent this many times.
+        self._ack_timeout_s = self.declare_parameter('ack_timeout_s', 3.0).get_parameter_value().double_value
+        self._max_attempts = max(1, self.declare_parameter('max_attempts', 3).get_parameter_value().integer_value)
+        # A panic shouts this many times, this far apart, then the service returns.
+        self._panic_shouts = max(1, self.declare_parameter('panic_shouts', 3).get_parameter_value().integer_value)
+        self._panic_gap_s = self.declare_parameter('panic_gap_s', 2.0).get_parameter_value().double_value
+        # Comma-separated modem ids; empty = anyone.
+        self._allow = self._id_list(
+            self.declare_parameter('allowed_senders', '').get_parameter_value().string_value)
+        self._handle_telemetry = self.declare_parameter('handle_telemetry', False).get_parameter_value().bool_value
+        self._telemetry_allow = self._id_list(
+            self.declare_parameter('telemetry_senders', '').get_parameter_value().string_value)
 
         self._abort_pub = self.create_publisher(Empty, Topics.ABORT_TOPIC, 10)
         self._enough_pub = self.create_publisher(String, Topics.WARA_PS_TST_COMMAND_TOPIC, 10)
