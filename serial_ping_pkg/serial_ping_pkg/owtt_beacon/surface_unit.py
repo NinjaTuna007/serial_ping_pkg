@@ -13,7 +13,7 @@ Times are seconds on the caller's clock. Messages go to a ``NodeLogger``.
 import math
 from dataclasses import dataclass
 
-from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, parse_command
+from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, next_seq, parse_command
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
@@ -39,8 +39,6 @@ _MQTT_CODES = (
 # limit in practice; trimming to the newest 128 still covers minutes.
 _ACKED_IDS_MAX = 256
 _ACKED_IDS_KEPT = 128
-# Command sequence numbers wrap here (16-bit DCCL field).
-_SEQ_MAX = 65535
 
 
 @dataclass
@@ -250,7 +248,7 @@ class SurfaceUnit:
                 f"Not transmitting {request.command}: beacon.modem_id and own modem id "
                 "must both be 001-255.")
             return None
-        self._cmd_seq = 1 if self._cmd_seq >= _SEQ_MAX else self._cmd_seq + 1
+        self._cmd_seq = next_seq(self._cmd_seq)
         return CommandFrame(code, dest=dest, sender=own, seq=self._cmd_seq)
 
     def on_beacon_ok(self, modem_id: str, now: float) -> BeaconCommandAck | None:

@@ -45,10 +45,12 @@ from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     REQUEST_CODES,
+    SEQ_MAX,
     TELEMETRY_CODES,
     CommandCode,
     CommandFrame,
     modem_int,
+    next_seq,
     pack_command,
     parse_command,
     parse_target,
@@ -120,8 +122,8 @@ class AcousticCmdNode(Node):
         # Receivers drop a repeated (sender, seq) as a modem duplicate but
         # still ack it. Starting every run at 1 made the first command after a
         # restart look like a duplicate of the last run's first command: acked,
-        # never acted on. A random start makes that collision 1 in 65535.
-        self._seq = random.randint(0, 65534)
+        # never acted on. A random start makes that collision 1 in SEQ_MAX.
+        self._seq = random.randint(0, SEQ_MAX - 1)
         self._lock = threading.Lock()
         self._ack_event = threading.Event()
         self._pending: _PendingAck | None = None
@@ -158,7 +160,7 @@ class AcousticCmdNode(Node):
 
     def _next_seq(self) -> int:
         with self._lock:
-            self._seq = 1 if self._seq >= 65535 else self._seq + 1
+            self._seq = next_seq(self._seq)
             return self._seq
 
     def _send_blob(self, blob: bytes) -> None:

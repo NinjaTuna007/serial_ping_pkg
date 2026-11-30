@@ -10,8 +10,10 @@ from serial_ping_interfaces.msg import Topics as PackageTopics
 from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
+    SEQ_MAX,
     CommandCode,
     CommandFrame,
+    next_seq,
     pack_command,
     parse_command,
     parse_target,
@@ -126,6 +128,14 @@ def test_command_bytes_are_unchanged():
     for frame, wire_hex in known:
         assert pack_command(frame).hex() == wire_hex
         assert unpack_command(bytes.fromhex(wire_hex)) == frame
+
+
+def test_next_seq_counts_up_and_wraps_to_one() -> None:
+    """1, 2, ... SEQ_MAX, then 1 again: 0 is never a sequence number."""
+    assert next_seq(1) == 2
+    assert next_seq(SEQ_MAX - 1) == SEQ_MAX
+    assert next_seq(SEQ_MAX) == 1
+    assert next_seq(0) == 1
 
 
 def test_parse_target_rejects_empty_and_zero():

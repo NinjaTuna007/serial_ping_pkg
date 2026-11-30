@@ -62,7 +62,8 @@ CONFIRM_ALL = 0xA11
 # Field ranges in the DCCL Command (dccl_acoustic.proto): modem ids are one byte,
 # seq and confirm two bytes.
 _MODEM_ID_MAX = 255
-_SEQ_MAX = 0xFFFF
+# A sender's command sequence runs 1..SEQ_MAX and wraps; 0 is never sent.
+SEQ_MAX = 0xFFFF
 _CONFIRM_MAX = 0xFFFF
 
 
@@ -70,7 +71,7 @@ _CONFIRM_MAX = 0xFFFF
 class CommandFrame:
     """One DCCL ``Command`` as it goes on the air.
 
-    ``dest``, ``sender`` are modem ids 0-255, ``seq`` 0-65535 per sender, and
+    ``dest``, ``sender`` are modem ids 0-255, ``seq`` 1..SEQ_MAX per sender, and
     ``confirm`` is 0, or ``CONFIRM_ALL`` on an ``ABORT_ALL`` shout.
     """
 
@@ -79,6 +80,11 @@ class CommandFrame:
     sender: int
     seq: int
     confirm: int = 0
+
+
+def next_seq(seq: int) -> int:
+    """The sequence number after ``seq``: 1..SEQ_MAX, wrapping past SEQ_MAX back to 1, never 0."""
+    return 1 if seq >= SEQ_MAX else seq + 1
 
 
 def modem_int(value: int | str | None) -> int | None:
@@ -122,7 +128,7 @@ def pack_command(frame: CommandFrame) -> bytes:
     code = CommandCode(frame.code)
     for name, value, limit in (
             ('dest', frame.dest, _MODEM_ID_MAX), ('sender', frame.sender, _MODEM_ID_MAX),
-            ('seq', frame.seq, _SEQ_MAX), ('confirm', frame.confirm, _CONFIRM_MAX)):
+            ('seq', frame.seq, SEQ_MAX), ('confirm', frame.confirm, _CONFIRM_MAX)):
         if value < 0 or value > limit:
             raise ValueError(f'{name} {value} out of range')
     msg = pb.Command(
