@@ -45,6 +45,7 @@ from smarc_msgs.msg import Topics
 from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     REQUEST_CODES,
+    TELEMETRY_CODES,
     CommandCode,
     CommandFrame,
     modem_int,
@@ -72,9 +73,6 @@ class _PendingAck:
 # A service call blocks its thread while it waits for the OK, and the frame
 # carrying that OK needs another thread to arrive on.
 _EXECUTOR_THREADS = 4
-
-# The telemetry codes. Their names are what the beacon reads on ACOUSTIC_TELEMETRY.
-_TELEMETRY_CODES = (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY)
 
 
 class AcousticCmdNode(Node):
@@ -318,7 +316,7 @@ class AcousticCmdNode(Node):
     def _apply_locally(self, code: CommandCode, cmd: CommandFrame,
                        response: AcousticCommand.Response) -> AcousticCommand.Response:
         # The operator is on this box: no sender gate, no seq memory, no ack.
-        if code in _TELEMETRY_CODES and not self._handle_telemetry:
+        if code in TELEMETRY_CODES and not self._handle_telemetry:
             response.success = False
             response.message = 'this modem is not handling telemetry commands'
             return response

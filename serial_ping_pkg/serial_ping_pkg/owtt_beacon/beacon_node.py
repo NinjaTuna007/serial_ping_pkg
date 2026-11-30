@@ -46,7 +46,7 @@ from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
-from serial_ping_pkg.common.acoustic_command import CommandCode
+from serial_ping_pkg.common.acoustic_command import TELEMETRY_CODES, CommandCode
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 
 
@@ -270,10 +270,12 @@ class BeaconNode(WireSafeSerialNode):
             return
 
     def _on_telemetry_command(self, msg: String) -> None:
-        verb = (msg.data or '').split(' ', 1)[0]
-        if verb not in (CommandCode.START_TELEMETRY.name, CommandCode.STOP_TELEMETRY.name):
+        # acoustic_cmd_node publishes the code's name; anything else is not for this node.
+        code = CommandCode.__members__.get((msg.data or '').split(' ', 1)[0])
+        if code not in TELEMETRY_CODES:
             return
-        want_broadcasting = (verb == CommandCode.START_TELEMETRY.name)
+        verb = code.name
+        want_broadcasting = code is CommandCode.START_TELEMETRY
         transition = (want_broadcasting != self.broadcasting)
         self.broadcasting = want_broadcasting
         if transition:

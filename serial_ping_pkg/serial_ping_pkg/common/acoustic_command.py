@@ -46,6 +46,9 @@ class CommandCode(IntEnum):
 # Codes an operator or an action can ask for. OK is only ever an ack.
 REQUEST_CODES = tuple(code for code in CommandCode if code is not CommandCode.OK)
 
+# The beacon's telemetry on/off codes; the beacon reads their names on acoustic_telemetry.
+TELEMETRY_CODES = (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY)
+
 # Words that are not member names: the START / STOP that the inference node
 # and Foxglove put in MQTT requests. ABORT_ALL has no short alias on purpose:
 # a fleet-wide panic is asked for by its full name only.

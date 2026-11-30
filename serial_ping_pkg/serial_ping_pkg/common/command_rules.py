@@ -9,7 +9,7 @@ surface unit (``is_beacon_ok``) and the tests.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from serial_ping_pkg.common.acoustic_command import CONFIRM_ALL, CommandCode, CommandFrame, modem_int
+from serial_ping_pkg.common.acoustic_command import CONFIRM_ALL, TELEMETRY_CODES, CommandCode, CommandFrame, modem_int
 from serial_ping_pkg.common.node_logger import NodeLogger
 
 
@@ -103,7 +103,7 @@ def beacon_verb(cmd: CommandFrame | None, own_id: int | str, envelope_id: int | 
         return None
     if cmd.sender != envelope or cmd.dest != own or cmd.confirm != 0:
         return None
-    if cmd.code in (CommandCode.START_TELEMETRY, CommandCode.STOP_TELEMETRY):
+    if cmd.code in TELEMETRY_CODES:
         return cmd.code
     return None
 
