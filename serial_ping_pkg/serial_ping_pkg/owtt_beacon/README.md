@@ -319,8 +319,9 @@ Notes:
   needs a seed (`inference.initial_lat/lon`, a seeded beacon GPS, or a second
   receiver for a multilateration fix) before it can start its range-only filter.
 
-All config defaults live in `config/owtt_beacon/owtt_beacon_config.yaml`; every value is
-overridable as a launch argument.
+Each node's defaults are in its code, next to where each parameter is read. The
+arguments below are the ones you change in the field; set any other parameter
+with `--ros-args -p`.
 
 ### `owtt_beacon_node.launch` arguments
 
@@ -333,17 +334,19 @@ overridable as a launch argument.
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
 | `beacon_name`                                    | `lolo`                                                 | beacon name in logs and the agent table (sources are under `robot_name`) |
 | `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`, `bt`              | subset of those five; position stays in every packet                 |
-| `bt_json_field`                                  | `tip`                                                  | field pulled from the `waraps/sensor/bt` JSON                        |
-| `bt_name_only`                                   | `true`                                                 | keep only the action-client name, drop `(Status.RUNNING)`            |
-| `bt_basename`                                    | `true`                                                 | keep only the last path segment (`/lolo/move_to`→`move_to`)          |
-| `bt_strip_prefix`                                | `A_`                                                   | strip this leading prefix from the bt name (`A_Chilling`→`Chilling`) |
-| `max_bt_len`                                     | `32`                                                   | bt text cap (DCCL proto `max_length` is 16)                          |
-| `max_onair_bytes`                                | `64`                                                   | modem packet cap; encoded payload auto-trimmed to fit                |
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |
 | `autostart`                                      | `false`                                                | begin broadcasting without waiting for `START`                       |
 | `commander_modem_ids`                            | `[]`                                                   | modem ids allowed to command; `**[]` = anyone**                      |
 
+
+Shaping the `bt` text has no launch argument; set these parameters with
+`--ros-args -p` when needed: `beacon.bt_json_field` (`tip`, the field pulled
+from the `waraps/sensor/bt` JSON), `beacon.bt_name_only` (`true`, drop
+`(Status.RUNNING)`), `beacon.bt_basename` (`true`, `/lolo/move_to`→`move_to`),
+`beacon.bt_strip_prefix` (`A_`), `beacon.max_bt_len` (`32`; the DCCL proto caps
+`bt` at 16) and `beacon.max_onair_bytes` (`64`, the modem packet cap the
+encoded payload is trimmed to).
 
 > The on-air cadence is `broadcast_interval_s` (PPS-locked, set on the Teensy).
 > `send_period_s` is how often the host pushes a new `$K` over the cable. The

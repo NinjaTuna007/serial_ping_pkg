@@ -42,7 +42,6 @@ from std_msgs.msg import Float32, Float64, String
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
@@ -56,74 +55,54 @@ class BeaconNode(WireSafeSerialNode):
     def __init__(self) -> None:
         super().__init__('owtt_beacon_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-        teensy_cfg = config.get('teensy', {})
-        beacon_cfg = config.get('beacon', {})
-
-        # --- Teensy transmitter config ---
+        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
+        _ensure_dccl()
+        # Subset of position/depth/svs/speed/bt; empty falls back to bt only (below).
+        self.telemetry_fields = list(self.declare_parameter(
+            'beacon.telemetry_fields', ['position', 'depth', 'svs', 'speed', 'bt']).get_parameter_value().string_array_value)
+        # The beacon does not broadcast until START_TELEMETRY, unless this is set.
+        self.autostart = self.declare_parameter('beacon.autostart', False).get_parameter_value().bool_value
+        # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
-        self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '101'), id_desc)
-        self.declare_parameter('teensy.listen_for_modem_id', teensy_cfg.get('listen_for_modem_id', '000'), id_desc)
-        self.declare_parameter('teensy.broadcast_interval_s', teensy_cfg.get('broadcast_interval_s', 1))
-        self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'transmitter'))
-
-        # --- Beacon telemetry config ---
-        self.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
-        # Subset of {position, speed, bt}; default broadcasts ONLY bt info.
-        self.declare_parameter('beacon.telemetry_fields', beacon_cfg.get('telemetry_fields', ['bt']))
-        self.declare_parameter('beacon.bt_json_field', beacon_cfg.get('bt_json_field', 'tip'))
-        # Keep only the action-client name from the bt tip, dropping the trailing
-        # status, e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling" (saves bytes).
-        self.declare_parameter('beacon.bt_name_only', beacon_cfg.get('bt_name_only', True))
-        # The action name is a ROS-topic-like path; keep only the segment after
-        # the last '/', e.g. "/lolo/move_to" -> "move_to" (the prefix is the robot).
-        self.declare_parameter('beacon.bt_basename', beacon_cfg.get('bt_basename', True))
-        # Strip this leading prefix from the bt name, e.g. "A_Chilling" ->
-        # "Chilling" (the "A_" carries no info). Empty = keep as-is.
-        self.declare_parameter('beacon.bt_strip_prefix', beacon_cfg.get('bt_strip_prefix', 'A_'))
-        self.declare_parameter('beacon.max_bt_len', beacon_cfg.get('max_bt_len', 32))
-        # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64).
-        # Encoded application is trimmed to this; the Teensy adds the envelope.
-        self.declare_parameter('beacon.max_onair_bytes', beacon_cfg.get('max_onair_bytes', 64))
-        self.declare_parameter('beacon.send_period_s', beacon_cfg.get('send_period_s', 1.0))
+        # 'transmitter', or 'wire' for a passive, transparent Teensy.
+        self.mode = self.declare_parameter('teensy.mode', 'transmitter').get_parameter_value().string_value.lower()
+        self.own_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.own_modem_id', '101', id_desc).value)
+        # '000' = go first; otherwise wait to hear this modem before broadcasting.
+        self.listen_for_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.listen_for_modem_id', '000', id_desc).value)
+        # On-air cadence in PPS epochs (the firmware takes 1..3600).
+        self.broadcast_interval_s = self.declare_parameter(
+            'teensy.broadcast_interval_s', 5).get_parameter_value().integer_value
         # Include the beacon's own GPS in the first N broadcasts (even if
         # 'position' is not a permanent field) so the inference node can lock the
         # correct branch, then drop it to save acoustic bytes. 0 = disabled.
-        self.declare_parameter('beacon.position_seed_count', beacon_cfg.get('position_seed_count', 0))
-
-        # --- Broadcast START/STOP command channel ---
-        # The beacon does NOT broadcast until it hears a DCCL START addressed
-        # to this modem (and stops on STOP). Both are acknowledged with a
-        # DCCL OK sent immediately as $B.
-        self.declare_parameter('beacon.autostart', beacon_cfg.get('autostart', False))
+        self.position_seed_count = self.declare_parameter(
+            'beacon.position_seed_count', 0).get_parameter_value().integer_value
+        # How often the host pushes a fresh $K: the Teensy drops a stored packet
+        # after one PPS epoch, so this stays well under a second.
+        self.send_period_s = self.declare_parameter('beacon.send_period_s', 0.2).get_parameter_value().double_value
         # Modem ids allowed to command START/STOP. Empty list = accept anyone.
-        self.declare_parameter('beacon.commander_modem_ids',
-                               beacon_cfg.get('commander_modem_ids', []), id_desc)
-
-        self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.listen_for_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.listen_for_modem_id').value)
-        self.broadcast_interval_s = self.get_parameter('teensy.broadcast_interval_s').get_parameter_value().integer_value
-        self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
-
-        self.name = self.get_parameter('beacon.name').get_parameter_value().string_value
-        self.telemetry_fields = list(self.get_parameter('beacon.telemetry_fields').get_parameter_value().string_array_value)
-        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
-        _ensure_dccl()
-        self.bt_json_field = self.get_parameter('beacon.bt_json_field').get_parameter_value().string_value
-        self.bt_name_only = self.get_parameter('beacon.bt_name_only').get_parameter_value().bool_value
-        self.bt_basename = self.get_parameter('beacon.bt_basename').get_parameter_value().bool_value
-        self.bt_strip_prefix = self.get_parameter('beacon.bt_strip_prefix').get_parameter_value().string_value
-        self.max_bt_len = self.get_parameter('beacon.max_bt_len').get_parameter_value().integer_value
-        self.max_onair_bytes = self.get_parameter('beacon.max_onair_bytes').get_parameter_value().integer_value
-        # Budget for the encoded payload = modem on-air limit (envelope is
-        # added by the Teensy; application is the $K bytes).
-        self._max_payload_len = max(0, self.max_onair_bytes)
-        self.send_period_s = self.get_parameter('beacon.send_period_s').get_parameter_value().double_value
-        self.position_seed_count = self.get_parameter('beacon.position_seed_count').get_parameter_value().integer_value
-
-        self.autostart = self.get_parameter('beacon.autostart').get_parameter_value().bool_value
-        commander_ids_raw = self.get_parameter('beacon.commander_modem_ids').value or []
+        commander_ids_raw = self.declare_parameter('beacon.commander_modem_ids', [], id_desc).value or []
         self.commander_modem_ids = {ti.normalize_modem_id(c) for c in commander_ids_raw}
+        self.name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+        # The field pulled from the bt JSON.
+        self.bt_json_field = self.declare_parameter('beacon.bt_json_field', 'tip').get_parameter_value().string_value
+        # Keep only the action-client name from the bt tip, dropping the trailing
+        # status, e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling" (saves bytes).
+        self.bt_name_only = self.declare_parameter('beacon.bt_name_only', True).get_parameter_value().bool_value
+        # The action name is a ROS-topic-like path; keep only the segment after
+        # the last '/', e.g. "/lolo/move_to" -> "move_to" (the prefix is the robot).
+        self.bt_basename = self.declare_parameter('beacon.bt_basename', True).get_parameter_value().bool_value
+        # Strip this leading prefix from the bt name, e.g. "A_Chilling" ->
+        # "Chilling" (the "A_" carries no info). Empty = keep as-is.
+        self.bt_strip_prefix = self.declare_parameter('beacon.bt_strip_prefix', 'A_').get_parameter_value().string_value
+        # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64). The
+        # encoded application is trimmed to this; the Teensy adds the envelope.
+        self.max_onair_bytes = self.declare_parameter('beacon.max_onair_bytes', 64).get_parameter_value().integer_value
+        self._max_payload_len = max(0, self.max_onair_bytes)
+        # Cap on the bt text (acoustic bandwidth).
+        self.max_bt_len = self.declare_parameter('beacon.max_bt_len', 32).get_parameter_value().integer_value
 
         if not self.telemetry_fields:
             self.telemetry_fields = ['bt']
