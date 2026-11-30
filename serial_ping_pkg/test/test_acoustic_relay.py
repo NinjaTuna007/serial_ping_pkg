@@ -36,6 +36,13 @@ def test_build_zero_pads_depth_and_heading():
     assert frame == '$B301.0000000,2.0000000,000.00,000'
 
 
+def test_build_leaves_out_what_has_not_arrived():
+    """No depth: lat,lon only. Depth but no heading: lat,lon,depth. A heading never goes without a depth."""
+    assert build_pos_broadcast(1.0, 2.0, None, None) == '$B191.0000000,2.0000000'
+    assert build_pos_broadcast(1.0, 2.0, 3.0, None) == '$B261.0000000,2.0000000,003.00'
+    assert build_pos_broadcast(1.0, 2.0, None, 90) == '$B191.0000000,2.0000000'
+
+
 def test_build_clamps_high_values():
     """Depth clamps to 999.99 and heading to 359."""
     frame = build_pos_broadcast(1.0, 2.0, 1500.0, 400)

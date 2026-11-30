@@ -17,8 +17,12 @@ Subscribed topics:
 - ``smarc/latlon`` (``geographic_msgs/GeoPoint``) -- triggers a broadcast.
 - ``smarc/depth`` (``std_msgs/Float32``) -- latest depth, cached.
 - ``smarc/heading`` (``std_msgs/Float32``) -- latest heading, cached.
+
+A frame carries depth and heading only once a real sample of each has
+arrived; until then they are left out rather than sent as 0.
 """
 from rclpy.node import Node
+from rclpy.time import Time
 
 from serial_ping_pkg.common.spin import run_node
 from geographic_msgs.msg import GeoPoint
@@ -41,7 +45,8 @@ class SmarcPosBroadcastNode(Node):
         # Broadcast frames through the succorfish_driver (no direct serial).
         self.driver = DriverClient(self)
 
-        self.last_msg_time = self.get_clock().now()
+        # None until the first broadcast, so the first fix goes out at once.
+        self.last_msg_time: Time | None = None
         self.subscription = self.create_subscription(
             GeoPoint,
             Topics.POS_LATLON_TOPIC,
@@ -50,7 +55,7 @@ class SmarcPosBroadcastNode(Node):
         )
         self.get_logger().info(f"Subscribing to {self.subscription.topic_name}")
 
-        self.latest_depth: float = 0.0
+        self.latest_depth: float | None = None
         depth_sub = self.create_subscription(
             Float32,
             Topics.DEPTH_TOPIC,
@@ -59,7 +64,7 @@ class SmarcPosBroadcastNode(Node):
         )
         self.get_logger().info(f"Subscribing to {depth_sub.topic_name} for depth")
 
-        self.latest_heading: int = 0  # integer degrees
+        self.latest_heading: int | None = None  # integer degrees
         heading_sub = self.create_subscription(
             Float32,
             Topics.HEADING_TOPIC,
@@ -77,7 +82,8 @@ class SmarcPosBroadcastNode(Node):
     def latlon_callback(self, msg: GeoPoint) -> None:
         """A fresh fix: broadcast it with the latest depth and heading, unless one went out too recently."""
         current_time = self.get_clock().now()
-        if (current_time - self.last_msg_time).nanoseconds < _MIN_BROADCAST_GAP_S * 1e9:
+        if (self.last_msg_time is not None
+                and (current_time - self.last_msg_time).nanoseconds < _MIN_BROADCAST_GAP_S * 1e9):
             return
         self.last_msg_time = current_time
         out_str = build_pos_broadcast(

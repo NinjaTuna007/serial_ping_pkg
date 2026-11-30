@@ -9,7 +9,7 @@ serial I/O, so they can be unit-tested directly (mirrors
 Frame layout (``<num_chars>`` is the byte count of the payload that follows,
 including the field-separating commas)::
 
-    outbound: $B<num_chars><lat>,<lon>,<depth>,<heading>
+    outbound: $B<num_chars><lat>,<lon>[,<depth>[,<heading>]]
     inbound:  #B<modem_id(3)><num_chars(2)><lat>,<lon>[,<depth>[,<heading>]]
 
 ``lat``/``lon`` use ``ascii_on_air.LATLON_DECIMALS`` (7), ``depth`` is zero-padded
@@ -25,16 +25,20 @@ from serial_ping_pkg.common.ascii_on_air import (
 from succorfish_driver.nm3_frame import build_broadcast, parse
 
 
-def build_pos_broadcast(lat: float, lon: float, depth: float, heading: float) -> str:
+def build_pos_broadcast(lat: float, lon: float, depth: float | None, heading: float | None) -> str:
     """Build the outbound ``$B`` position broadcast frame (no trailing CRLF).
 
-    Depth and heading are clamped and width-padded via ``ascii_on_air``. The caller
-    appends CRLF before writing to the modem.
+    Depth and heading are clamped and width-padded via ``ascii_on_air``. A
+    field that is None is left out, so the receiver never reads a made-up 0.
+    The fields are positional, so a heading only goes out after a depth.
+    The caller appends CRLF before writing to the modem.
     """
-    data = format_latlon(lat, lon)
-    depth_str = ',' + format_depth_padded(depth)
-    heading_str = ',' + format_heading(heading)
-    return build_broadcast(data + depth_str + heading_str).decode('ascii')
+    fields = [format_latlon(lat, lon)]
+    if depth is not None:
+        fields.append(format_depth_padded(depth))
+        if heading is not None:
+            fields.append(format_heading(heading))
+    return build_broadcast(','.join(fields)).decode('ascii')
 
 
 def parse_pos_broadcast(line: str | bytes) -> tuple[str, float, float, float | None, int | None] | None:

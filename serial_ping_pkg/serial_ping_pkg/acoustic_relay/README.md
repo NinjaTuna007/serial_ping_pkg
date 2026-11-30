@@ -24,9 +24,12 @@ Pure wire-format logic lives in `pos_protocol.py` (`build_pos_broadcast`,
 ### Serial wire format
 
 ```
-broadcast out: $B<nn><lat>,<lon>,<depth>,<heading>     (nn = payload length)
-receive in:    #B<modem-id(3)><nn><lat>,<lon>,<depth>,<heading>\r\n
+broadcast out: $B<nn><lat>,<lon>[,<depth>[,<heading>]]     (nn = payload length)
+receive in:    #B<modem-id(3)><nn><lat>,<lon>[,<depth>[,<heading>]]\r\n
 ```
+
+Depth and heading go out once the vehicle has published them; until then the
+frame carries only lat/lon (or lat/lon/depth).
 
 Lat/lon are 7 decimal places (~1 cm), depth is centimetres (`DDD.DD`), heading
 is integer degrees. Defaults live in `serial_ping_pkg.common.ascii_on_air`.
