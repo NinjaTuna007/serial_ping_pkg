@@ -32,6 +32,10 @@ Shared config loading lives in `serial_ping_pkg/utils.py`. Nodes talk to the
 modem through `succorfish_driver` via `serial_ping_pkg/common/driver_client.py`
 (`DriverClient`) — they don't open the serial port themselves.
 
+Every position the nodes publish (`GeoPoint`, `NavSatFix`) carries its
+altitude up from the sea surface, not the WGS84 ellipsoid: a vehicle at depth
+d is at -d, and an unknown depth is 0.
+
 ---
 
 ## Talking to the modem (the driver)

@@ -29,6 +29,7 @@ from std_msgs.msg import Float32
 
 from serial_ping_pkg.acoustic_relay.pos_protocol import parse_pos_broadcast
 from serial_ping_pkg.common.driver_client import DriverClient
+from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.tuper_owtt.teensy_interface import normalize_modem_id
 from serial_ping_pkg.utils import load_yaml_config
@@ -78,10 +79,7 @@ class SmarcPosReceiverNode(Node):
         msg = GeoPoint()
         msg.latitude = lat
         msg.longitude = lon
-        # GeoPoint altitude is up from the surface, depth is down. No depth in the
-        # frame: depth unknown, publish 0 not NaN, because the WARA-PS bridge
-        # turns smarc/latlon into JSON.
-        msg.altitude = 0.0 if depth is None else -float(depth)
+        msg.altitude = altitude_from_depth(depth)
         self.latlon_pub.publish(msg)
         self.get_logger().info(
             f"Modem {modem_id}: lat={msg.latitude}, lon={msg.longitude}"

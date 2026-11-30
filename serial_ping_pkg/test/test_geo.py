@@ -2,7 +2,7 @@
 
 import pytest
 
-from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
+from serial_ping_pkg.common.geo import altitude_from_depth, enu_from_latlon, geodesic_m, offset_latlon
 
 
 def test_geodesic_known_wgs84_pair() -> None:
@@ -34,3 +34,21 @@ def test_enu_then_offset_round_trip() -> None:
     back_lat, back_lon = offset_latlon(lat0, lon0, east_m, north_m)
     assert back_lat == pytest.approx(lat, abs=1e-9)
     assert back_lon == pytest.approx(lon, abs=1e-9)
+
+
+@pytest.mark.parametrize('depth, altitude', [
+    (12.5, -12.5),
+    ('3.0', -3.0),
+    (0.0, 0.0),
+    (-0.4, 0.0),
+    (None, 0.0),
+    ('deep', 0.0),
+    (float('nan'), 0.0),
+    (float('inf'), 0.0),
+    ('-inf', 0.0),
+    (True, 0.0),
+])
+def test_altitude_is_minus_depth_and_zero_when_unknown(depth: object, altitude: float) -> None:
+    """Up from the sea surface; a missing, junk or negative depth is 0, never -0.0 or NaN."""
+    got = altitude_from_depth(depth)
+    assert got == altitude and str(got) == str(altitude)

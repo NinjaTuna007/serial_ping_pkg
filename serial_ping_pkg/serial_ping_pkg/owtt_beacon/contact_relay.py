@@ -12,6 +12,7 @@ While the vehicle's own heartbeat is fresh, the vehicle owns those topics.
 import json
 from dataclasses import dataclass
 
+from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import vehicle_namespace
 from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
@@ -49,9 +50,7 @@ def sensor_payloads(telemetry: dict | None) -> list[tuple[str, str]]:
         out.append(('sensor/position', json.dumps({
             'latitude': lat,
             'longitude': lon,
-            # GeoPoint altitude is up from the surface and depth is down from
-            # it; 0 when the broadcast carried no depth.
-            'altitude': 0 if depth is None else -depth,
+            'altitude': altitude_from_depth(depth),
             'type': 'GeoPoint',
         })))
     if depth is not None:

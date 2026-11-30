@@ -36,3 +36,25 @@ def enu_from_latlon(lat0: float, lon0: float, lat: float, lon: float) -> tuple[f
     line = Geodesic.WGS84.Inverse(lat0, lon0, lat, lon)
     azimuth_rad = math.radians(line['azi1'])
     return line['s12'] * math.sin(azimuth_rad), line['s12'] * math.cos(azimuth_rad)
+
+
+def altitude_from_depth(depth: object) -> float:
+    """Altitude (m) for a published GeoPoint/NavSatFix from a depth (m, +down).
+
+    Altitude here is up from the sea surface, not the WGS84 ellipsoid: a
+    vehicle at depth d is at -d. A missing or non-numeric depth is unknown and
+    gives 0, not NaN, because the WARA-PS bridge turns these messages into
+    JSON. A negative depth (sensor noise at the surface) counts as 0. The
+    depth is ``object`` because one caller reads it straight from telemetry
+    JSON (the inference node's reported fix), where it can be anything.
+    """
+    if isinstance(depth, bool):
+        # A JSON true/false is not a depth, though float() would take it.
+        return 0.0
+    try:
+        depth_m = float(depth)
+    except (TypeError, ValueError):
+        return 0.0
+    # NaN and infinity are not JSON either; a zero depth gives 0.0, not -0.0
+    # (JSON would carry the sign).
+    return 0.0 if not math.isfinite(depth_m) or depth_m <= 0.0 else -depth_m
