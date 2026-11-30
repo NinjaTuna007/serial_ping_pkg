@@ -110,7 +110,7 @@ def test_parse_broadcast_latlon():
     frame = '#B007%02d%s' % (len(data), data)
     with pytest.raises(ValueError):
         _position(frame)
-    assert ti.parse_broadcast_payload(frame) == ('007', data)
+    assert ti.parse_broadcast_payload(frame) == ('007', data.encode())
 
 
 def test_parse_broadcast_timestamped_gps():
@@ -122,24 +122,27 @@ def test_parse_broadcast_timestamped_gps():
         _position(frame)
     modem_id, data = ti.parse_broadcast_payload(frame)
     assert modem_id == '002'
-    assert data == app
+    assert data == app.encode()
 
 
 def test_unwrap_timestamp_envelope():
     """The envelope is stripped; a non-envelope or malformed buffer is left alone."""
-    assert unwrap_timestamp_envelope('T04|003A|P|59.1,18.2') == '59.1,18.2'
-    assert unwrap_timestamp_envelope('59.1,18.2') == '59.1,18.2'
-    assert unwrap_timestamp_envelope('TEL:P1,2') == 'TEL:P1,2'
+    assert unwrap_timestamp_envelope(b'T04|003A|P|59.1,18.2') == b'59.1,18.2'
+    assert unwrap_timestamp_envelope(b'59.1,18.2') == b'59.1,18.2'
+    assert unwrap_timestamp_envelope(b'TEL:P1,2') == b'TEL:P1,2'
     # TX second over 59 and a sequence over 0xFFFF are not envelopes.
-    assert unwrap_timestamp_envelope('T60|003A|P|x') == 'T60|003A|P|x'
-    assert unwrap_timestamp_envelope('T04|10000|P|x') == 'T04|10000|P|x'
+    assert unwrap_timestamp_envelope(b'T60|003A|P|x') == b'T60|003A|P|x'
+    assert unwrap_timestamp_envelope(b'T04|10000|P|x') == b'T04|10000|P|x'
+    # An envelope with nothing after it is not one either.
+    assert unwrap_timestamp_envelope(b'T04|003A|P|') == b'T04|003A|P|'
 
 
 def test_unwrap_timestamp_envelope_holdover():
     """holdover field present only when TX is free-running."""
-    assert unwrap_timestamp_envelope('T04|003A|H|0000000B|59.1,18.2') == '59.1,18.2'
+    assert unwrap_timestamp_envelope(b'T04|003A|H|0000000B|59.1,18.2') == b'59.1,18.2'
     # H without its holdover field is not an envelope.
-    assert unwrap_timestamp_envelope('T04|003A|H|59.1') == 'T04|003A|H|59.1'
+    assert unwrap_timestamp_envelope(b'T04|003A|H|59.1') == b'T04|003A|H|59.1'
+    assert unwrap_timestamp_envelope(b'T04|003A|W|\xff\x00') == b'\xff\x00'
 
 
 def test_parse_broadcast_timestamped_telemetry_not_gps():
@@ -149,7 +152,7 @@ def test_parse_broadcast_timestamped_telemetry_not_gps():
     frame = f'#B101{len(payload):02d}{payload}'
     with pytest.raises(ValueError):
         _position(frame)
-    assert ti.parse_broadcast_payload(frame) == ('101', app)
+    assert ti.parse_broadcast_payload(frame) == ('101', app.encode())
 
 
 def test_parse_broadcast_bad_length():
@@ -163,7 +166,7 @@ def test_parse_broadcast_non_broadcast():
 
 
 def test_parse_broadcast_bytes_and_binary_application():
-    """Length-prefixed frames accept bytes; opaque application stays bytes."""
+    """Length-prefixed frames accept bytes; the application is bytes, ASCII or not."""
     gps = '59.1234567,18.7654321'
     payload = f'T04|003A|P|{gps}'
     frame = f'#B007{len(payload):02d}{payload}'.encode('ascii')
@@ -171,7 +174,7 @@ def test_parse_broadcast_bytes_and_binary_application():
         _position(frame)
     modem_id, app = ti.parse_broadcast_payload(frame)
     assert modem_id == '007'
-    assert app == gps
+    assert app == gps.encode()
 
     blob = b'T04|0001|P|' + b'\xff\x00\x0a\x7f'
     framed = b'#B002' + f'{len(blob):02d}'.encode('ascii') + blob
@@ -215,14 +218,12 @@ def test_build_broadcast_command_bytes():
     raw = b'He\nlo'
     cmd = ti.build_broadcast_command(raw)
     assert cmd == b'$B05He\nlo'
-    assert ti.build_broadcast_command('OK') == '$B02OK'
 
 
 def test_build_telemetry_command_length_prefix():
     """``$K`` uses the same two-digit length prefix as ``$B``."""
     raw = b'He\nlo'
     assert ti.build_telemetry_command(raw) == b'$K05He\nlo'
-    assert ti.build_telemetry_command('OK') == '$K02OK'
 
 
 def test_parse_owtt_delta():

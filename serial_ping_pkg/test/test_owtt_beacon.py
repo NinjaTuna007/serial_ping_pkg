@@ -129,7 +129,7 @@ def test_envelope_unwrap_returns_application():
     frame = f'#B101{len(payload):02d}{payload}'
     modem_id, data = ti.parse_broadcast_payload(frame)
     assert modem_id == '101'
-    assert data == app
+    assert data == app.encode()
 
 
 def test_payload_budget_keeps_position():

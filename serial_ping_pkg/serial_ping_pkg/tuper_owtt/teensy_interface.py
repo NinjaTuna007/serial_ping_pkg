@@ -27,7 +27,7 @@ command but the OWTT leader does not use it.
 from dataclasses import dataclass
 from enum import Enum
 
-from serial_ping_pkg.tuper_owtt.teensy_envelope import application_as_text, as_bytes, unwrap_timestamp_envelope
+from serial_ping_pkg.tuper_owtt.teensy_envelope import unwrap_timestamp_envelope
 
 
 class TeensyMode(str, Enum):
@@ -97,7 +97,7 @@ def build_gps_command(lat: float, lon: float, prefix: str = "$G") -> str:
     return f'{prefix}{format_latlon(lat, lon)}'
 
 
-def build_telemetry_command(payload: bytes | str, prefix: str = "$K") -> bytes | str:
+def build_telemetry_command(payload: bytes, prefix: str = "$K") -> bytes:
     """Build ``$K<nn><payload>`` for the transmitter.
 
     ``$K`` is used (not ``$T``) because ``$T`` is a Succorfish modem command.
@@ -105,47 +105,36 @@ def build_telemetry_command(payload: bytes | str, prefix: str = "$K") -> bytes |
     so a DCCL blob may contain CR/LF/NUL. The Teensy stores the bytes as-is
     and broadcasts them on the PPS schedule (envelope + application).
 
-    ``payload`` is the application (DCCL bytes, or an ASCII control word).
-    ``bytes`` return ``bytes`` (caller uses
-    ``write_bytes``); an all-ASCII ``str`` still returns ``str`` for the old
-    newline path, but prefer ``bytes``.
+    ``payload`` is the application (DCCL bytes); the command goes out with
+    ``write_bytes``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    raw = as_bytes(payload)
-    cmd = length_prefixed(prefix, raw)
-    if isinstance(payload, str) and application_as_text(raw) is not None:
-        return cmd.decode('ascii')
-    return cmd
+    return length_prefixed(prefix, payload)
 
 
-def build_broadcast_command(data: bytes | str, prefix: str = "$B") -> bytes | str:
+def build_broadcast_command(data: bytes, prefix: str = "$B") -> bytes:
     """Build a one-shot Succorfish broadcast command ``$B<nn><data>``.
 
     ``nn`` is the 2-digit byte length of ``data``. In transmitter mode the
     Teensy passes such a command straight to the modem (it is not a ``$Y``/``$G``
     /``$K`` command), so it is broadcast immediately rather than on the PPS
     schedule -- handy for short control acknowledgements (e.g. ``OK``).
-
-    ``data`` may be ``str`` or ``bytes``. Returns ``bytes`` when ``data`` is
-    binary so the caller can ``write_bytes``; ASCII still returns ``str``.
+    The command goes out with ``write_bytes``.
     """
     from succorfish_driver.nm3_frame import length_prefixed
-    raw = as_bytes(data)
-    cmd = length_prefixed(prefix, raw)
-    if isinstance(data, str) and application_as_text(raw) is not None:
-        return cmd.decode('ascii')
-    return cmd
+    return length_prefixed(prefix, data)
 
 
-def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str, bytes | str] | None:
+def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str, bytes] | None:
     """Parse a Succorfish broadcast frame into ``(modem_id, application_data)``.
 
     Format: ``#B<modem_id(3)><num_chars(2)><data>``. ``data`` may be a stick-v1
     timestamp envelope; this returns the *application* payload after unwrapping
     (DCCL, an ASCII control word, or any other blob).
 
-    ``line`` may be ``str`` or ``bytes``. Application is ``str`` when ASCII,
-    ``bytes`` when not. Returns ``None`` if the frame is not a parseable broadcast.
+    ``line`` may be ``str`` (the driver's rx) or ``bytes`` (rx_bytes); the
+    application is always ``bytes``. Returns ``None`` if the frame is not a
+    parseable broadcast.
     """
     from succorfish_driver.nm3_frame import parse
     msg = parse(line)
@@ -199,19 +188,18 @@ class BroadcastPosition:
     depth: float | None   # m, +down; None when the leader sent none (a surface vehicle, or one without a depth sensor)
 
 
-def pose_from_application(data: str | bytes) -> BroadcastPosition:
+def pose_from_application(data: bytes) -> BroadcastPosition:
     """Leader position from a broadcast's application (``parse_broadcast_payload``'s data): DCCL ``Pose`` only.
 
     Stick GPS on air is packed ``Pose`` after the envelope. Anything else
     (ASCII ``lat,lon``, a ``BeaconTelemetry`` the surface unit owns, garbage)
     raises ``ValueError`` saying why.
     """
-    raw = as_bytes(data)
-    if len(raw) < 2:
+    if len(data) < 2:
         raise ValueError('short application')
     try:
         from serial_ping_pkg.common.dccl_codec import unpack
-        msg = unpack(raw)
+        msg = unpack(data)
     except Exception as exc:
         raise ValueError(f'{type(exc).__name__}: {exc}') from exc
     # libdccl may return a dynamically loaded class, not dccl_acoustic_pb2.Pose.

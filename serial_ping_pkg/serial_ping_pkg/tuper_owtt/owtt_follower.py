@@ -99,9 +99,8 @@ class OwttFollower:
         try:
             position = ti.pose_from_application(app)
         except ValueError as why:
-            preview = app if isinstance(app, str) else bytes(app)[:24]
             self.logger.warning(
-                f"No Pose in broadcast from {modem_id} ({preview!r}): {why}", throttle_duration_sec=5.0)
+                f"No Pose in broadcast from {modem_id} ({app[:24]!r}): {why}", throttle_duration_sec=5.0)
             return None
         track = self._track(modem_id)
         name = ti.normalize_modem_id(modem_id)

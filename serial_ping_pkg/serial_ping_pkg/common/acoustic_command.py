@@ -137,24 +137,15 @@ def pack_command(frame: CommandFrame) -> bytes:
     return pack(msg)
 
 
-def unpack_command(blob: bytes | bytearray | memoryview | str) -> CommandFrame | None:
+def unpack_command(blob: bytes) -> CommandFrame | None:
     """Return the ``CommandFrame`` in ``blob``, or ``None`` when it is not a valid ``Command``.
 
     A code outside ``CommandCode`` is not a valid command.
     """
-    if isinstance(blob, str):
-        try:
-            raw = blob.encode('latin-1')
-        except UnicodeEncodeError:
-            return None
-    elif isinstance(blob, (bytes, bytearray, memoryview)):
-        raw = bytes(blob)
-    else:
-        return None
     try:
         from serial_ping_pkg.common.dccl_codec import _ensure_dccl, unpack
         _ensure_dccl()
-        msg = unpack(raw)
+        msg = unpack(blob)
     except Exception:
         return None
     name = getattr(getattr(msg, 'DESCRIPTOR', None), 'name', None)

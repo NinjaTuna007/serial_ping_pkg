@@ -86,15 +86,13 @@ def encode_telemetry(
         enabled_fields, position, depth, svs, speed, max_payload_len)
 
 
-def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
+def _decode_dccl(payload: bytes) -> dict[str, object] | None:
     from serial_ping_pkg.common.dccl_codec import _ensure_dccl, unpack
     _ensure_dccl()
     from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
-    raw = (payload if isinstance(payload, (bytes, bytearray))
-           else payload.encode('latin-1'))
     try:
-        msg = unpack(raw)
+        msg = unpack(payload)
     except Exception:
         return None
     if not isinstance(msg, acoustic_pb2.BeaconTelemetry):
@@ -114,11 +112,11 @@ def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
     return out
 
 
-def decode_telemetry(payload: bytes | bytearray | str | None) -> dict[str, object] | None:
+def decode_telemetry(payload: bytes) -> dict[str, object] | None:
     """Decode a DCCL telemetry payload to a dict.
 
     Returns ``None`` if decode fails. Returns ``{}`` for empty input.
     """
-    if payload is None or payload == b'' or payload == '':
+    if not payload:
         return {}
     return _decode_dccl(payload)
