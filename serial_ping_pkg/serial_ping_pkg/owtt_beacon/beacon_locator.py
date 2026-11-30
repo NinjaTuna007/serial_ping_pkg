@@ -20,7 +20,7 @@ import math
 from dataclasses import dataclass, field
 from operator import attrgetter
 
-from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m
+from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
@@ -86,6 +86,30 @@ class BeaconFix:
     epoch: float                         # s, when the newest range in it was measured
     used: list[RangeReport]              # the reports it was made from
     depth_m: float                       # beacon depth (+down) the slant ranges were flattened with
+
+
+def glide_fix(
+    fix: BeaconFix,
+    now_s: float,
+    max_speed_mps: float,
+    freshness_window_s: float,
+) -> tuple[float, float] | None:
+    """Where ``fix`` has moved to at ``now_s`` along its velocity: (lat, lon), or None once stale.
+
+    ``now_s`` is on the clock of ``fix.epoch``. Past ``freshness_window_s``
+    after the fix it is None, so a lost beacon does not run off as a ghost.
+    A ``now_s`` before the epoch gives the fix itself. The velocity is held to
+    ``max_speed_mps``: the tracker's can run over it after a jump.
+    """
+    dt_s = now_s - fix.epoch
+    if dt_s > freshness_window_s:
+        return None
+    dt_s = max(0.0, dt_s)
+    v_east, v_north = fix.velocity
+    speed = math.hypot(v_east, v_north)
+    if speed > max_speed_mps:
+        v_east, v_north = v_east * max_speed_mps / speed, v_north * max_speed_mps / speed
+    return offset_latlon(*fix.latlon, v_east * dt_s, v_north * dt_s)
 
 
 class BeaconLocator:

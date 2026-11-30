@@ -60,7 +60,7 @@ class WireSafeSerialNode(Node):
         self._config_retry_timer: Timer | None = None
         self._config_slot: BroadcastSlot | None = None
 
-    def _declare_teensy_mode(self, role: ti.TeensyMode) -> ti.TeensyMode:
+    def declare_teensy_mode(self, role: ti.TeensyMode) -> ti.TeensyMode:
         """Declare ``teensy.mode`` (default ``role``) and return it as a TeensyMode.
 
         A node configures its Teensy only as its own ``role`` or as WIRE (passive,

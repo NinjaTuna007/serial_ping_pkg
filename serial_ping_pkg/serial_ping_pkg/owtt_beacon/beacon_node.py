@@ -58,7 +58,7 @@ class BeaconNode(WireSafeSerialNode):
         self.autostart = self.declare_parameter('beacon.autostart', False).get_parameter_value().bool_value
         # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
-        self.mode = self._declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
+        self.mode = self.declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
         self.own_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.own_modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value)
         # '000' = go first; otherwise wait to hear this modem before broadcasting.

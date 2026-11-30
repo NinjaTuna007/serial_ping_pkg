@@ -48,7 +48,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         # robot_name is the tf prefix of this vehicle's links. Checked before
         # touching the Teensy so a bad launch fails without leaving it half-configured.
         robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
-        self.mode = self._declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
+        self.mode = self.declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
         if not robot_name and self.mode is not ti.TeensyMode.WIRE:
             raise ValueError(
                 "owtt_leader_node: robot_name is empty, so there is no "
@@ -99,7 +99,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         self._position_stale = False
         self._payload_ttl_sent = False
         self.subscription = self.create_subscription(
-            GeoPoint, Topics.POS_LATLON_TOPIC, self.latlon_callback, 10)
+            GeoPoint, Topics.POS_LATLON_TOPIC, self.note_position_alive, 10)
         self.get_logger().info(
             f"Modem position from tf frame {self.modem_frame}; "
             f"GPS liveness from {self.subscription.topic_name}")
@@ -109,7 +109,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         depth_sub = self.create_subscription(Float32, Topics.DEPTH_TOPIC, self._depth_callback, 10)
         self.get_logger().info(f"Depth for the Pose from {depth_sub.topic_name} when it publishes")
 
-        self.timer = self.create_timer(self.send_period_s, self.push_gps_to_teensy)
+        self.timer = self.create_timer(self.send_period_s, self.push_pose_to_teensy)
         self.get_logger().info(
             f"OWTT leader initialised (transmitter mode), pushing every "
             f"{self.send_period_s}s; max_position_age_s={self.max_position_age_s}, "
@@ -121,7 +121,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         # pack_pose clamps it into the Pose's depth field.
         self._depth_m = float(msg.data)
 
-    def latlon_callback(self, _msg: GeoPoint) -> None:
+    def note_position_alive(self, _msg: GeoPoint) -> None:
         """Note when the GPS last spoke; the position itself comes from tf."""
         self._last_position_stamp = self.get_clock().now()
         if self._position_stale:
@@ -153,7 +153,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.send_command(f'$ZPAYLOADTTL={int(self.payload_ttl_epochs)}')
         self._payload_ttl_sent = True
 
-    def push_gps_to_teensy(self) -> None:
+    def push_pose_to_teensy(self) -> None:
         """Timer: hand the Teensy a fresh Pose while the position topic is alive."""
         # Inbound #Y,OK config confirmation arrives via _on_serial_line.
         if not self.config_confirmed:

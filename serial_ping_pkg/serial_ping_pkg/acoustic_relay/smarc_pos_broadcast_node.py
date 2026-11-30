@@ -51,7 +51,7 @@ class SmarcPosBroadcastNode(Node):
         self.subscription = self.create_subscription(
             GeoPoint,
             Topics.POS_LATLON_TOPIC,
-            self.latlon_callback,
+            self.broadcast_fix,
             10
         )
         self.get_logger().info(f"Subscribing to {self.subscription.topic_name}")
@@ -80,7 +80,7 @@ class SmarcPosBroadcastNode(Node):
     def heading_callback(self, msg: Float32) -> None:
         self.latest_heading = int(round(msg.data))
 
-    def latlon_callback(self, msg: GeoPoint) -> None:
+    def broadcast_fix(self, msg: GeoPoint) -> None:
         """A fresh fix: broadcast it with the latest depth and heading, unless one went out too recently."""
         current_time = self.get_clock().now()
         if (self.last_msg_time is not None

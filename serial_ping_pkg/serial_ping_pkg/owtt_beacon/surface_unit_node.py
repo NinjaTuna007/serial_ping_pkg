@@ -113,7 +113,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             logger=self.get_logger(),
         )
 
-        self.mode = self._declare_teensy_mode(ti.TeensyMode.RECEIVER)
+        self.mode = self.declare_teensy_mode(ti.TeensyMode.RECEIVER)
         # MQTT is set up last, but its params are declared here, before the
         # wire-mode return and whether or not MQTT is enabled, so they always
         # show in `ros2 param list` and a launch value is never dropped silently.
@@ -247,7 +247,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         """
         if data.startswith(b'#B') or data.startswith(b'#U'):
             if self._ready:
-                self.handle_line(data)
+                self.read_beacon_frame(data)
             return
         # The driver's own decoding of a text line.
         self._on_serial_line(data.decode('utf-8', 'replace'))
@@ -260,29 +260,29 @@ class SurfaceUnitNode(WireSafeSerialNode):
             return
         if not self._ready:
             return
-        self.handle_line(line)
-
-    def handle_line(self, line: str | bytes) -> None:
-        broadcast = ti.parse_broadcast_payload(line)
-        if broadcast is not None:
-            modem_id, payload_data = broadcast
-            cmd = unpack_command(payload_data)
-            if cmd is not None:
-                if is_beacon_ok(cmd, modem_id) and self.unit.accepts_modem(modem_id):
-                    self._relay_beacon_ok(modem_id)
-                return
-            telemetry = self.unit.on_telemetry(modem_id, payload_data)
-            if telemetry is not None:
-                # Foxglove / ros2 echo only. Inference reads MQTT range-report JSON.
-                self.telemetry_pub.publish(String(data=json.dumps(telemetry)))
-            return
-
+        # Broadcasts come as frames (read_beacon_frame); a text line is an #I or noise.
         delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
             self._handle_delta(delta_us)
             return
-
         self.get_logger().debug(f"<- Teensy (unhandled): {line}")
+
+    def read_beacon_frame(self, frame: bytes) -> None:
+        """A ``#B``/``#U``: relay the beacon's OK, or decode its telemetry."""
+        broadcast = ti.parse_broadcast_payload(frame)
+        if broadcast is None:
+            self.get_logger().debug(f"<- Teensy (unhandled): {frame!r}")
+            return
+        modem_id, payload_data = broadcast
+        cmd = unpack_command(payload_data)
+        if cmd is not None:
+            if is_beacon_ok(cmd, modem_id) and self.unit.accepts_modem(modem_id):
+                self._relay_beacon_ok(modem_id)
+            return
+        telemetry = self.unit.on_telemetry(modem_id, payload_data)
+        if telemetry is not None:
+            # Foxglove / ros2 echo only. Inference reads MQTT range-report JSON.
+            self.telemetry_pub.publish(String(data=json.dumps(telemetry)))
 
     def _handle_delta(self, delta_us: float) -> None:
         # Node clock: the inference node compares the stamp with its own node clock.

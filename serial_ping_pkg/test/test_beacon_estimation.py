@@ -7,7 +7,7 @@ import pytest
 from serial_ping_pkg.common.geo import enu_from_latlon, geodesic_m, offset_latlon
 from serial_ping_pkg.common.offset_calibration import OffsetSource
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource
-from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconLocator, InferenceConfig
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig, glide_fix
 from serial_ping_pkg.owtt_beacon.mirror_tracker import MirrorTracker
 from serial_ping_pkg.owtt_beacon.multilateration import (
     FirstFixSide,
@@ -477,3 +477,27 @@ def test_enu_helper_sanity() -> None:
     """_at places points where enu_from_latlon says they are (guards the fixtures above)."""
     east, north = enu_from_latlon(*ORIGIN, *_at(12.0, -7.0))
     assert east == pytest.approx(12.0, abs=1e-6) and north == pytest.approx(-7.0, abs=1e-6)
+
+
+# ------------------------------------------------------------------ glide_fix
+
+def _fix(velocity: tuple[float, float], epoch: float = 100.0) -> BeaconFix:
+    return BeaconFix(latlon=(59.0, 18.0), mirror=None, velocity=velocity, epoch=epoch, used=[], depth_m=0.0)
+
+
+def test_glide_fix_moves_along_the_velocity() -> None:
+    """1 m/s north for 5 s is 5 m north of the fix."""
+    lat, lon = glide_fix(_fix((0.0, 1.0)), 105.0, max_speed_mps=2.0, freshness_window_s=10.0)
+    assert geodesic_m(59.0, 18.0, lat, lon) == pytest.approx(5.0, abs=1e-6)
+
+
+def test_glide_fix_holds_the_speed_to_the_budget() -> None:
+    """A 4 m/s velocity over a 2 m/s budget glides 2 m/s: 10 m in 5 s."""
+    lat, lon = glide_fix(_fix((4.0, 0.0)), 105.0, max_speed_mps=2.0, freshness_window_s=10.0)
+    assert geodesic_m(59.0, 18.0, lat, lon) == pytest.approx(10.0, abs=1e-6)
+
+
+def test_glide_fix_is_none_once_stale_and_the_fix_before_its_epoch() -> None:
+    """Past the freshness window: None. Before the epoch: the fix itself."""
+    assert glide_fix(_fix((1.0, 0.0)), 110.5, max_speed_mps=2.0, freshness_window_s=10.0) is None
+    assert glide_fix(_fix((1.0, 0.0)), 99.0, max_speed_mps=2.0, freshness_window_s=10.0) == pytest.approx((59.0, 18.0))

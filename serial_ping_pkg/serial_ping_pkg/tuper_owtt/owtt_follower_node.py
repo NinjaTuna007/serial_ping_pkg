@@ -141,7 +141,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         # the own modem position, so only auto-cal needs it. Checked before
         # touching the Teensy so a bad launch fails without leaving it half-configured.
         robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
-        self.mode = self._declare_teensy_mode(ti.TeensyMode.RECEIVER)
+        self.mode = self.declare_teensy_mode(ti.TeensyMode.RECEIVER)
         uses_tf = self.auto_calibrate and self.mode is not ti.TeensyMode.WIRE
         if uses_tf and not robot_name:
             raise ValueError(
@@ -225,7 +225,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         """
         if data.startswith(b'#B') or data.startswith(b'#U'):
             if self._ready:
-                self.handle_broadcast_frame(data)
+                self.publish_leader_position(data)
             return
         # The driver's own decoding of a text line.
         self._on_serial_line(data.decode('utf-8', 'replace'))
@@ -246,7 +246,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             return
         if not self._ready:
             return
-        self.handle_line(line)
+        self.range_from_owtt_delta(line)
 
     def _arm_ignore_pps_experiment(self) -> None:
         """Send the first $ZIGNOREPPSAFTER command and re-send it until acked."""
@@ -268,7 +268,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             self.destroy_timer(self._ignore_pps_retry_timer)
             self._ignore_pps_retry_timer = None
 
-    def handle_broadcast_frame(self, frame: bytes) -> None:
+    def publish_leader_position(self, frame: bytes) -> None:
         """A leader broadcast: publish its position, unless the follower holds it back."""
         position = self.follower.on_broadcast(frame)
         if position is None:
@@ -281,9 +281,9 @@ class OwttFollowerNode(WireSafeSerialNode):
         msg.altitude = altitude_from_depth(leader.depth)
         self._publishers_for(modem_id).position.publish(msg)
 
-    def handle_line(self, line: str) -> None:
-        # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
-        # Absolute #I TOF -> range, paired with the most recent broadcast.
+    def range_from_owtt_delta(self, line: str) -> None:
+        """An ``#I`` line: publish the range to the leader heard last; log anything else."""
+        # Leader position broadcasts come as frames (publish_leader_position).
         delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
             ranged = self.follower.on_delta(

@@ -12,18 +12,17 @@ telemetry. This node ``json.loads`` that MQTT payload; it does **not**
 subscribe to the surface ROS ``…/telemetry`` String. We keep the latest report
 per surface unit and, on a timer, locate the beacon from the fresh ones.
 
-The estimation is pure and lives elsewhere, except the smooth timer's glide
-of the last fix (below): ``beacon_locator``
+The estimation is pure and lives elsewhere: ``beacon_locator``
 (BeaconLocator: freshness, slant-to-horizontal with the beacon depth,
-triangulation, reported-position seeding, single-receiver fallback),
+triangulation, reported-position seeding, single-receiver fallback;
+``glide_fix``: the smooth output between updates),
 ``multilateration`` (circle and least-squares geometry), ``mirror_tracker``
 (MirrorTracker: resolves the two-receiver mirror over time) and
 ``range_only_ekf`` (RangeOnlyEkf: tracks from one receiver). This node owns
 the parameters, MQTT, the START/STOP services, the publishers and timers, and
 the lock that keeps the MQTT thread, the update timer and the services from
 touching the locator at the same time. The parameters, MQTT, the START/STOP
-wait and the publishers keep the module past 300 lines; moving the glide into
-beacon_locator is the next split.
+wait and the publishers keep the module past 300 lines.
 
 Receivers: the node also re-publishes each surface unit's own GPS (carried in
 its MQTT report) as a ``NavSatFix`` on ``.../receiver/<unit>`` so the receivers
@@ -31,7 +30,6 @@ show up on the same map as the beacon estimate.
 """
 
 import json
-import math
 import re
 import threading
 import uuid
@@ -47,11 +45,11 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
-from serial_ping_pkg.common.geo import altitude_from_depth, offset_latlon
+from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import STICK_ACOUSTIC_SUBSCRIPTION, RangeReport, expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.agent_map import DEFAULT_BEACON_NAME
-from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
+from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig, glide_fix
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
 from serial_ping_pkg.owtt_beacon.command_channel import (
@@ -368,29 +366,18 @@ class InferenceNode(Node):
     # ----------------------------------------------------- smooth output
 
     def _publish_smooth(self) -> None:
-        """Fast timer: dead-reckon the latest fix along its velocity and publish.
+        """Fast timer: publish the latest fix glided along its velocity (``glide_fix``).
 
-        Glides the primary estimate between range updates so it moves smoothly
-        instead of jumping. Stops extrapolating once measurements go stale
-        (older than the freshness window) to avoid a runaway ghost.
+        Between range updates the estimate moves smoothly instead of jumping;
+        once the fix is older than the freshness window nothing is published.
         """
-        sm = self._smooth
-        if sm is None:
+        fix = self._smooth
+        if fix is None:
             return
-        lat0, lon0 = sm.latlon
-        vE, vN = sm.velocity
-        t = sm.epoch
-        dt = node_seconds(self) - t
-        if dt < 0.0 or dt > self.config.freshness_window_s:
-            if dt > self.config.freshness_window_s:
-                return
-            dt = 0.0
-        sp = math.hypot(vE, vN)
-        if sp > self.config.max_speed_mps and sp > 0.0:
-            scale = self.config.max_speed_mps / sp
-            vE, vN = vE * scale, vN * scale
-        lat, lon = offset_latlon(lat0, lon0, vE * dt, vN * dt)
-        self._publish_fix(self.fix_pub, lat, lon, altitude_m=altitude_from_depth(sm.depth_m))
+        latlon = glide_fix(fix, node_seconds(self), self.config.max_speed_mps, self.config.freshness_window_s)
+        if latlon is None:
+            return
+        self._publish_fix(self.fix_pub, *latlon, altitude_m=altitude_from_depth(fix.depth_m))
 
     def _publish_receivers(self, fresh: list[RangeReport]) -> None:
         """Re-publish each surface unit's own GPS as a NavSatFix on

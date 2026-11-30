@@ -53,9 +53,9 @@ class SmarcPosReceiverNode(Node):
             f"{self.depth_pub.topic_name}, {self.heading_pub.topic_name}")
 
         # Receive modem lines from the succorfish_driver (no direct serial).
-        self.driver = DriverClient(self, on_line=self.parse_message)
+        self.driver = DriverClient(self, on_line=self.relay_position_broadcast)
 
-    def parse_message(self, line: str) -> None:
+    def relay_position_broadcast(self, line: str) -> None:
         """A modem line from the driver: publish it when it is this vehicle's position frame."""
         line = line.strip()
         if not line:

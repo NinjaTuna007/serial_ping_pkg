@@ -111,9 +111,9 @@ def test_teensy_mode_allows_only_the_role_or_wire(word: str, expected: ti.Teensy
     try:
         if expected is None:
             with pytest.raises(ValueError, match="teensy.mode must be 'transmitter' or 'wire'"):
-                WireSafeSerialNode._declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER)
+                WireSafeSerialNode.declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER)
         else:
-            assert WireSafeSerialNode._declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER) is expected
+            assert WireSafeSerialNode.declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER) is expected
     finally:
         node.destroy_node()
         rclpy.shutdown(context=context)
