@@ -64,6 +64,7 @@ import argparse
 from dataclasses import fields
 import json
 import random
+import signal
 import threading
 import time
 
@@ -177,6 +178,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Started in the background from a script, bash hands this process SIGINT
+    # ignored, and Python then never turns it into KeyboardInterrupt, so
+    # kill -INT would do nothing. The package's nodes install their own handler
+    # (common/spin.py run_node); do the same, so Ctrl+C and kill -INT always stop it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     args = parse_args(argv)
     log = _StdoutLogger()
     # Commands arrive on the paho thread; the loop below reads the same world.

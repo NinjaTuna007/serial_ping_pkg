@@ -187,9 +187,10 @@ The ROS names in this package are constants in
 
 Reports are JSON strings, mirroring the smarc2 `str_json_mqtt_bridge`
 convention. Without `mqtt_host`/`mqtt_port` the nodes use the smarc / WARA-PS
-broker, `20.240.40.232:1884`; pass them to use another one, for example
-`mqtt_host:=localhost mqtt_port:=1889` for a local mosquitto. Topics live under the `**tuper`**
-context in an `**owtt_beacon`** subcontext:
+broker, `mqtt_helper.DEFAULT_BROKER_HOST` / `DEFAULT_BROKER_PORT`
+(`20.240.40.232:1884`); pass them to use another one. The fake-publisher
+walkthrough below runs everything on a local mosquitto, `localhost:1883`.
+Topics live under the **`tuper`** context in an **`owtt_beacon`** subcontext:
 
 ```
 tuper/owtt_beacon/<beacon>/range/<surface_unit>      (publish: each surface unit)
