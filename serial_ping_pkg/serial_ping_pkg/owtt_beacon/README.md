@@ -361,22 +361,25 @@ encoded payload is trimmed to).
 | ------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `own_modem_id`                                   | `067`                                                  | this unit's own modem address (`$Y`)                                          |
 | `mode`                                           | `receiver`                                             | `receiver`                                                                    |
-| `owtt_delta_prefix`                              | `#I`                                                   | Teensy OWTT delta line prefix                                                 |
 | `owtt_offset_us`                                 | `771600.0`                                             | constant offset subtracted from delta (µs); fallback when not auto-calibrated |
-| `min_range_m` / `max_range_m`                    | `0.0` / `0.0`                                          | drop ranges outside this band (neg = bad offset/sync; `max 0` = no cap)       |
 | `auto_calibrate`                                 | `true`                                                 | learn `offset_us` per modem pair from the beacon's seeded GPS                 |
-| `calib_min_samples`                              | `5`                                                    | seeded samples whose median becomes the locked offset                         |
 | `default_sound_velocity`                         | `1500.0`                                               | fallback c if neither the beacon nor `smarc/sound_velocity` gives one         |
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
 | `beacon_modem_id`                                | `101`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
-| `mqtt_host` / `mqtt_port`                        | `20.240.40.232` / `1884`                               | broker                                                                        |
+| `mqtt_host` / `mqtt_port`                        | empty / `0`                                            | broker; empty / 0 = the default broker, `20.240.40.232:1884` (smarc / WARA-PS) |
 | `mqtt_username` / `mqtt_password`                | `/`                                                    | broker auth (optional)                                                        |
 | `mqtt_topic_prefix`                              | `tuper/owtt_beacon`                                    | report topic context/subcontext                                               |
-| `mqtt_qos`                                       | `0`                                                    | MQTT publish QoS (command channel always uses QoS 1)                          |
 
+
+Parameters without a launch argument (set with `--ros-args -p`):
+`owtt.delta_prefix` (`#I`), `owtt.min_range_m` / `owtt.max_range_m` (`0.0` /
+`0.0`: drop ranges outside this band; negative = bad offset or sync, max 0 = no
+cap), `owtt.calib_min_samples` (`5`, seeded samples whose median becomes the
+locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
+`mqtt.keepalive` (`30` s).
 
 > Sound velocity priority at the surface unit: **beacon's broadcast `svs`** →
 > own `smarc/sound_velocity` → `default_sound_velocity`. Enable `svs` on the beacon to use

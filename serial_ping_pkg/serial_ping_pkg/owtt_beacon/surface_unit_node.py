@@ -60,80 +60,40 @@ class SurfaceUnitNode(WireSafeSerialNode):
     def __init__(self) -> None:
         super().__init__('owtt_surface_unit_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
-        owtt_cfg = config.get('owtt', {})
-        teensy_cfg = config.get('teensy', {})
-        unit_cfg = config.get('surface_unit', {})
-        beacon_cfg = config.get('beacon', {})
-        mqtt_cfg = config.get('mqtt', {})
-
+        # The surface unit's own name in MQTT reports (own GPS is smarc/latlon under robot_name).
+        self.unit_name = self.declare_parameter('surface_unit.name', 'surface_unit').get_parameter_value().string_value
+        self.beacon_name = self.declare_parameter('beacon.name', 'lolo').get_parameter_value().string_value
+        # Modem ids tolerate ros2 launch coercion (str '067', int 67): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
-
-        # --- OWTT range conversion ---
-        self.declare_parameter('owtt.delta_prefix', owtt_cfg.get('delta_prefix', '#I'))
-        self.declare_parameter('owtt.offset_us', owtt_cfg.get('offset_us', 771600.0))
+        # Only telemetry from this modem is accepted; '' accepts any (single-beacon deployments).
+        beacon_modem_raw = self.declare_parameter('beacon.modem_id', '101', id_desc).value
+        self.beacon_modem_id = ti.normalize_modem_id(beacon_modem_raw) if beacon_modem_raw not in (None, '') else ''
+        self.own_modem_id = ti.normalize_modem_id(
+            self.declare_parameter('teensy.own_modem_id', '067', id_desc).value)
         # Sanity band on the converted range. Anything below min (incl. negatives
         # from a too-large offset / unsynced clocks) or above max (0 = no cap) is
         # dropped before it reaches MQTT / triangulation.
-        self.declare_parameter('owtt.min_range_m', owtt_cfg.get('min_range_m', 0.0))
-        self.declare_parameter('owtt.max_range_m', owtt_cfg.get('max_range_m', 0.0))
+        self.min_range_m = self.declare_parameter('owtt.min_range_m', 0.0).get_parameter_value().double_value
+        self.max_range_m = self.declare_parameter('owtt.max_range_m', 0.0).get_parameter_value().double_value
         # Auto-calibrate offset_us per modem pair from the beacon's seeded GPS:
-        # offset = delta_us - true_slant_range / c * 1e6. Locks after min_samples
-        # and is then used in place of the configured owtt.offset_us.
-        self.declare_parameter('owtt.auto_calibrate', owtt_cfg.get('auto_calibrate', True))
-        self.declare_parameter('owtt.calib_min_samples', owtt_cfg.get('calib_min_samples', 5))
-        self.declare_parameter('owtt.default_sound_velocity', owtt_cfg.get('default_sound_velocity', 1500.0))
-
-        # --- Teensy receiver config ---
-        self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '067'), id_desc)
-        self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'receiver'))
-
-        # --- This surface unit + the beacon it tracks ---
-        self.declare_parameter('surface_unit.name', unit_cfg.get('name', 'surface_unit'))
+        # offset = delta_us - true_slant_range / c * 1e6. Locks after
+        # calib_min_samples and is then used in place of owtt.offset_us.
+        self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
+        # Calibrated for lolo <-> floatsam, Askö 2026.
+        offset_us = self.declare_parameter('owtt.offset_us', 771600.0).get_parameter_value().double_value
+        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
+        # Until smarc/sound_velocity or the beacon's own svs arrives.
+        self.default_sound_velocity = self.declare_parameter(
+            'owtt.default_sound_velocity', 1500.0).get_parameter_value().double_value
         # Exactly ONE surface unit should be the commander: only it transmits the
         # acoustic START/STOP (so the modems never transmit on top of each other).
         # Every unit still listens for the beacon's OK and relays it to MQTT.
-        self.declare_parameter('surface_unit.commander', unit_cfg.get('commander', False))
-        self.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
-        # If set, only telemetry frames from this modem id are accepted. Empty =
-        # accept any telemetry frame (single-beacon deployments).
-        self.declare_parameter('beacon.modem_id', beacon_cfg.get('modem_id', ''), id_desc)
-
-        # --- MQTT uplink ---
-        self.declare_parameter('mqtt.enabled', mqtt_cfg.get('enabled', True))
-        self.declare_parameter('mqtt.host', mqtt_cfg.get('host', 'localhost'))
-        self.declare_parameter('mqtt.port', mqtt_cfg.get('port', 1884))
-        self.declare_parameter('mqtt.keepalive', mqtt_cfg.get('keepalive', 30))
-        self.declare_parameter('mqtt.username', mqtt_cfg.get('username', ''))
-        self.declare_parameter('mqtt.password', mqtt_cfg.get('password', ''))
-        self.declare_parameter('mqtt.topic_prefix', mqtt_cfg.get('topic_prefix', 'owtt_beacon'))
-        self.declare_parameter('mqtt.qos', mqtt_cfg.get('qos', 0))
-
-        self.delta_prefix = self.get_parameter('owtt.delta_prefix').get_parameter_value().string_value
-        self.min_range_m = self.get_parameter('owtt.min_range_m').get_parameter_value().double_value
-        self.max_range_m = self.get_parameter('owtt.max_range_m').get_parameter_value().double_value
-        self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
-        self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
-        self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
-
-        self.unit_name = self.get_parameter('surface_unit.name').get_parameter_value().string_value
-        self.is_commander = self.get_parameter('surface_unit.commander').get_parameter_value().bool_value
-        self.beacon_name = self.get_parameter('beacon.name').get_parameter_value().string_value
+        self.is_commander = self.declare_parameter('surface_unit.commander', False).get_parameter_value().bool_value
         # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
         _ensure_dccl()
-        beacon_modem_raw = self.get_parameter('beacon.modem_id').value
-        self.beacon_modem_id = ti.normalize_modem_id(beacon_modem_raw) if beacon_modem_raw not in (None, '') else ''
+        # The agent table is shared data, not this node's parameters: it stays in the stack's yaml.
+        config = load_yaml_config('serial_ping_pkg', 'owtt_beacon/owtt_beacon_config.yaml')
         _agents_by_name, agents_by_modem = build_agent_tables(config, self.beacon_name, self.beacon_modem_id)
-
-        self.mqtt_enabled = self.get_parameter('mqtt.enabled').get_parameter_value().bool_value
-        self.mqtt_host = self.get_parameter('mqtt.host').get_parameter_value().string_value
-        self.mqtt_port = self.get_parameter('mqtt.port').get_parameter_value().integer_value
-        self.mqtt_keepalive = self.get_parameter('mqtt.keepalive').get_parameter_value().integer_value
-        self.mqtt_username = self.get_parameter('mqtt.username').get_parameter_value().string_value
-        self.mqtt_password = self.get_parameter('mqtt.password').get_parameter_value().string_value
-        self.mqtt_topic_prefix = self.get_parameter('mqtt.topic_prefix').get_parameter_value().string_value
-        self.mqtt_qos = self.get_parameter('mqtt.qos').get_parameter_value().integer_value
 
         self.unit = SurfaceUnit(
             unit_name=self.unit_name,
@@ -144,16 +104,33 @@ class SurfaceUnitNode(WireSafeSerialNode):
             min_range_m=self.min_range_m,
             max_range_m=self.max_range_m,
             auto_calibrate=self.auto_calibrate,
-            # Per-modem-pair offset: owtt.offset_us until the beacon's seeded GPS
-            # has given calib_min_samples true ranges for that pair.
             offset_calibrator=OffsetCalibrator(
-                configured_offset_us=self.get_parameter('owtt.offset_us').get_parameter_value().double_value,
-                min_samples=self.get_parameter('owtt.calib_min_samples').get_parameter_value().integer_value,
+                configured_offset_us=offset_us,
+                min_samples=calib_min_samples,
             ),
             sound_velocity=self.default_sound_velocity,
             is_commander=self.is_commander,
             logger=self.get_logger(),
         )
+
+        # 'receiver', or 'wire' for a passive, transparent Teensy.
+        self.mode = self.declare_parameter('teensy.mode', 'receiver').get_parameter_value().string_value.lower()
+        # The Teensy's one-way travel-time line.
+        self.delta_prefix = self.declare_parameter('owtt.delta_prefix', '#I').get_parameter_value().string_value
+        # MQTT is set up last, but its params are declared here, before the
+        # wire-mode return and whether or not MQTT is enabled, so they always
+        # show in `ros2 param list` and a launch value is never dropped silently.
+        mqtt_enabled = self.declare_parameter('mqtt.enabled', True).get_parameter_value().bool_value
+        # An empty host or port 0 is MqttClient's default broker.
+        mqtt_host = self.declare_parameter('mqtt.host', '').get_parameter_value().string_value
+        mqtt_port = self.declare_parameter('mqtt.port', 0).get_parameter_value().integer_value
+        mqtt_keepalive = self.declare_parameter('mqtt.keepalive', 30).get_parameter_value().integer_value
+        mqtt_username = self.declare_parameter('mqtt.username', '').get_parameter_value().string_value
+        mqtt_password = self.declare_parameter('mqtt.password', '').get_parameter_value().string_value
+        # Report topics: <prefix>/<beacon>/range/<unit>, commands under <prefix>/<beacon>/cmd.
+        self.mqtt_topic_prefix = self.declare_parameter(
+            'mqtt.topic_prefix', 'tuper/owtt_beacon').get_parameter_value().string_value
+        self.mqtt_qos = self.declare_parameter('mqtt.qos', 0).get_parameter_value().integer_value
 
         # Lines are ignored until the node is fully initialised (guards against an
         # inbound line racing the publisher/MQTT setup below).
@@ -200,16 +177,16 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.report_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/range/{self.unit_name}"
         self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
         self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd_ack"
-        if self.mqtt_enabled:
+        if mqtt_enabled:
             self.mqtt = MqttClient(
-                self.mqtt_host, self.mqtt_port, keepalive=self.mqtt_keepalive,
-                username=(self.mqtt_username or None), password=(self.mqtt_password or None),
+                mqtt_host, mqtt_port, keepalive=mqtt_keepalive,
+                username=(mqtt_username or None), password=(mqtt_password or None),
                 client_id=f"owtt_surface_{self.unit_name}", logger=self.get_logger())
             self.mqtt.set_message_handler(self._on_mqtt)
             self.mqtt.add_subscription(self.cmd_topic, qos=1)
             self.mqtt.start()
             self.get_logger().info(
-                f"MQTT uplink -> {self.mqtt_host}:{self.mqtt_port} topic '{self.report_topic}'; "
+                f"MQTT uplink -> {self.mqtt.host}:{self.mqtt.port} topic '{self.report_topic}'; "
                 f"command channel <- '{self.cmd_topic}'"
                 + (" (this unit is the COMMANDER)." if self.is_commander else " (listener)."))
 
