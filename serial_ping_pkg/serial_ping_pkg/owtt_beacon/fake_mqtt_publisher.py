@@ -45,16 +45,19 @@ It also fills the optional bits the pipeline consumes:
     branch-locking / reported-position path.
 
 Examples:
-    # defaults: smarc broker, lolo beacon, 2 buoys, ~1.5 m/s circle.
+    # defaults: local broker localhost:1883, lolo beacon, 2 buoys, ~1.5 m/s circle.
     # Silent until you call the /start service; stops on /stop.
     ros2 run serial_ping_pkg owtt_fake_mqtt
 
     # stream immediately without waiting for a START (pure inference test)
     ros2 run serial_ping_pkg owtt_fake_mqtt --autostart
 
-    # local mosquitto, 3 receivers, GPS-seed first 5 reports, beacon at 12 m
-    ros2 run serial_ping_pkg owtt_fake_mqtt --mqtt-host localhost --mqtt-port 1889 \
-        --num-units 3 --seed-count 5 --depth 12
+    # 3 receivers, GPS-seed first 5 reports, beacon at 12 m
+    ros2 run serial_ping_pkg owtt_fake_mqtt --num-units 3 --seed-count 5 --depth 12
+
+    # the shared broker, on purpose (everyone's map sees it): pass its host and
+    # port, mqtt_helper.DEFAULT_BROKER_HOST / DEFAULT_BROKER_PORT
+    ros2 run serial_ping_pkg owtt_fake_mqtt --mqtt-host <host> --mqtt-port <port>
 """
 
 import argparse
@@ -73,7 +76,7 @@ from serial_ping_pkg.owtt_beacon.command_channel import (
     range_topic,
 )
 from serial_ping_pkg.owtt_beacon.fake_beacon_world import FakeBeaconConfig, FakeBeaconWorld, estimate_speed
-from serial_ping_pkg.owtt_beacon.mqtt_helper import DEFAULT_BROKER_HOST, DEFAULT_BROKER_PORT, MqttClient
+from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 
 
 class _StdoutLogger:
@@ -107,8 +110,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     scenario = FakeBeaconConfig()
 
     # MQTT
-    p.add_argument('--mqtt-host', default=DEFAULT_BROKER_HOST, help='MQTT broker host')
-    p.add_argument('--mqtt-port', type=int, default=DEFAULT_BROKER_PORT, help='MQTT broker port')
+    # A local broker by default: fake ranges on the shared broker would reach
+    # everyone's map. Point it there on purpose with --mqtt-host/--mqtt-port.
+    p.add_argument('--mqtt-host', default='localhost', help='MQTT broker host')
+    p.add_argument('--mqtt-port', type=int, default=1883, help='MQTT broker port')
     p.add_argument('--username', default='', help='MQTT username (optional)')
     p.add_argument('--password', default='', help='MQTT password (optional)')
     p.add_argument('--topic-prefix', default='tuper/owtt_beacon',

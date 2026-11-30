@@ -475,11 +475,12 @@ and your map view with no Teensy/modem. It loops until Ctrl+C, and the trajector
 is periodic (each lap starts/ends at the same point).
 
 ```bash
-# Terminal 1 — fake data (defaults: smarc broker, lolo, 2 buoys, ~1.5 m/s).
+# Terminal 1 — fake data (defaults: local broker localhost:1883, lolo, 2 buoys, ~1.5 m/s).
 # --autostart streams immediately; drop it to drive via the /start /stop services.
 ros2 run serial_ping_pkg owtt_fake_mqtt --autostart
-# Terminal 2 — the real inference node, same broker/beacon
-ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo
+# Terminal 2 — the real inference node, same broker and beacon
+ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo \
+    mqtt_host:=localhost mqtt_port:=1883
 # then watch /control_center/owtt_beacon/lolo/estimate (+ estimate_alt, reported) in Foxglove
 ```
 
@@ -494,7 +495,8 @@ returns success. So the self-contained test is:
 # Terminal 1 — fake beacon + buoys (silent until /start)
 ros2 run serial_ping_pkg owtt_fake_mqtt
 # Terminal 2 — inference node (hosts the services)
-ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo
+ros2 launch serial_ping_pkg owtt_inference_node.launch robot_name:=control_center beacon_name:=lolo \
+    mqtt_host:=localhost mqtt_port:=1883
 # Terminal 3 — drive it (or use a Foxglove Call Service panel)
 ros2 service call /control_center/owtt_beacon/lolo/start std_srvs/srv/Trigger   # ranges start flowing
 ros2 service call /control_center/owtt_beacon/lolo/stop  std_srvs/srv/Trigger   # ranges cease
@@ -513,7 +515,9 @@ Other useful flags: `--num-units 1` (test the **single-receiver range-only EKF**
 `--num-units 3` (test multilateration / unique fix), `--depth 12` (reports slant
 range + telemetry depth → exercises the slant→horizontal path), `--seed-count 5`
 (beacon broadcasts its true GPS for the first 5 reports → exercises branch-locking
-/ EKF bootstrap), `--mqtt-host localhost --mqtt-port 1889` (local mosquitto),
+/ EKF bootstrap), `--mqtt-host`/`--mqtt-port` (another broker; the shared one,
+`mqtt_helper.DEFAULT_BROKER_HOST`/`_PORT`, only on purpose: everyone's map sees
+it, and the inference node then needs the same `mqtt_host`/`mqtt_port`),
 `--loop-period`/`--traj-radius` (circle period/size → beacon speed),
 `--traj-offset-east`/`--traj-offset-north` (move the circle centre),
 `--buoy-baseline`/`--buoy-patrol`/`--buoy-north-gap` (buoy separation / patrol size / distance north of lolo).
