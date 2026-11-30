@@ -19,15 +19,17 @@ carries a position, each sample solves
 and locks after ``calib_min_samples``. Until then (or if auto-cal is off) the
 configured ``owtt.offset_us`` is used.
 
-True range is **modem-to-modem**: the leader broadcast already carries the
-leader modem's lat/lon (``owtt_leader_node`` reads it from tf). This node reads
-its own modem's lat/lon the same way, with smarc_georef_cpp's ``GeorefUtils`` on
-``<robot_name>/modem_link``, so auto-cal matches the acoustic path rather than
-antenna-to-modem. ``robot_name`` is a parameter; the launch also uses it as the
-namespace.
+True range is **modem-to-modem**, the slant through both depths: the leader
+broadcast carries the leader modem's lat/lon (``owtt_leader_node`` reads it from
+tf) and its depth when it has one. This node reads its own modem's lat/lon the
+same way, with smarc_georef_cpp's ``GeorefUtils`` on ``<robot_name>/modem_link``,
+so auto-cal matches the acoustic path rather than antenna-to-modem. A depth that
+is not known is 0, at the surface. ``robot_name`` is a parameter; the launch
+also uses it as the namespace.
 
 ``sound_velocity`` is ``owtt.default_sound_velocity`` (1500 m/s) until a
-``std_msgs/Float64`` arrives on ``smarc/sound_velocity``. The first broadcast
+``std_msgs/Float64`` arrives on ``smarc/sound_velocity``. Its own depth (+down)
+is the latest ``std_msgs/Float32`` on ``smarc/depth``. The first broadcast
 from a modem opens publishers under this node's namespace (so two followers on
 one computer do not collide)::
 
