@@ -27,8 +27,15 @@ from std_msgs.msg import Float32
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.acoustic_relay.pos_protocol import build_pos_broadcast
 
+# At most one broadcast this often (node clock), so a fast latlon topic does
+# not flood the acoustic channel the other modems share.
+_MIN_BROADCAST_GAP_S = 3.0
+
+
 class SmarcPosBroadcastNode(Node):
-    def __init__(self):
+    """One robot's position, depth and heading out over the modem as a ``$B`` frame."""
+
+    def __init__(self) -> None:
         super().__init__('smarc_pos_broadcast_node')
 
         # Broadcast frames through the succorfish_driver (no direct serial).
@@ -43,7 +50,7 @@ class SmarcPosBroadcastNode(Node):
         )
         self.get_logger().info(f"Subscribing to {self.subscription.topic_name}")
 
-        self.latest_depth = 0.0
+        self.latest_depth: float = 0.0
         depth_sub = self.create_subscription(
             Float32,
             Topics.DEPTH_TOPIC,
@@ -52,7 +59,7 @@ class SmarcPosBroadcastNode(Node):
         )
         self.get_logger().info(f"Subscribing to {depth_sub.topic_name} for depth")
 
-        self.latest_heading = 0  # integer degrees
+        self.latest_heading: int = 0  # integer degrees
         heading_sub = self.create_subscription(
             Float32,
             Topics.HEADING_TOPIC,
@@ -61,15 +68,16 @@ class SmarcPosBroadcastNode(Node):
         )
         self.get_logger().info(f"Subscribing to {heading_sub.topic_name} for heading")
 
-    def depth_callback(self, msg):
+    def depth_callback(self, msg: Float32) -> None:
         self.latest_depth = msg.data
 
-    def heading_callback(self, msg):
+    def heading_callback(self, msg: Float32) -> None:
         self.latest_heading = int(round(msg.data))
 
-    def latlon_callback(self, msg):
+    def latlon_callback(self, msg: GeoPoint) -> None:
+        """A fresh fix: broadcast it with the latest depth and heading, unless one went out too recently."""
         current_time = self.get_clock().now()
-        if (current_time - self.last_msg_time).nanoseconds < 3e9:
+        if (current_time - self.last_msg_time).nanoseconds < _MIN_BROADCAST_GAP_S * 1e9:
             return
         self.last_msg_time = current_time
         out_str = build_pos_broadcast(
@@ -80,8 +88,10 @@ class SmarcPosBroadcastNode(Node):
         except Exception as e:
             self.get_logger().error(f"Failed to broadcast: {e}")
 
-def main(args=None):
+
+def main(args: list[str] | None = None) -> None:
     run_node(SmarcPosBroadcastNode, args=args)
+
 
 if __name__ == '__main__':
     main()

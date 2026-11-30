@@ -35,6 +35,8 @@ from serial_ping_pkg.utils import load_yaml_config
 
 
 class SmarcPosReceiverNode(Node):
+    """One relayed vehicle's ``#B`` position frames in, its smarc position topics out."""
+
     def __init__(self) -> None:
         super().__init__('smarc_pos_receiver_node')
 
@@ -58,6 +60,7 @@ class SmarcPosReceiverNode(Node):
         self.driver = DriverClient(self, on_line=self.parse_message)
 
     def parse_message(self, line: str) -> None:
+        """A modem line from the driver: publish it when it is this vehicle's position frame."""
         line = line.strip()
         if not line:
             return
@@ -87,7 +90,7 @@ class SmarcPosReceiverNode(Node):
             self.heading_pub.publish(Float32(data=float(heading)))
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     run_node(SmarcPosReceiverNode, args=args)
 
 

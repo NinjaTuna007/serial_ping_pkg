@@ -25,7 +25,7 @@ from serial_ping_pkg.common.ascii_on_air import (
 from succorfish_driver.nm3_frame import build_broadcast, parse
 
 
-def build_pos_broadcast(lat, lon, depth, heading):
+def build_pos_broadcast(lat: float, lon: float, depth: float, heading: float) -> str:
     """Build the outbound ``$B`` position broadcast frame (no trailing CRLF).
 
     Depth and heading are clamped and width-padded via ``ascii_on_air``. The caller
@@ -37,7 +37,7 @@ def build_pos_broadcast(lat, lon, depth, heading):
     return build_broadcast(data + depth_str + heading_str).decode('ascii')
 
 
-def parse_pos_broadcast(line):
+def parse_pos_broadcast(line: str | bytes) -> tuple[str, float, float, float | None, int | None] | None:
     """Parse an inbound ``#B`` position broadcast.
 
     Returns ``(modem_id, lat, lon, depth, heading)`` where ``modem_id`` is the
