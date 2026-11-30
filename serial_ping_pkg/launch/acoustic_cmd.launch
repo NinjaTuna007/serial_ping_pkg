@@ -9,6 +9,8 @@
     <arg name="handle_telemetry" default="false" description="Ack START_TELEMETRY/STOP_TELEMETRY addressed to this modem and publish acoustic_telemetry"/>
     <arg name="telemetry_senders" default="" description="Modem ids allowed to start or stop telemetry; empty = anyone"/>
     <arg name="allowed_senders" default="" description="Comma-separated modem ids allowed to abort this vehicle; empty = anyone"/>
+    <arg name="broadcast_interval_s" default="4" description="Seconds between leader broadcasts on the air (2 with two leaders); sends keep out of each one"/>
+    <arg name="broadcast_offset_s" default="0.0" description="Seconds after a UTC second divisible by broadcast_interval_s that a leader broadcast starts"/>
 
     <node pkg="serial_ping_pkg"
           exec="acoustic_cmd_node"
@@ -21,5 +23,7 @@
         <param name="allowed_senders" type="str" value="$(var allowed_senders)"/>
         <param name="handle_telemetry" value="$(var handle_telemetry)"/>
         <param name="telemetry_senders" type="str" value="$(var telemetry_senders)"/>
+        <param name="acoustic.broadcast_interval_s" type="int" value="$(var broadcast_interval_s)"/>
+        <param name="acoustic.broadcast_offset_s" type="float" value="$(var broadcast_offset_s)"/>
     </node>
 </launch>

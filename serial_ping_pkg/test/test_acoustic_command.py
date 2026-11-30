@@ -305,7 +305,7 @@ _SETTLE_MAX_S = 3.0
 _LATER_SEQ_OFFSET = 1000
 
 
-def _start_cmd(**params):
+def _start_cmd(responder=teensy_replies, **params):
     args = [
         '-p', 'robot_name:=lolo',
         '-p', 'own_modem_id:=007',
@@ -316,7 +316,7 @@ def _start_cmd(**params):
     ]
     for key, value in params.items():
         args.extend(['-p', f'{key}:={value}'])
-    st = Stack(responder=teensy_replies, profile='teensy').start_driver()
+    st = Stack(responder=responder, profile='teensy').start_driver()
     st.start_probe()
     st.start_node(exe('acoustic_cmd_node'), args)
     # Wait for the node's driver subscription and publisher to be on the graph
@@ -359,9 +359,10 @@ def _wait_until_on_air(st):
     deadline = time.time() + _HEAR_TIMEOUT_S
     while time.time() < deadline:
         blob = pack_command(CommandFrame(CommandCode.ENOUGH_TASK, dest=7, sender=_WARM_UP_SENDER, seq=seq))
-        ok = _dollar_b(pack_command(CommandFrame(CommandCode.OK, dest=_WARM_UP_SENDER, sender=7, seq=seq)))
         st.fake.inject(_frame(_WARM_UP_SENDER, blob))
-        if wait_until(lambda: ok in st.fake.raw_bytes(), timeout=0.3):
+        # Any try's OK will do: a modem that takes nothing makes each ack wait
+        # out the echo, so an OK can come out after later tries were injected.
+        if wait_until(lambda: any(c.dest == _WARM_UP_SENDER for c in _commands(st) if c), timeout=0.3):
             # An earlier try can still be acked after this one: let those OKs
             # land, or the test would count them as its own traffic.
             _wait_until_quiet(lambda: sum(c.dest == _WARM_UP_SENDER for c in _commands(st)))
@@ -571,13 +572,43 @@ def test_service_gives_up_without_ack_and_panic_does_not_self_abort():
 
     assert missed_result is not None and not missed_result.success, node_out
     assert empty_result is not None and not empty_result.success
+    assert missed_result.message == 'no ack from 005 after 3 attempts; modem took 3 of 3', missed_result
     assert panic_result is not None and panic_result.success, panic_result
-    assert 'no ack expected' in panic_result.message
+    assert panic_result.message == 'modem took 3 of 3 ABORT_ALL shouts from 007; no ack expected'
     shouts = [c for c in wire if c and c.code == CommandCode.ABORT_ALL]
     assert len(shouts) == 3, wire
     assert all(c.confirm == CONFIRM_ALL and c.sender == 7 for c in shouts)
     assert len({c.seq for c in shouts}) == 3
     assert len(aborts) == 0
+
+
+@_skip
+@pytest.mark.skipif(exe('acoustic_cmd_node') is None, reason="node not built")
+def test_service_says_when_the_modem_takes_nothing():
+    """A modem that never echoes $B<nn> (busy all along): the panic fails and the abort is resent at once."""
+    from serial_ping_interfaces.srv import AcousticCommand
+
+    def busy_modem(line: str) -> list[str]:
+        return [] if line.startswith('$B') else teensy_replies(line)
+
+    st = _start_cmd(responder=busy_modem)
+    client = st.probe.node.create_client(
+        AcousticCommand, PackageTopics.ACOUSTIC_COMMAND_SERVICE)
+    assert wait_until(client.service_is_ready, timeout=8)
+    results = []
+    for command, target in (('abort', '005'), ('abort_all', '')):
+        fut = client.call_async(AcousticCommand.Request(command=command, target=target))
+        assert wait_until(lambda: fut.done(), timeout=12)
+        results.append(fut.result())
+    node_out, _ = st.stop()
+
+    abort, panic = results
+    assert abort.message == 'no ack from 005 after 3 attempts; modem took 0 of 3', node_out
+    assert not abort.success
+    assert panic.message == 'modem took 0 of 3 ABORT_ALL shouts from 007; no ack expected', node_out
+    assert not panic.success
+    # Every attempt the modem did not take is logged as such and sent again.
+    assert node_out.count('Modem did not take seq') == 3, node_out
 
 
 @_skip

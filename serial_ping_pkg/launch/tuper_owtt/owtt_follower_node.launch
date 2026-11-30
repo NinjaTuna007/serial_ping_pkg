@@ -33,6 +33,8 @@
 
     <arg name="own_modem_id" default="101" description="This receiver's own modem address (for the $Y config command)"/>
     <arg name="mode" default="receiver" description="receiver | wire (wire = passive, Teensy transparent)"/>
+    <arg name="broadcast_interval_s" default="4" description="Seconds between leader broadcasts on the air (2 with two leaders); $Y retries keep out of each one"/>
+    <arg name="broadcast_offset_s" default="0.0" description="Seconds after a UTC second divisible by broadcast_interval_s that a leader broadcast starts"/>
     <arg name="ignore_pps_after_s" default="0" description="Holdover experiment: seconds since Teensy boot after which it ignores PPS and free-runs on the OCXO (0 = never; normal sticks keep 0)"/>
 
     <node pkg="serial_ping_pkg"
@@ -52,5 +54,7 @@
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>
         <param name="teensy.ignore_pps_after_s" value="$(var ignore_pps_after_s)"/>
+        <param name="acoustic.broadcast_interval_s" type="int" value="$(var broadcast_interval_s)"/>
+        <param name="acoustic.broadcast_offset_s" type="float" value="$(var broadcast_offset_s)"/>
     </node>
 </launch>

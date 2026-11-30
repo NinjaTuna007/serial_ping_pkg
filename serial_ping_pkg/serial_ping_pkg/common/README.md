@@ -29,6 +29,7 @@ Shared, hardware-free wire-format helpers:
 | [`dccl_acoustic_pb2.py`](dccl_acoustic_pb2.py) | generated stubs, do not edit |
 | [`../../proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto) | DCCL schema |
 | [`acoustic_command.py`](acoustic_command.py) | DCCL `Command` frame and its accept rules |
+| [`broadcast_slot.py`](broadcast_slot.py) | `BroadcastSlot` and `quiet_at`: when the leader's broadcast keeps the modems busy |
 | [`geo.py`](geo.py) | `geodesic_m`, `offset_latlon` and its inverse `enu_from_latlon` on WGS84 (GeographicLib) |
 
 See [`proto/README.md`](../../proto/README.md) for the codec map (ASCII digits
@@ -59,3 +60,10 @@ for the running task on `waraps/exec/command`, and with `handle_telemetry` set,
 telemetry start/stop goes to the beacon on `acoustic_telemetry`.
 `allowed_senders` limits who may command this vehicle. See the module docstring
 for the details.
+
+Every frame it sends waits until the leader's broadcast is over, with a second
+of quiet ahead
+(`acoustic.broadcast_interval_s` 4, `acoustic.broadcast_offset_s` 0.0,
+`acoustic.broadcast_busy_s` 0.5; bringup passes the combined interval, 2 with
+two leaders), then waits about a second for the modem's `$B<nn>` echo. The
+service reply says how many sends the modem took.

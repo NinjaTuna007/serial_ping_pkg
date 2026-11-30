@@ -18,7 +18,15 @@ beacon and answered with ``OK``.
 
 ``ABORT_ALL`` is a panic shout. Vehicles that hear it abort and stay quiet.
 The sender is the control center and does not abort itself. The service
-repeats the shout and returns once the frames are on the air.
+repeats the shout and says how many the modem took; it succeeds when the
+modem took at least one.
+
+Every frame (a command, a shout, an ack) waits until the leader's broadcast
+window is over (``broadcast_slot.quiet_at``) and a second of quiet lies ahead:
+the leader's modem drops a ``$B`` sent while it broadcasts, and cannot hear one. The modem answers a
+``$B<nn>`` it takes with ``$B<nn>``; a send waits about a second for that
+echo, and a command the modem did not take is sent again without waiting for
+an ``OK`` that cannot come.
 
 This node does not configure the Teensy and does not return it to WIRE mode.
 The follower or beacon already owns that, and a second ``$Y`` would kick it
@@ -42,6 +50,7 @@ from std_msgs.msg import Empty, String
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_interfaces.srv import AcousticCommand
 from smarc_msgs.msg import Topics
+from succorfish_driver.nm3_frame import broadcast_echo
 from serial_ping_pkg.common.acoustic_command import (
     CONFIRM_ALL,
     REQUEST_CODES,
@@ -56,9 +65,10 @@ from serial_ping_pkg.common.acoustic_command import (
     parse_target,
     unpack_command,
 )
+from serial_ping_pkg.common.broadcast_slot import declare_broadcast_slot, quiet_at
 from serial_ping_pkg.common.command_rules import SeqMemory, ack_matches, decide_on_frame
 from serial_ping_pkg.common.driver_client import DriverClient
-from serial_ping_pkg.common.node_clock import wait_on_node_clock
+from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
 from serial_ping_pkg.common.waraps_signals import current_task_uuid, enough_task_exec_body, enough_tst_body
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
@@ -72,9 +82,17 @@ class _PendingAck:
     acked_by: int | None = None   # who acked, once someone has
 
 
-# A service call blocks its thread while it waits for the OK, and the frame
-# carrying that OK needs another thread to arrive on.
-_EXECUTOR_THREADS = 4
+# A service call blocks its thread while it waits for the OK, an ack blocks a
+# frame callback while it waits for the modem's echo, and the frames carrying
+# that OK and that echo each need another thread to arrive on.
+_EXECUTOR_THREADS = 8
+# How long a send waits for the modem's $B<nn> echo. The NM3 answers in tens
+# of milliseconds when it takes a frame, and not at all when it is busy. A
+# send starts only with this much quiet time ahead of it, so the frame is on
+# the air and the echo wait is over before the next leader broadcast: a
+# leader's Teensy passes its own scheduled $B echo through, and that echo
+# must not be counted as this node's.
+_ECHO_WAIT_S = 1.0
 
 
 class AcousticCmdNode(Node):
@@ -103,6 +121,11 @@ class AcousticCmdNode(Node):
         self._handle_telemetry = self.declare_parameter('handle_telemetry', False).get_parameter_value().bool_value
         self._telemetry_allow = self._id_list(
             self.declare_parameter('telemetry_senders', '').get_parameter_value().string_value)
+        # The leader's broadcast schedule; every send here waits until its
+        # busy window is over. Bringup passes the combined on-air interval.
+        self._slot = declare_broadcast_slot(self)
+        # Refuses, here at startup, a schedule with too little quiet time for a send.
+        quiet_at(self._slot, node_seconds(self), _ECHO_WAIT_S)
 
         self._abort_pub = self.create_publisher(Empty, Topics.ABORT_TOPIC, 10)
         self._enough_pub = self.create_publisher(String, Topics.WARA_PS_TST_COMMAND_TOPIC, 10)
@@ -121,6 +144,13 @@ class AcousticCmdNode(Node):
         self._lock = threading.Lock()
         self._ack_event = threading.Event()
         self._pending: _PendingAck | None = None
+        # One frame from this node on its way to the modem at a time, so an
+        # echo between leader broadcasts belongs to the send waiting for it
+        # (another node on the same modem could still echo the same length).
+        # The frame callback only sets the event; it never takes this lock.
+        self._send_lock = threading.Lock()
+        self._echo_event = threading.Event()
+        self._echo_expected: bytes | None = None
 
         group = ReentrantCallbackGroup()
         self.driver = DriverClient(self, on_frame=self._on_frame, callback_group=group)
@@ -140,6 +170,8 @@ class AcousticCmdNode(Node):
                 f'Targeted abort waits {self._ack_timeout_s:.1f}s, '
                 f'{self._max_attempts} attempts. '
                 f'Panic shouts {self._panic_shouts} times, {self._panic_gap_s:.1f}s apart, no ack. '
+                f'Sends keep out of the {self._slot.busy_s:.1f}s after each leader broadcast '
+                f'(every {self._slot.interval_s}s, offset {self._slot.offset_s:.1f}s). '
                 f'Telemetry commands {"on" if self._handle_telemetry else "off"}.')
 
     @staticmethod
@@ -157,16 +189,35 @@ class AcousticCmdNode(Node):
             self._seq = next_seq(self._seq)
             return self._seq
 
-    def _send_blob(self, blob: bytes) -> None:
-        self.driver.write_bytes(ti.build_broadcast_command(blob))
+    def _send_blob(self, blob: bytes) -> bool:
+        """Broadcast ``blob`` once the leader's window is over; True when the modem echoed it."""
+        command = ti.build_broadcast_command(blob)
+        with self._send_lock:
+            now_s = node_seconds(self)
+            wait_s = quiet_at(self._slot, now_s, _ECHO_WAIT_S) - now_s
+            if wait_s > 0.0:
+                self.get_clock().sleep_for(Duration(seconds=wait_s))
+            with self._lock:
+                self._echo_expected = broadcast_echo(command).encode('ascii')
+            self._echo_event.clear()
+            self.driver.write_bytes(command)
+            taken = wait_on_node_clock(self, self._echo_event, _ECHO_WAIT_S)
+            with self._lock:
+                self._echo_expected = None
+            return taken
 
-    def _send_ok(self, cmd: CommandFrame) -> None:
+    def _send_ok(self, cmd: CommandFrame) -> bool:
         blob = pack_command(CommandFrame(
             CommandCode.OK, dest=cmd.sender, sender=self._own, seq=cmd.seq))
-        self._send_blob(blob)
+        return self._send_blob(blob)
 
     def _on_frame(self, data: bytes, stamp: Time) -> None:
         del stamp
+        with self._lock:
+            echo = self._echo_expected
+        if echo is not None and data.strip() == echo:
+            self._echo_event.set()
+            return
         parsed = ti.parse_broadcast_payload(data)
         if parsed is None:
             return
@@ -194,10 +245,14 @@ class AcousticCmdNode(Node):
         if not decision.ack:
             return
         try:
-            self._send_ok(cmd)
+            taken = self._send_ok(cmd)
         except Exception as exc:
             self.get_logger().error(
                 f"Failed to ack {cmd.code.name}: {exc}")
+            return
+        if not taken:
+            self.get_logger().warning(
+                f"Modem did not take the OK for {cmd.code.name} from {cmd.sender:03d} seq {cmd.seq}.")
 
     def _act(self, cmd: CommandFrame) -> bool:
         """Do what the command asks on this vehicle. No gate and no ack.
@@ -280,6 +335,7 @@ class AcousticCmdNode(Node):
         return self._addressed(code, dest, response)
 
     def _addressed(self, code: CommandCode, dest: int, response: AcousticCommand.Response) -> AcousticCommand.Response:
+        taken = 0
         for attempt in range(1, self._max_attempts + 1):
             seq = self._next_seq()
             cmd = CommandFrame(code, dest=dest, sender=self._own, seq=seq)
@@ -289,11 +345,17 @@ class AcousticCmdNode(Node):
                 return self._apply_locally(code, cmd, response)
             self._arm(seq, dest)
             try:
-                self._send_blob(pack_command(cmd))
+                on_air = self._send_blob(pack_command(cmd))
             except Exception as exc:
                 response.success = False
                 response.message = f'not sent: {exc}'
                 return response
+            if not on_air:
+                # Nothing went on the water, so no OK can come back: send again.
+                self.get_logger().warning(
+                    f'Modem did not take seq {seq} for {dest:03d} (attempt {attempt}).')
+                continue
+            taken += 1
             if wait_on_node_clock(self, self._ack_event, self._ack_timeout_s):
                 with self._lock:
                     who = self._pending.acked_by if self._pending else dest
@@ -306,7 +368,8 @@ class AcousticCmdNode(Node):
                 f'No ack from {dest:03d} for seq {seq} (attempt {attempt}).')
         response.success = False
         response.message = (
-            f'no ack from {dest:03d} after {self._max_attempts} attempts')
+            f'no ack from {dest:03d} after {self._max_attempts} attempts; '
+            f'modem took {taken} of {self._max_attempts}')
         return response
 
     def _apply_locally(self, code: CommandCode, cmd: CommandFrame,
@@ -325,25 +388,27 @@ class AcousticCmdNode(Node):
         return response
 
     def _panic(self, response: AcousticCommand.Response) -> AcousticCommand.Response:
-        sent = 0
+        taken = 0
         for shout in range(self._panic_shouts):
             seq = self._next_seq()
             try:
                 blob = pack_command(CommandFrame(
                     CommandCode.ABORT_ALL, dest=self._own, sender=self._own,
                     seq=seq, confirm=CONFIRM_ALL))
-                self._send_blob(blob)
+                if self._send_blob(blob):
+                    taken += 1
             except Exception as exc:
                 response.success = False
-                response.message = f'sent {sent} of {self._panic_shouts}: {exc}'
+                response.message = f'modem took {taken} of {shout} ABORT_ALL shouts, then: {exc}'
                 return response
-            sent += 1
             if shout + 1 < self._panic_shouts and self._panic_gap_s > 0.0:
                 # Node clock, so the shouts are spaced in the world's time.
                 self.get_clock().sleep_for(Duration(seconds=self._panic_gap_s))
-        response.success = True
+        # Nobody acks a shout: the modem's echo is the only sign one went out.
+        response.success = taken > 0
         response.message = (
-            f'shouted ABORT_ALL {sent} times from {self._own:03d}; no ack expected')
+            f'modem took {taken} of {self._panic_shouts} ABORT_ALL shouts from {self._own:03d}; '
+            'no ack expected')
         return response
 
 

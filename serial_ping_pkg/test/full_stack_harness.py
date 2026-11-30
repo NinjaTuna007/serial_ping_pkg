@@ -15,7 +15,8 @@ everyone else talks to it over ROS. So a faithful integration test wires up the
 * ``teensy_replies`` (imported from ``succorfish_driver.backends``) is the
   driver's own pretend Teensy, so the two cannot drift: it maps an inbound command
   line to the reply line(s) the OWTT front-end would emit (``$Y...`` -> ``#A...``
-  then ``#Y,OK,...``, or ``#E,Y,<reason>,...`` for a config the board refuses).
+  then ``#Y,OK,...``, or ``#E,Y,<reason>,...`` for a config the board refuses,
+  and the modem's ``$B<nn>`` echo for a broadcast it takes).
 * ``RosProbe`` joins the same ROS graph from the test process so a test can
   subscribe to a node's outputs and publish its inputs.
 
@@ -40,8 +41,10 @@ except Exception:  # pragma: no cover - ament missing
 
 try:
     from succorfish_driver.backends import teensy_replies
+    from succorfish_driver.nm3_frame import broadcast_echo
 except ImportError:  # pragma: no cover - driver not built; its tests skip on DRIVER_AVAILABLE
     teensy_replies = None
+    broadcast_echo = None
 
 
 # --------------------------------------------------------------------------- #
@@ -110,6 +113,34 @@ def inject_until(fake, frames_for, predicate, timeout=10.0, period=0.5):
 # Fake serial port (socat-linked pty pair)                                    #
 # --------------------------------------------------------------------------- #
 
+# '$B' and two length digits, then at most 99 payload bytes.
+_BROADCAST_HEAD_LEN = 4
+_BROADCAST_MAX_LEN = _BROADCAST_HEAD_LEN + 99
+
+
+def _pop_command(buf: bytes) -> tuple[str | None, bytes]:
+    """The next whole command in ``buf`` and what is left after it.
+
+    A ``$B`` broadcast ends where it is whole, the point at which the modem
+    would echo it (its payload may hold a newline), and is decoded Latin-1 so
+    a binary payload keeps its length. Any other command runs to its newline.
+    ``None`` while the command is still arriving.
+    """
+    if buf.startswith(b'$B'):
+        for end in range(len(buf) + 1):
+            if broadcast_echo(buf[:end]) is not None:
+                return buf[:end].decode('latin-1'), buf[end:]
+        # Otherwise it would stall the port, and the test fail on an unrelated timeout.
+        if (len(buf) >= _BROADCAST_HEAD_LEN and not buf[2:_BROADCAST_HEAD_LEN].isdigit()) \
+                or len(buf) > _BROADCAST_MAX_LEN:
+            raise AssertionError(f'node wrote a $B that can never be whole: {buf[:40]!r}')
+        return None, buf
+    if b'\n' not in buf:
+        return None, buf
+    raw_line, rest = buf.split(b'\n', 1)
+    return raw_line.decode(errors='ignore').rstrip('\r'), rest
+
+
 class FakeSerialPort:
     """A virtual serial line: one end the driver opens, the other this drives.
 
@@ -168,9 +199,10 @@ class FakeSerialPort:
             with self._lock:
                 self._raw.extend(chunk)
                 self._buf += chunk
-                while b'\n' in self._buf:
-                    raw_line, self._buf = self._buf.split(b'\n', 1)
-                    line = raw_line.decode(errors='ignore').rstrip('\r')
+                while True:
+                    line, self._buf = _pop_command(self._buf)
+                    if line is None:
+                        break
                     if line == '':
                         continue
                     self._commands.append(line)

@@ -14,6 +14,7 @@ The Teensy goes back to WIRE mode (``$YW``) when a node goes away, in two ways:
 Only a driver that is down (or killed with it) can skip both.
 """
 
+import random
 import time
 from collections.abc import Callable
 
@@ -23,7 +24,9 @@ from rclpy.callback_groups import CallbackGroup
 from rclpy.node import Node
 from rclpy.timer import Timer
 
+from serial_ping_pkg.common.broadcast_slot import BroadcastSlot, quiet_at
 from serial_ping_pkg.common.driver_client import DriverClient
+from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 # How often the startup wait looks at the graph, and the shutdown flush spins.
@@ -40,6 +43,9 @@ class WireSafeSerialNode(Node):
     # Resend after that window so a slow/missed ACK cannot leave us stuck in
     # WIRE while ROS falsely believes configuration succeeded.
     CONFIG_RETRY_PERIOD_S = 6.0
+    # Up to this much is added at random to a retry that keeps out of a
+    # leader's broadcast, so it does not keep the same phase against it.
+    CONFIG_RETRY_JITTER_S = 1.0
 
     def __init__(self, name: str) -> None:
         """A node called ``name``, with no driver until ``connect_driver``."""
@@ -52,6 +58,7 @@ class WireSafeSerialNode(Node):
         self._config_cmd = ''
         self._expected_ok_prefix = ''
         self._config_retry_timer: Timer | None = None
+        self._config_slot: BroadcastSlot | None = None
 
     def connect_driver(self, on_line: Callable[[str], None] | None = None,
                        on_status: Callable[[bool], None] | None = None,
@@ -122,34 +129,57 @@ class WireSafeSerialNode(Node):
         if self.driver is not None:
             self.driver.write(cmd)
 
-    def arm_config_retry(self, config_cmd: str, retry_period_s: float | None = None) -> None:
+    def arm_config_retry(self, config_cmd: str, slot: BroadcastSlot | None = None) -> None:
         """Send ``config_cmd`` and resend until ``#Y,OK,<own_id>`` is seen.
 
         The modem-address line ``#A<id>`` alone is *not* enough: the Teensy
         aborts a pending ``$Y`` after ``CONFIG_ADDR_TIMEOUT`` and stays in the
         previous mode, while a late ``#A`` can still be forwarded to ROS.
         ``#Y,OK,...`` is emitted only after the mode is actually applied.
+
+        ``slot`` is the leader schedule this node's modem hears. Its modem
+        answers the Teensy's address query late while it hears a leader, so
+        each retry is jittered and kept out of that window. A node that hears
+        no leader passes None and retries every ``CONFIG_RETRY_PERIOD_S``.
         """
         own = str(self.own_modem_id).zfill(3)
         self._config_cmd = config_cmd
         self._expected_ok_prefix = f'#Y,OK,{own}'
+        self._config_slot = slot
         self.config_confirmed = False
         self.send_command(config_cmd)
-        period = self.CONFIG_RETRY_PERIOD_S if retry_period_s is None else float(retry_period_s)
+        self._schedule_config_retry()
+        plan = f'every {self.CONFIG_RETRY_PERIOD_S:.1f}s'
+        if slot is not None:
+            plan = f"about {plan} (out of the leader's broadcast)"
+        self.get_logger().info(
+            f"Waiting for Teensy mode apply ({self._expected_ok_prefix}…); "
+            f"will retry $Y {plan} until confirmed.")
+
+    def _schedule_config_retry(self) -> None:
+        """Arm a one-shot timer for the next ``$Y`` retry, on the node clock."""
         if self._config_retry_timer is not None:
             self._config_retry_timer.cancel()
             self.destroy_timer(self._config_retry_timer)
-        self._config_retry_timer = self.create_timer(period, self._retry_config_if_needed)
-        self.get_logger().info(
-            f"Waiting for Teensy mode apply ({self._expected_ok_prefix}…); "
-            f"will retry $Y every {period:.1f}s until confirmed.")
+        now_s = node_seconds(self)
+        retry_s = now_s + self.CONFIG_RETRY_PERIOD_S
+        if self._config_slot is not None:
+            # 6 s is a multiple of interval 2, so at interval 2 every retry
+            # hit the leader's broadcast and got #E,Y,ADDR_TIMEOUT (HIL
+            # 2026-11-30, ~40 in a row). Jitter breaks the phase;
+            # quiet_at after it keeps the jittered time out of the window.
+            jittered_s = retry_s + random.uniform(0.0, self.CONFIG_RETRY_JITTER_S)
+            retry_s = quiet_at(self._config_slot, jittered_s)
+        self._config_retry_timer = self.create_timer(retry_s - now_s, self._retry_config_if_needed)
 
     def _retry_config_if_needed(self) -> None:
-        if self.config_confirmed or not self._config_cmd:
-            return
-        self.get_logger().warning(
-            f"No {self._expected_ok_prefix} yet; retrying {self._config_cmd!r}")
-        self.send_command(self._config_cmd)
+        # Keeps running after the confirm: a later #E,Y clears it, and the
+        # next round sends the $Y again.
+        if not self.config_confirmed and self._config_cmd:
+            self.get_logger().warning(
+                f"No {self._expected_ok_prefix} yet; retrying {self._config_cmd!r}")
+            self.send_command(self._config_cmd)
+        self._schedule_config_retry()
 
     def handle_config_line(self, line: str) -> bool:
         """Process Teensy config traffic. Returns True if the line was consumed."""

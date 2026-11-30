@@ -54,6 +54,7 @@ from std_msgs.msg import Float32, Float64
 from smarc_msgs.msg import Topics
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
+from serial_ping_pkg.common.broadcast_slot import declare_broadcast_slot
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
@@ -150,9 +151,11 @@ class OwttFollowerNode(WireSafeSerialNode):
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, follower is passive.")
             return
 
-        # Put the Teensy into receiver mode; retry until #Y,OK confirms apply.
+        # Put the Teensy into receiver mode; retry until #Y,OK confirms apply,
+        # out of the leaders' broadcasts (bringup passes the combined interval).
+        slot = declare_broadcast_slot(self)
         self.arm_config_retry(
-            ti.build_config_command(ti.TeensyMode.RECEIVER, self.own_modem_id))
+            ti.build_config_command(ti.TeensyMode.RECEIVER, self.own_modem_id), slot)
 
         # Holdover experiment (stick 4): clear any prior deadline, then arm N s
         # from *now*. Requires firmware that treats N as time-since-command
