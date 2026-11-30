@@ -131,6 +131,8 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # Lines are ignored until the node is fully initialised (guards against an
         # inbound line racing the publisher/MQTT setup below).
         self._ready = False
+        # The MQTT uplink, or None in WIRE mode and with MQTT off.
+        self.mqtt: MqttClient | None = None
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         # Everything comes on the one frames topic, text lines included, so an
@@ -168,7 +170,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"{self.default_sound_velocity} m/s until a sample arrives.")
 
         # --- MQTT uplink + command channel ---
-        self.mqtt = None
         self.report_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/range/{self.unit_name}"
         self.cmd_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd"
         self.cmd_ack_topic = f"{self.mqtt_topic_prefix}/{self.beacon_name}/cmd_ack"
@@ -247,7 +248,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         """
         del stamp
         if data.startswith(b'#B') or data.startswith(b'#U'):
-            if getattr(self, '_ready', False):
+            if self._ready:
                 self.handle_line(data)
             return
         # The driver's own decoding of a text line.
@@ -259,7 +260,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             return
         if self.handle_config_line(line):
             return
-        if not getattr(self, '_ready', False):
+        if not self._ready:
             return
         self.handle_line(line)
 
@@ -309,7 +310,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
     def to_wire_mode(self) -> None:
         # Stop the MQTT loop alongside the Teensy reset.
-        if getattr(self, 'mqtt', None) is not None:
+        if self.mqtt is not None:
             try:
                 self.mqtt.stop()
             except Exception:

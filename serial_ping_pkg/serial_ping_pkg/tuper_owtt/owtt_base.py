@@ -206,12 +206,11 @@ class WireSafeSerialNode(Node):
         if self._went_wire:
             return
         self._went_wire = True
-        driver = getattr(self, 'driver', None)
-        if driver is None:
+        if self.driver is None:
             return
         try:
             cmd = ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id)
-            driver.write(cmd)
+            self.driver.write(cmd)
             # Give DDS a window to flush the command to the driver before the
             # node (and its publisher) are torn down. This publish is best-effort:
             # once we return main() destroys the node, so anything not yet

@@ -212,7 +212,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         """
         del stamp
         if data.startswith(b'#B') or data.startswith(b'#U'):
-            if getattr(self, '_ready', False):
+            if self._ready:
                 self.handle_broadcast_frame(data)
             return
         # The driver's own decoding of a text line.
@@ -232,7 +232,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             if self.follower.holdover_phase is IgnorePpsPhase.DONE:
                 self._stop_ignore_pps_retry()
             return
-        if not getattr(self, '_ready', False):
+        if not self._ready:
             return
         self.handle_line(line)
 
