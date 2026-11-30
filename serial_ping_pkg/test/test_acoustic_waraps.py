@@ -40,17 +40,25 @@ def test_goal_resolves_an_agent_name_and_rejects_an_unknown_one():
     agents = {
         'lolo': Agent('lolo', '007', commands=[CommandCode.START_TELEMETRY, CommandCode.ABORT]),
     }
-    ok, modem, _err = resolve_acoustic_goal(
-        CommandCode.START_TELEMETRY, {'target': 'lolo'}, agents)
-    assert ok and modem == '007'
-    ok, _modem, err = resolve_acoustic_goal(
-        CommandCode.STOP_TELEMETRY, {'target': 'lolo'}, agents)
-    assert not ok and 'does not accept' in err
-    ok, modem, _err = resolve_acoustic_goal(CommandCode.ABORT_ALL, {}, agents)
-    assert ok and modem == ''
-    ok, _modem, err = resolve_acoustic_goal(
-        CommandCode.ABORT, {'target': 'sam'}, agents)
-    assert not ok and 'unknown agent' in err
+    assert resolve_acoustic_goal(CommandCode.START_TELEMETRY, {'target': 'lolo'}, agents) == '007'
+    with pytest.raises(ValueError, match='lolo does not accept stop_telemetry'):
+        resolve_acoustic_goal(CommandCode.STOP_TELEMETRY, {'target': 'lolo'}, agents)
+    assert resolve_acoustic_goal(CommandCode.ABORT_ALL, {}, agents) == ''
+    with pytest.raises(ValueError, match='unknown agent sam'):
+        resolve_acoustic_goal(CommandCode.ABORT, {'target': 'sam'}, agents)
+
+
+def test_goal_takes_a_modem_id_and_refuses_a_missing_target() -> None:
+    """A modem id resolves as itself unless its agent refuses the command; no target is an error."""
+    agents = {'lolo': Agent('lolo', '007', commands=[CommandCode.ABORT])}
+    assert resolve_acoustic_goal(CommandCode.ABORT, {'target': 7}, agents) == '007'
+    assert resolve_acoustic_goal(CommandCode.ENOUGH, {'target_modem': '012'}, agents) == '012'
+    with pytest.raises(ValueError, match='lolo does not accept enough'):
+        resolve_acoustic_goal(CommandCode.ENOUGH, {'target': '007'}, agents)
+    with pytest.raises(ValueError, match='target agent is required'):
+        resolve_acoustic_goal(CommandCode.ABORT, {'target': ''}, agents)
+    with pytest.raises(ValueError, match='goal must be a JSON object'):
+        resolve_acoustic_goal(CommandCode.ABORT, 'lolo', agents)
 
 
 def test_yaml_agent_commands_parse_to_codes_and_reject_unknown_words():

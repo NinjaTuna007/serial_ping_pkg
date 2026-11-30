@@ -57,11 +57,11 @@ class AcousticVerb:
         )
 
     def _on_goal(self, goal: object) -> bool:
-        ok, target, error = resolve_acoustic_goal(self._command, goal, self._agents)
-        if not ok:
-            self._node.get_logger().error(error)
+        try:
+            self._target = resolve_acoustic_goal(self._command, goal, self._agents)
+        except ValueError as e:
+            self._node.get_logger().error(str(e))
             return False
-        self._target = target
         return True
 
     def _on_cancel(self) -> bool:

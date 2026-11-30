@@ -115,32 +115,34 @@ def resolve_acoustic_goal(
     command: CommandCode,
     goal: object,
     agents_by_name: dict[str, Agent],
-) -> tuple[bool, str, str]:
-    """Map a WARA-PS action goal onto an ``AcousticCommand`` target.
+) -> str:
+    """The ``AcousticCommand`` target for a WARA-PS action goal: a modem id, or '' for ``ABORT_ALL``.
 
-    Returns ``(ok, modem_id, error)``. ``ABORT_ALL`` has an empty target.
-    ``target`` may be an agent name or a modem id.
+    ``target`` in the goal may be an agent name or a modem id. Raises
+    ``ValueError`` saying why when the goal names no target, an unknown agent,
+    or one that does not accept ``command``.
     """
     if command is CommandCode.ABORT_ALL:
-        return True, '', ''
+        # A shout to every modem: the service ignores the target.
+        return ''
     if not isinstance(goal, dict):
-        return False, '', 'goal must be a JSON object'
+        raise ValueError('goal must be a JSON object')
     target = goal.get('target', goal.get('target_modem'))
     if target in (None, ''):
-        return False, '', 'target agent is required'
+        raise ValueError('target agent is required')
 
     number = modem_int(target)
     if number is not None:
         modem_id = f'{number:03d}'
         for agent in agents_by_name.values():
             if agent.modem_id == modem_id and command not in agent.commands:
-                return False, '', f'{agent.name} does not accept {command.name.lower()}'
-        return True, modem_id, ''
+                raise ValueError(f'{agent.name} does not accept {command.name.lower()}')
+        return modem_id
 
     name = str(target)
     agent = agents_by_name.get(name)
     if agent is None:
-        return False, '', f'unknown agent {name}'
+        raise ValueError(f'unknown agent {name}')
     if command not in agent.commands:
-        return False, '', f'{name} does not accept {command.name.lower()}'
-    return True, agent.modem_id, ''
+        raise ValueError(f'{name} does not accept {command.name.lower()}')
+    return agent.modem_id
