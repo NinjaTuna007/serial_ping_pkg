@@ -6,7 +6,7 @@ unit both use this encoding.
 
 from collections.abc import Iterable
 
-from serial_ping_pkg.common.dccl_codec import _depth_in_field, pack, unpack
+from serial_ping_pkg.common.dccl_codec import depth_in_field, pack, unpack
 # After dccl_codec: it registers the dccl options this generated module imports.
 from serial_ping_pkg.common import dccl_acoustic_pb2 as acoustic_pb2
 
@@ -46,7 +46,7 @@ def encode_telemetry(
     msg = acoustic_pb2.BeaconTelemetry()
     if 'position' in enabled and position is not None:
         msg.lat, msg.lon = float(position[0]), float(position[1])
-    depth_m = _depth_in_field(depth) if 'depth' in enabled else None
+    depth_m = depth_in_field(depth) if 'depth' in enabled else None
     if depth_m is not None:
         msg.depth = depth_m
     if 'svs' in enabled and svs is not None:

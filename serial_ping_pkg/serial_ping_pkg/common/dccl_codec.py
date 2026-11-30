@@ -148,7 +148,7 @@ _DEPTH_MIN_M = 0.0
 _DEPTH_MAX_M = 3000.0
 
 
-def _depth_in_field(depth: float | None) -> float | None:
+def depth_in_field(depth: float | None) -> float | None:
     """``depth`` clamped into the DCCL depth field, or None to leave the field out.
 
     A reading outside the field (a surfaced sensor's -0.3 m) would make the
@@ -166,7 +166,7 @@ def _depth_in_field(depth: float | None) -> float | None:
 def pack_pose(lat: float, lon: float, depth: float | None = None) -> bytes:
     """Encode a ``Pose`` (id 125) plus CRC-8. Depth is clamped into its field, and omitted unless given."""
     msg = acoustic_pb2.Pose(lat=float(lat), lon=float(lon))
-    depth_m = _depth_in_field(depth)
+    depth_m = depth_in_field(depth)
     if depth_m is not None:
         msg.depth = depth_m
     return pack(msg)
