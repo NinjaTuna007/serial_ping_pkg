@@ -146,7 +146,7 @@ modem link, the leader warns (throttled) and pushes nothing.
 |-----------|-------|------|-------|
 | Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
 | tf | `<robot_name>/modem_link` in `utm_<zone>_<band>` | | own modem position for auto-calibration (when `owtt.auto_calibrate`); samples are skipped until it is available |
-| Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` / `NavSatFix` | reconstructed leader position |
+| Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` | reconstructed leader position |
 | Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
 
 All names are relative to the `robot_name` namespace the launch puts the node
@@ -191,7 +191,6 @@ changes in the field as arguments; any other parameter can still be set with
 | `owtt.delta_prefix` | `#I` | Teensy OWTT delta line prefix |
 | `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
-| `follower.leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` |
 
 The follower does not take a leader list. The first broadcast from a modem opens `owtt/m<modem_id>/latlon` and `owtt/m<modem_id>/range` (for example `/lolo/owtt/m067/range`). A later modem does the same. The id is the three-digit address on the `#B` frame. The `m` is there because a ROS topic name cannot start with a digit.
 
@@ -302,7 +301,6 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
     owtt_offset_us:=79500.0 \
     robot_name:=lolo \
     default_sound_velocity:=1500.0 \
-    leader_gps_msg_type:=GeoPoint \
     own_modem_id:=101 \
     mode:=receiver
 ```
@@ -315,7 +313,6 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 | `owtt_offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
 | `robot_name` | (required) | node and driver namespace, where it reads `smarc/sound_velocity`, and the tf prefix of its `modem_link` for auto-cal |
 | `default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
-| `leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` for published leader position |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
 | `mode` | `receiver` | `receiver` or `wire` (passive passthrough) |
 

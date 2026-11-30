@@ -16,5 +16,5 @@ string OWTT_BEACON_RECEIVER_TOPIC = 'owtt_beacon/{beacon}/receiver/{unit}' # sen
 string OWTT_BEACON_START_SERVICE = 'owtt_beacon/{beacon}/start' # std_srvs/Trigger
 string OWTT_BEACON_STOP_SERVICE = 'owtt_beacon/{beacon}/stop' # std_srvs/Trigger
 
-string OWTT_LEADER_LATLON_TOPIC = 'owtt/m{modem_id}/latlon' # geographic_msgs/GeoPoint (or NavSatFix), leader modem position
+string OWTT_LEADER_LATLON_TOPIC = 'owtt/m{modem_id}/latlon' # geographic_msgs/GeoPoint, leader modem position
 string OWTT_LEADER_RANGE_TOPIC = 'owtt/m{modem_id}/range' # std_msgs/Float32, m, follower to leader

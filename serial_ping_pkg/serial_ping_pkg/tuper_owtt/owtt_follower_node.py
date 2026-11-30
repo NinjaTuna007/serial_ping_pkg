@@ -40,11 +40,13 @@ A modem that has not been heard yet has no topics.
 """
 
 
+from dataclasses import dataclass
+
 from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
-from sensor_msgs.msg import NavSatFix
 from smarc_georef_cpp import GeorefUtils
+from rclpy.publisher import Publisher
 from std_msgs.msg import Float32, Float64
 
 from serial_ping_interfaces.msg import Links
@@ -60,6 +62,14 @@ from serial_ping_pkg.tuper_owtt.owtt_follower import IgnorePpsPhase, OwttFollowe
 
 # Seconds between re-sends of a $ZIGNOREPPSAFTER command whose ack is missing.
 _IGNORE_PPS_ACK_RETRY_S = 2.0
+
+
+@dataclass(frozen=True)
+class _LeaderPublishers:
+    """One leader's topics: its position (GeoPoint) and the range to it."""
+
+    position: Publisher
+    range: Publisher
 
 
 class OwttFollowerNode(WireSafeSerialNode):
@@ -121,9 +131,6 @@ class OwttFollowerNode(WireSafeSerialNode):
                 "robot_name:=<vehicle>, or auto_calibrate:=false.")
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         self.georef: GeorefUtils | None = GeorefUtils(node=self) if uses_tf else None
-        # GeoPoint | NavSatFix for the published leader positions.
-        self.leader_gps_msg_type = self.declare_parameter(
-            'follower.leader_gps_msg_type', 'GeoPoint').get_parameter_value().string_value
         # The Teensy's one-way travel-time line.
         self.delta_prefix = self.declare_parameter('owtt.delta_prefix', '#I').get_parameter_value().string_value
 
@@ -154,13 +161,10 @@ class OwttFollowerNode(WireSafeSerialNode):
         # (not Teensy boot). $Z is accepted while $Y is still pending.
         self._arm_ignore_pps_experiment()
 
-        # Resolve leader GPS message type.
-        self.LeaderMsgType = self._resolve_gps_type(self.leader_gps_msg_type)
-
-        # modem_id -> (position, range) publishers, opened the first time that
-        # leader has something to publish. Topics are owtt/m<modem_id>/...
-        # under this node's namespace.
-        self._leader_pubs: dict[str, tuple] = {}
+        # modem_id -> its publishers, opened the first time that leader has
+        # something to publish. Topics are owtt/m<modem_id>/... under this
+        # node's namespace.
+        self._leader_pubs: dict[str, _LeaderPublishers] = {}
 
         sound_velocity_sub = self.create_subscription(
             Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
@@ -180,13 +184,6 @@ class OwttFollowerNode(WireSafeSerialNode):
             f"configured offset_us={self.follower.offset_calibrator.configured_offset_us:.0f}.")
 
     # ------------------------------------------------------------------ helpers
-
-    def _resolve_gps_type(self, name: str) -> type[GeoPoint] | type[NavSatFix]:
-        if name == 'GeoPoint':
-            return GeoPoint
-        if name == 'NavSatFix':
-            return NavSatFix
-        raise ValueError(f"Unsupported leader_gps_msg_type: {name}")
 
     def destroy_node(self) -> None:
         """Stop GeorefUtils' tf thread now rather than at garbage collection."""
@@ -255,12 +252,12 @@ class OwttFollowerNode(WireSafeSerialNode):
         if position is None:
             return
         modem_id, leader = position
-        msg = self.LeaderMsgType()
+        msg = GeoPoint()
         msg.latitude = leader.lat
         msg.longitude = leader.lon
         # A leader that sent no depth is a surface vehicle (or has no depth sensor): 0.
         msg.altitude = altitude_from_depth(leader.depth)
-        self._publishers_for(modem_id)[0].publish(msg)
+        self._publishers_for(modem_id).position.publish(msg)
 
     def handle_line(self, line: str) -> None:
         # Leader position broadcast is handled on on_frame (handle_broadcast_frame).
@@ -270,7 +267,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             ranged = self.follower.on_delta(delta_us, self._own_modem_latlon)
             if ranged is not None:
                 modem_id, range_m = ranged
-                self._publishers_for(modem_id)[1].publish(Float32(data=range_m))
+                self._publishers_for(modem_id).range.publish(Float32(data=range_m))
             return
         # Anything else (e.g. classic Succorfish responses) is just logged.
         self.get_logger().debug(f"<- Teensy (unhandled): {line}")
@@ -279,19 +276,20 @@ class OwttFollowerNode(WireSafeSerialNode):
         """This vehicle's modem (lat, lon) from tf, or None (warned) until tf has it."""
         return modem_latlon(self.georef, self.modem_frame, self.get_logger(), 'skipping this auto-cal sample')
 
-    def _publishers_for(self, modem_id: str) -> tuple:
-        """(position, range) publishers for a leader, opened the first time it is heard."""
+    def _publishers_for(self, modem_id: str) -> _LeaderPublishers:
+        """A leader's publishers, opened the first time it is heard."""
         pubs = self._leader_pubs.get(modem_id)
         if pubs is None:
             # 'm' prefix in the template: a ROS topic token cannot start with a digit.
-            pubs = (
-                self.create_publisher(
-                    self.LeaderMsgType, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id), 10),
-                self.create_publisher(
+            pubs = _LeaderPublishers(
+                position=self.create_publisher(
+                    GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id=modem_id), 10),
+                range=self.create_publisher(
                     Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id), 10),
             )
             self._leader_pubs[modem_id] = pubs
-            self.get_logger().info(f"Leader {modem_id} heard -> {pubs[0].topic_name}, {pubs[1].topic_name}")
+            self.get_logger().info(
+                f"Leader {modem_id} heard -> {pubs.position.topic_name}, {pubs.range.topic_name}")
         return pubs
 
     def sound_velocity_callback(self, msg: Float64) -> None:
