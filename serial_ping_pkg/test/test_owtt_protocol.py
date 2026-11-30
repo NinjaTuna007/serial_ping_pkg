@@ -19,6 +19,7 @@ import pytest
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+from serial_ping_pkg.tuper_owtt.teensy_envelope import unwrap_timestamp_envelope
 
 from full_stack_harness import (
     DRIVER_AVAILABLE,
@@ -111,19 +112,19 @@ def test_parse_broadcast_timestamped_gps():
 
 def test_unwrap_timestamp_envelope():
     """The envelope is stripped; a non-envelope or malformed buffer is left alone."""
-    assert ti.unwrap_timestamp_envelope('T04|003A|P|59.1,18.2') == '59.1,18.2'
-    assert ti.unwrap_timestamp_envelope('59.1,18.2') == '59.1,18.2'
-    assert ti.unwrap_timestamp_envelope('TEL:P1,2') == 'TEL:P1,2'
+    assert unwrap_timestamp_envelope('T04|003A|P|59.1,18.2') == '59.1,18.2'
+    assert unwrap_timestamp_envelope('59.1,18.2') == '59.1,18.2'
+    assert unwrap_timestamp_envelope('TEL:P1,2') == 'TEL:P1,2'
     # TX second over 59 and a sequence over 0xFFFF are not envelopes.
-    assert ti.unwrap_timestamp_envelope('T60|003A|P|x') == 'T60|003A|P|x'
-    assert ti.unwrap_timestamp_envelope('T04|10000|P|x') == 'T04|10000|P|x'
+    assert unwrap_timestamp_envelope('T60|003A|P|x') == 'T60|003A|P|x'
+    assert unwrap_timestamp_envelope('T04|10000|P|x') == 'T04|10000|P|x'
 
 
 def test_unwrap_timestamp_envelope_holdover():
     """holdover field present only when TX is free-running."""
-    assert ti.unwrap_timestamp_envelope('T04|003A|H|0000000B|59.1,18.2') == '59.1,18.2'
+    assert unwrap_timestamp_envelope('T04|003A|H|0000000B|59.1,18.2') == '59.1,18.2'
     # H without its holdover field is not an envelope.
-    assert ti.unwrap_timestamp_envelope('T04|003A|H|59.1') == 'T04|003A|H|59.1'
+    assert unwrap_timestamp_envelope('T04|003A|H|59.1') == 'T04|003A|H|59.1'
 
 
 def test_parse_broadcast_timestamped_telemetry_not_gps():
