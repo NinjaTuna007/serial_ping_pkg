@@ -16,7 +16,7 @@ from serial_ping_pkg.acoustic_relay.pos_protocol import (
     parse_pos_broadcast,
 )
 
-from full_stack_harness import DRIVER_AVAILABLE, Stack, exe, wait_until
+from full_stack_harness import DRIVER_AVAILABLE, Stack, exe, inject_until, wait_until
 
 
 # --------------------------------------------------------------------------- #
@@ -170,15 +170,26 @@ def test_smarc_pos_receiver_node_publishes_position():
     depths = st.probe.collect(Float32, Topics.DEPTH_TOPIC)
     headings = st.probe.collect(Float32, Topics.HEADING_TOPIC)
     st.start_node(exe('smarc_pos_receiver_node'), ['-p', 'modem_id:=7'])
-    time.sleep(1.5)
+    # Wait for the node to be on the graph rather than sleeping a fixed time:
+    # under load a fixed wait can end before its driver subscription and its
+    # three publishers exist, and the one injected frame is then lost.
+    graph = st.probe.node
+    ready = wait_until(lambda: graph.count_subscribers('succorfish/rx') > 0
+                       and all(graph.count_publishers(topic) > 0 for topic in (
+                           Topics.POS_LATLON_TOPIC, Topics.DEPTH_TOPIC, Topics.HEADING_TOPIC)),
+                       timeout=15)
     other = '58.0000000,17.0000000'
-    st.fake.inject(f'#B111{len(other):02d}{other}')
     data = '59.1000000,18.8000000,012.30,270'
-    st.fake.inject(f'#B007{len(data):02d}{data}')
-    ok = wait_until(lambda: got and depths and headings, timeout=8)
+    # The node's publishers can match the probe a moment after they appear on
+    # the graph, so repeat the pair, as a real broadcaster would, until all three arrive.
+    ok = ready and inject_until(
+        st.fake, lambda _attempt: [f'#B111{len(other):02d}{other}', f'#B007{len(data):02d}{data}'],
+        lambda: got and depths and headings, timeout=10)
     node_out, _ = st.stop()
+    assert ready, f"receiver never joined the graph; out:\n{node_out}"
     assert ok, f"position not republished; out:\n{node_out}"
-    assert len(got) == 1
+    # Only modem 007's frames are republished; 111 is another receiver's.
+    assert all(msg.latitude == pytest.approx(59.1) for msg in got)
     assert got[0].latitude == pytest.approx(59.1)
     assert got[0].longitude == pytest.approx(18.8)
     assert depths[0].data == pytest.approx(12.3)

@@ -12,8 +12,8 @@ everyone else talks to it over ROS. So a faithful integration test wires up the
   background reader records every command the driver writes (so a test can make
   TX assertions) and, given a ``responder``, writes protocol replies back. Tests
   can also ``inject`` unsolicited lines (a broadcast, an ``#I`` delta, ...).
-* ``teensy_responder`` is the driver's own pretend Teensy
-  (``succorfish_driver.backends.teensy_replies``): it maps an inbound command
+* ``teensy_replies`` (imported from ``succorfish_driver.backends``) is the
+  driver's own pretend Teensy, so the two cannot drift: it maps an inbound command
   line to the reply line(s) the OWTT front-end would emit (``$Y...`` -> ``#A...``
   then ``#Y,OK,...``, or ``#E,Y,<reason>,...`` for a config the board refuses).
 * ``RosProbe`` joins the same ROS graph from the test process so a test can
@@ -103,14 +103,6 @@ def inject_until(fake, frames_for, predicate, timeout=10.0, period=0.5):
             return True
         attempt += 1
     return bool(predicate())
-
-
-# --------------------------------------------------------------------------- #
-# Protocol responders (the fake device's "brain")                            #
-# --------------------------------------------------------------------------- #
-
-# One pretend Teensy for the driver's test backend and these tests, so the two cannot drift.
-teensy_responder = teensy_replies
 
 
 # --------------------------------------------------------------------------- #

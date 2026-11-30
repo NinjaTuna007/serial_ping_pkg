@@ -35,7 +35,7 @@ from full_stack_harness import (  # noqa: E402
     DRIVER_AVAILABLE,
     Stack,
     exe,
-    teensy_responder,
+    teensy_replies,
     wait_until,
 )
 from recording_logger import RecordingLogger  # noqa: E402
@@ -293,7 +293,7 @@ def _start_cmd(**params):
     ]
     for key, value in params.items():
         args.extend(['-p', f'{key}:={value}'])
-    st = Stack(responder=teensy_responder, profile='teensy').start_driver()
+    st = Stack(responder=teensy_replies, profile='teensy').start_driver()
     st.start_probe()
     st.start_node(exe('acoustic_cmd_node'), args)
     assert _wait_until_on_air(st), 'acoustic_cmd_node never acked over the driver'
