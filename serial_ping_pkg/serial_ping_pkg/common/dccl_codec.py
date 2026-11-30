@@ -51,7 +51,8 @@ def _use_unpacked_dccl4(prefix: Path) -> None:
 
 # apt's python3-dccl4 is on the default paths. DCCL4_PREFIX names an unpacked
 # install instead, on a machine where apt is not an option.
-_DCCL4_PREFIX = Path(os.environ['DCCL4_PREFIX']) if os.environ.get('DCCL4_PREFIX') else None
+_DCCL4_PREFIX_ENV = os.environ.get('DCCL4_PREFIX')
+_DCCL4_PREFIX = Path(_DCCL4_PREFIX_ENV) if _DCCL4_PREFIX_ENV else None
 if _DCCL4_PREFIX is not None:
     _use_unpacked_dccl4(_DCCL4_PREFIX)
 
