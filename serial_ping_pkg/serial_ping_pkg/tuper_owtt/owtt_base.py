@@ -55,7 +55,6 @@ class WireSafeSerialNode(Node):
         """A node called ``name``, with no driver until ``connect_driver``."""
         super().__init__(name)
         self.driver: DriverClient | None = None
-        self.command_terminator = '\r\n'
         # This node's modem address; used in the $Y config command. Subclasses
         # overwrite it from their parameters before installing the guard.
         self.own_modem_id = '001'

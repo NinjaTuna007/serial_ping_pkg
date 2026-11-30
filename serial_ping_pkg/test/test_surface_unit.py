@@ -29,7 +29,7 @@ def _unit(log: RecordingLogger, **overrides: object) -> SurfaceUnit:
     _by_name, by_modem = build_agent_tables({}, 'lolo', '101')
     config = dict(
         unit_name='stick_2', beacon_name='lolo', beacon_modem_id='101', own_modem_id='067',
-        agents_by_modem=by_modem, telemetry_codec='dccl', min_range_m=1.0, max_range_m=0.0,
+        agents_by_modem=by_modem, min_range_m=1.0, max_range_m=0.0,
         auto_calibrate=True, offset_calibrator=OffsetCalibrator(CONFIGURED_US, min_samples=2),
         sound_velocity=C_MPS, is_commander=True, logger=log)
     config.update(overrides)

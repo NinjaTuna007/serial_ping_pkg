@@ -14,10 +14,8 @@ import pytest
 
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
-    CODEC_DCCL,
     decode_telemetry,
     encode_telemetry,
-    normalize_codec,
     sanitize,
 )
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, unpack
@@ -57,16 +55,6 @@ def test_encode_decode_round_trip():
     assert out['svs'] == pytest.approx(1481.6, abs=5e-2)
     assert out['speed'] == pytest.approx(1.2, abs=5e-3)
     assert out['bt'] == 'move_to'
-
-
-def test_normalize_codec_default_and_aliases():
-    """Empty/None is DCCL; anything else is rejected."""
-    assert normalize_codec(None) == CODEC_DCCL
-    assert normalize_codec('DCCL') == CODEC_DCCL
-    with pytest.raises(ValueError):
-        normalize_codec('ascii')
-    with pytest.raises(ValueError):
-        normalize_codec('both')
 
 
 def test_dccl_smaller_than_legacy_ascii_pose():
@@ -137,7 +125,6 @@ def test_dccl_mode_rejects_ascii():
     """Tagged ASCII is not a telemetry frame."""
     ascii_bag = 'P58.8232290,17.6359980;D12.30;C1481.6;S1.20;Bmove_to'
     assert decode_telemetry(ascii_bag) is None
-    assert decode_telemetry(ascii_bag, codec=CODEC_DCCL) is None
 
 
 def test_pose_message_round_trip():

@@ -25,17 +25,14 @@
     <arg name="listen_for_modem_id" default="000" description="Modem id to wait for; 000 = go first"/>
     <arg name="broadcast_interval_s" default="5" description="On-air cadence in PPS epochs. Firmware accepts 1..3600."/>
     <arg name="mode" default="transmitter" description="transmitter | wire"/>
-    <arg name="command_terminator" default="&#13;&#10;" description="Terminator appended to Teensy commands"/>
 
     <!-- Beacon telemetry -->
     <arg name="beacon_name" default="lolo" description="Beacon name in logs and the agent table. Telemetry sources are relative to robot_name."/>
     <arg name="telemetry_fields" default="['position','depth','svs','speed','bt']" description="Subset of position/depth/svs/speed/bt. Position stays on every broadcast."/>
-    <arg name="codec" default="dccl" description="Telemetry codec: dccl (BeaconTelemetry + CRC-8)"/>
     <arg name="bt_json_field" default="tip" description="Field pulled from the bt JSON"/>
     <arg name="bt_name_only" default="true" description="Keep only the action-client name, drop the status"/>
     <arg name="bt_basename" default="true" description="Keep only the last path segment of the bt name"/>
     <arg name="bt_strip_prefix" default="A_" description="Strip this leading prefix from the bt name"/>
-    <arg name="position_precision" default="7" description="Decimal places for lat/lon in the payload (on_air.LATLON_DECIMALS)"/>
     <arg name="max_bt_len" default="32" description="Cap on bt text length (acoustic bandwidth)"/>
     <arg name="max_onair_bytes" default="64" description="Modem packet cap; encoded payload is trimmed to fit"/>
     <arg name="send_period_s" default="0.2" description="How often the host pushes a fresh $K to the Teensy. Faster than the 1-epoch payload lifetime so the on-air slot carries current data."/>
@@ -55,15 +52,12 @@
         <param name="teensy.listen_for_modem_id" type="str" value="$(var listen_for_modem_id)"/>
         <param name="teensy.broadcast_interval_s" value="$(var broadcast_interval_s)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>
-        <param name="teensy.command_terminator" type="str" value="$(var command_terminator)"/>
         <param name="beacon.name" type="str" value="$(var beacon_name)"/>
         <param name="beacon.telemetry_fields" value="$(var telemetry_fields)"/>
-        <param name="beacon.codec" type="str" value="$(var codec)"/>
         <param name="beacon.bt_json_field" type="str" value="$(var bt_json_field)"/>
         <param name="beacon.bt_name_only" value="$(var bt_name_only)"/>
         <param name="beacon.bt_basename" value="$(var bt_basename)"/>
         <param name="beacon.bt_strip_prefix" type="str" value="$(var bt_strip_prefix)"/>
-        <param name="beacon.position_precision" value="$(var position_precision)"/>
         <param name="beacon.max_bt_len" value="$(var max_bt_len)"/>
         <param name="beacon.max_onair_bytes" value="$(var max_onair_bytes)"/>
         <param name="beacon.send_period_s" value="$(var send_period_s)"/>

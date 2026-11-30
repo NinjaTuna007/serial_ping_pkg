@@ -6,7 +6,7 @@ acoustic link. It talks to a Teensy 4.1 in *transmitter* mode (not the
 Succorfish directly).
 
 It subscribes to a configurable subset of telemetry sources and packs them
-with ``beacon.codec`` (``dccl``: ``BeaconTelemetry`` id 124 plus CRC-8),
+as DCCL ``BeaconTelemetry`` (id 124) plus CRC-8,
 then pushes ``$K<nn><payload>`` to the Teensy. The Teensy stores those bytes
 as-is and broadcasts on its PPS/OCXO schedule.
 
@@ -47,7 +47,7 @@ from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.common.acoustic_command import CommandCode
-from serial_ping_pkg.common.ascii_on_air import LATLON_DECIMALS
+from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 
 
 class BeaconNode(WireSafeSerialNode):
@@ -65,14 +65,12 @@ class BeaconNode(WireSafeSerialNode):
         self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '101'), id_desc)
         self.declare_parameter('teensy.listen_for_modem_id', teensy_cfg.get('listen_for_modem_id', '000'), id_desc)
         self.declare_parameter('teensy.broadcast_interval_s', teensy_cfg.get('broadcast_interval_s', 1))
-        self.declare_parameter('teensy.command_terminator', teensy_cfg.get('command_terminator', '\r\n'))
         self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'transmitter'))
 
         # --- Beacon telemetry config ---
         self.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
         # Subset of {position, speed, bt}; default broadcasts ONLY bt info.
         self.declare_parameter('beacon.telemetry_fields', beacon_cfg.get('telemetry_fields', ['bt']))
-        self.declare_parameter('beacon.codec', beacon_cfg.get('codec', bt_codec.DEFAULT_CODEC))
         self.declare_parameter('beacon.bt_json_field', beacon_cfg.get('bt_json_field', 'tip'))
         # Keep only the action-client name from the bt tip, dropping the trailing
         # status, e.g. "A_Chilling (Status.RUNNING)" -> "A_Chilling" (saves bytes).
@@ -83,9 +81,6 @@ class BeaconNode(WireSafeSerialNode):
         # Strip this leading prefix from the bt name, e.g. "A_Chilling" ->
         # "Chilling" (the "A_" carries no info). Empty = keep as-is.
         self.declare_parameter('beacon.bt_strip_prefix', beacon_cfg.get('bt_strip_prefix', 'A_'))
-        self.declare_parameter(
-            'beacon.position_precision',
-            beacon_cfg.get('position_precision', LATLON_DECIMALS))
         self.declare_parameter('beacon.max_bt_len', beacon_cfg.get('max_bt_len', 32))
         # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64).
         # Encoded application is trimmed to this; the Teensy adds the envelope.
@@ -108,18 +103,16 @@ class BeaconNode(WireSafeSerialNode):
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
         self.listen_for_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.listen_for_modem_id').value)
         self.broadcast_interval_s = self.get_parameter('teensy.broadcast_interval_s').get_parameter_value().integer_value
-        self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
 
         self.name = self.get_parameter('beacon.name').get_parameter_value().string_value
         self.telemetry_fields = list(self.get_parameter('beacon.telemetry_fields').get_parameter_value().string_array_value)
-        self.telemetry_codec = bt_codec.require_codec_runtime(
-            self.get_parameter('beacon.codec').get_parameter_value().string_value)
+        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
+        _ensure_dccl()
         self.bt_json_field = self.get_parameter('beacon.bt_json_field').get_parameter_value().string_value
         self.bt_name_only = self.get_parameter('beacon.bt_name_only').get_parameter_value().bool_value
         self.bt_basename = self.get_parameter('beacon.bt_basename').get_parameter_value().bool_value
         self.bt_strip_prefix = self.get_parameter('beacon.bt_strip_prefix').get_parameter_value().string_value
-        self.position_precision = self.get_parameter('beacon.position_precision').get_parameter_value().integer_value
         self.max_bt_len = self.get_parameter('beacon.max_bt_len').get_parameter_value().integer_value
         self.max_onair_bytes = self.get_parameter('beacon.max_onair_bytes').get_parameter_value().integer_value
         # Budget for the encoded payload = modem on-air limit (envelope is
@@ -134,8 +127,6 @@ class BeaconNode(WireSafeSerialNode):
 
         if not self.telemetry_fields:
             self.telemetry_fields = ['bt']
-        self.get_logger().info(
-            f"Telemetry codec: {self.telemetry_codec} (DCCL+CRC-8)")
 
         # Telemetry is gated by START/STOP commands (unless autostart is set).
         self.broadcasting = self.autostart
@@ -318,10 +309,8 @@ class BeaconNode(WireSafeSerialNode):
             svs=self.latest_svs,
             speed=self.latest_speed,
             bt=self.latest_bt,
-            precision=self.position_precision,
             max_bt_len=self.max_bt_len,
             max_payload_len=self._max_payload_len,
-            codec=self.telemetry_codec,
         )
         if not payload:
             self.get_logger().info(
@@ -333,8 +322,7 @@ class BeaconNode(WireSafeSerialNode):
             full = bt_codec.encode_telemetry(
                 fields, position=self.latest_position, depth=self.latest_depth,
                 svs=self.latest_svs, speed=self.latest_speed, bt=self.latest_bt,
-                precision=self.position_precision, max_bt_len=self.max_bt_len,
-                codec=self.telemetry_codec)
+                max_bt_len=self.max_bt_len)
             if len(full) > self._max_payload_len:
                 self.get_logger().warn(
                     f"Telemetry payload {len(full)}B exceeds the "

@@ -79,7 +79,6 @@ class SurfaceUnit:
         beacon_modem_id: str,
         own_modem_id: str,
         agents_by_modem: dict[str, Agent],
-        telemetry_codec: str,
         min_range_m: float,
         max_range_m: float,
         auto_calibrate: bool,
@@ -94,7 +93,6 @@ class SurfaceUnit:
         self.beacon_modem_id = beacon_modem_id
         self.own_modem_id = own_modem_id
         self.agents_by_modem = agents_by_modem
-        self.telemetry_codec = telemetry_codec
         self.min_range_m = min_range_m
         self.max_range_m = max_range_m
         self.auto_calibrate = auto_calibrate
@@ -136,7 +134,7 @@ class SurfaceUnit:
             self.logger.debug(f"Telemetry from modem {modem_id} is not in the agent map; ignoring.")
             self._pending = None
             return None
-        telemetry = bt_codec.decode_telemetry(payload, codec=self.telemetry_codec)
+        telemetry = bt_codec.decode_telemetry(payload)
         if telemetry is None:
             self.logger.warn(
                 "Dropping telemetry frame (CRC-8 / DCCL decode failed).", throttle_duration_sec=5.0)

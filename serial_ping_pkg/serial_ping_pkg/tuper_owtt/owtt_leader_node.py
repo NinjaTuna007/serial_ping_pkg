@@ -55,7 +55,6 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '007'), id_desc)
         self.declare_parameter('teensy.listen_for_modem_id', teensy_cfg.get('listen_for_modem_id', '000'), id_desc)
         self.declare_parameter('teensy.broadcast_interval_s', teensy_cfg.get('broadcast_interval_s', 4))
-        self.declare_parameter('teensy.command_terminator', teensy_cfg.get('command_terminator', '\r\n'))
         self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'transmitter'))
 
         # --- Leader parameters ---
@@ -75,7 +74,6 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
         self.listen_for_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.listen_for_modem_id').value)
         self.broadcast_interval_s = self.get_parameter('teensy.broadcast_interval_s').get_parameter_value().integer_value
-        self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
         self.send_period_s = self.get_parameter('leader.send_period_s').get_parameter_value().double_value
         self.max_position_age_s = self.get_parameter(

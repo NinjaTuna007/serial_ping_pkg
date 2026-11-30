@@ -3,7 +3,7 @@
 A surface unit listens (Teensy in *receiver* mode) for the beacon's telemetry
 broadcasts. For each telemetry frame it:
 
-  1. decodes the DCCL telemetry payload (``beacon.codec`` is ``dccl``),
+  1. decodes the DCCL telemetry payload,
   2. turns the paired ``#I<delta_us>`` line into a one-way-travel-time range::
 
          range = (delta_us - offset_us) * 1e-6 * sound_velocity
@@ -40,13 +40,13 @@ from std_msgs.msg import Float32, Float64, String
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.acoustic_command import pack_command, unpack_command
 from serial_ping_pkg.common.command_rules import is_beacon_ok
+from serial_ping_pkg.common.dccl_codec import _ensure_dccl
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.utils import load_yaml_config
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
-from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import acoustic_document
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
 from serial_ping_pkg.owtt_beacon.command_channel import BeaconCommandRequest
@@ -86,7 +86,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
 
         # --- Teensy receiver config ---
         self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '067'), id_desc)
-        self.declare_parameter('teensy.command_terminator', teensy_cfg.get('command_terminator', '\r\n'))
         self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'receiver'))
 
         # --- This surface unit + the beacon it tracks ---
@@ -96,7 +95,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # Every unit still listens for the beacon's OK and relays it to MQTT.
         self.declare_parameter('surface_unit.commander', unit_cfg.get('commander', False))
         self.declare_parameter('beacon.name', beacon_cfg.get('name', 'lolo'))
-        self.declare_parameter('beacon.codec', beacon_cfg.get('codec', bt_codec.DEFAULT_CODEC))
         # If set, only telemetry frames from this modem id are accepted. Empty =
         # accept any telemetry frame (single-beacon deployments).
         self.declare_parameter('beacon.modem_id', beacon_cfg.get('modem_id', ''), id_desc)
@@ -117,16 +115,13 @@ class SurfaceUnitNode(WireSafeSerialNode):
         self.auto_calibrate = self.get_parameter('owtt.auto_calibrate').get_parameter_value().bool_value
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
 
         self.unit_name = self.get_parameter('surface_unit.name').get_parameter_value().string_value
         self.is_commander = self.get_parameter('surface_unit.commander').get_parameter_value().bool_value
         self.beacon_name = self.get_parameter('beacon.name').get_parameter_value().string_value
-        self.telemetry_codec = bt_codec.require_codec_runtime(
-            self.get_parameter('beacon.codec').get_parameter_value().string_value)
-        self.get_logger().info(
-            f"Telemetry codec: {self.telemetry_codec} (DCCL+CRC-8)")
+        # Load libdccl now, so a missing install fails at startup rather than on the first broadcast.
+        _ensure_dccl()
         beacon_modem_raw = self.get_parameter('beacon.modem_id').value
         self.beacon_modem_id = ti.normalize_modem_id(beacon_modem_raw) if beacon_modem_raw not in (None, '') else ''
         _agents_by_name, agents_by_modem = build_agent_tables(config, self.beacon_name, self.beacon_modem_id)
@@ -146,7 +141,6 @@ class SurfaceUnitNode(WireSafeSerialNode):
             beacon_modem_id=self.beacon_modem_id,
             own_modem_id=self.own_modem_id,
             agents_by_modem=agents_by_modem,
-            telemetry_codec=self.telemetry_codec,
             min_range_m=self.min_range_m,
             max_range_m=self.max_range_m,
             auto_calibrate=self.auto_calibrate,

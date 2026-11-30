@@ -118,7 +118,7 @@ ROS 2 Python deps are in `package.xml`. From the workspace root:
 rosdep install --from-paths src --ignore-src -r -y
 ```
 
-The default beacon codec (`beacon.codec:=dccl`) also needs **libdccl**, which
+The beacon telemetry, the leader's position and the acoustic commands are DCCL, which needs **libdccl**, which
 is **not** in Ubuntu/rosdep. Add the [GobySoft release repo](https://packages.gobysoft.org/ubuntu/release/)
 and install `python3-dccl4` + `libdccl4` ([upstream steps](https://libdccl.org/4.0/)):
 

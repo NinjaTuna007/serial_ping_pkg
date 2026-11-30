@@ -99,7 +99,6 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         # --- Teensy / mode parameters ---
         self.declare_parameter('teensy.own_modem_id', teensy_cfg.get('own_modem_id', '101'), id_desc)
-        self.declare_parameter('teensy.command_terminator', teensy_cfg.get('command_terminator', '\r\n'))
         self.declare_parameter('teensy.mode', teensy_cfg.get('mode', 'receiver'))
         # Holdover experiment: seconds after arming ($ZIGNOREPPSAFTER=N) before
         # the Teensy stops accepting PPS and free-runs on the OCXO.
@@ -113,7 +112,6 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.default_sound_velocity = self.get_parameter('owtt.default_sound_velocity').get_parameter_value().double_value
         self.leader_gps_msg_type = self.get_parameter('follower.leader_gps_msg_type').get_parameter_value().string_value
         self.own_modem_id = ti.normalize_modem_id(self.get_parameter('teensy.own_modem_id').value)
-        self.command_terminator = self.get_parameter('teensy.command_terminator').get_parameter_value().string_value
         self.mode = self.get_parameter('teensy.mode').get_parameter_value().string_value.lower()
 
         self.follower = OwttFollower(

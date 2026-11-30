@@ -22,7 +22,6 @@ teensy:
   broadcast_interval_s: 1
   config_command_prefix: "$Y"
   # Terminator appended to commands written to the Teensy ($Y, $G, pass-through).
-  command_terminator: "\r\n"
   # Mode override: if set to "wire", the node only sends $YW and stays passive
   # (lets you talk to the Succorfish directly through a switched-off Teensy).
 

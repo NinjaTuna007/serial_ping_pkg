@@ -6,30 +6,9 @@ unit both use this encoding.
 
 from collections.abc import Iterable
 
-
-CODEC_DCCL = 'dccl'
-DEFAULT_CODEC = CODEC_DCCL
-
 _FORBIDDEN = (';', '\r', '\n')
 _TRIM_ORDER = ('bt', 'speed', 'depth', 'svs')
 _DCCL_BT_MAX = 16
-
-
-def normalize_codec(codec: str | None) -> str:
-    """Return ``'dccl'``. ``None`` and ``'dccl'`` are accepted."""
-    name = DEFAULT_CODEC if codec is None else str(codec).strip().lower()
-    if name != CODEC_DCCL:
-        raise ValueError(
-            f'beacon codec must be {CODEC_DCCL!r}, got {codec!r}')
-    return name
-
-
-def require_codec_runtime(codec: str | None) -> str:
-    """Validate the codec and load libdccl before the first encode."""
-    name = normalize_codec(codec)
-    from serial_ping_pkg.common.dccl_codec import _ensure_dccl
-    _ensure_dccl()
-    return name
 
 
 def sanitize(text: object) -> str:
@@ -102,18 +81,10 @@ def encode_telemetry(
     svs: float | None = None,
     speed: float | None = None,
     bt: str | None = None,
-    precision: int | None = None,
     max_bt_len: int = 32,
     max_payload_len: int = 0,
-    codec: str = DEFAULT_CODEC,
 ) -> bytes:
-    """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer.
-
-    ``precision`` is unused (DCCL precision lives in the proto). It remains
-    so existing call sites keep working.
-    """
-    del precision
-    normalize_codec(codec)
+    """Encode enabled telemetry fields as DCCL bytes plus a CRC-8 trailer (precision is in the proto)."""
     return _encode_dccl(
         enabled_fields, position, depth, svs, speed, bt,
         max_bt_len, max_payload_len)
@@ -146,12 +117,11 @@ def _decode_dccl(payload: bytes | bytearray | str) -> dict[str, object] | None:
     return out
 
 
-def decode_telemetry(payload: bytes | bytearray | str | None, codec: str = DEFAULT_CODEC) -> dict[str, object] | None:
+def decode_telemetry(payload: bytes | bytearray | str | None) -> dict[str, object] | None:
     """Decode a DCCL telemetry payload to a dict.
 
     Returns ``None`` if decode fails. Returns ``{}`` for empty input.
     """
     if payload is None or payload == b'' or payload == '':
         return {}
-    normalize_codec(codec)
     return _decode_dccl(payload)

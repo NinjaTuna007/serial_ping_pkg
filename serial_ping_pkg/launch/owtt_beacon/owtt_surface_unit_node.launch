@@ -23,7 +23,6 @@
     <!-- Teensy receiver config -->
     <arg name="own_modem_id" default="067" description="This surface unit's own modem address (for $Y)"/>
     <arg name="mode" default="receiver" description="receiver | wire"/>
-    <arg name="command_terminator" default="&#13;&#10;" description="Terminator appended to Teensy commands"/>
 
     <!-- OWTT range conversion -->
     <arg name="owtt_delta_prefix" default="#I" description="Teensy OWTT delta line prefix"/>
@@ -38,7 +37,6 @@
     <arg name="unit_name" default="surface_unit" description="This surface unit's name in MQTT reports. Own GPS is smarc/latlon under robot_name."/>
     <arg name="commander" default="false" description="Exactly one unit true: only it transmits acoustic START/STOP"/>
     <arg name="beacon_name" default="lolo" description="Beacon being tracked"/>
-    <arg name="codec" default="dccl" description="Telemetry codec: dccl (BeaconTelemetry + CRC-8)"/>
     <arg name="beacon_modem_id" default="101" description="Beacon modem id. Required to transmit START_TELEMETRY/STOP_TELEMETRY. Empty = accept any telemetry frame."/>
 
     <!-- MQTT uplink -->
@@ -65,11 +63,9 @@
         <param name="owtt.default_sound_velocity" value="$(var default_sound_velocity)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>
-        <param name="teensy.command_terminator" type="str" value="$(var command_terminator)"/>
         <param name="surface_unit.name" type="str" value="$(var unit_name)"/>
         <param name="surface_unit.commander" value="$(var commander)"/>
         <param name="beacon.name" type="str" value="$(var beacon_name)"/>
-        <param name="beacon.codec" type="str" value="$(var codec)"/>
         <param name="beacon.modem_id" type="str" value="$(var beacon_modem_id)"/>
         <param name="mqtt.enabled" value="$(var mqtt_enabled)"/>
         <param name="mqtt.host" type="str" value="$(var mqtt_host)"/>

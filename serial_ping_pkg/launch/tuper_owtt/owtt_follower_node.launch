@@ -36,7 +36,6 @@
 
     <arg name="own_modem_id" default="101" description="This receiver's own modem address (for the $Y config command)"/>
     <arg name="mode" default="receiver" description="receiver | wire (wire = passive, Teensy transparent)"/>
-    <arg name="command_terminator" default="&#13;&#10;" description="Terminator appended to Teensy commands"/>
     <arg name="ignore_pps_after_s" default="0" description="Holdover experiment: seconds since Teensy boot after which it ignores PPS and free-runs on the OCXO (0 = never; normal sticks keep 0)"/>
 
     <node pkg="serial_ping_pkg"
@@ -58,7 +57,6 @@
         <param name="follower.leader_gps_msg_type" type="str" value="$(var leader_gps_msg_type)"/>
         <param name="teensy.own_modem_id" type="str" value="$(var own_modem_id)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>
-        <param name="teensy.command_terminator" type="str" value="$(var command_terminator)"/>
         <param name="teensy.ignore_pps_after_s" value="$(var ignore_pps_after_s)"/>
     </node>
 </launch>

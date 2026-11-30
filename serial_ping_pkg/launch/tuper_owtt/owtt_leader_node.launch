@@ -26,7 +26,6 @@
     <arg name="payload_ttl_epochs" default="1"
          description="Teensy $ZPAYLOADTTL: expire stored $G after N PPS epochs (0=never)"/>
     <arg name="mode" default="transmitter" description="transmitter | wire (wire = passive, Teensy transparent)"/>
-    <arg name="command_terminator" default="&#13;&#10;" description="Terminator appended to Teensy commands"/>
 
     <node pkg="serial_ping_pkg"
           exec="owtt_leader_node"
@@ -42,7 +41,6 @@
         <param name="leader.send_period_s" value="$(var send_period_s)"/>
         <param name="leader.max_position_age_s" value="$(var max_position_age_s)"/>
         <param name="teensy.mode" type="str" value="$(var mode)"/>
-        <param name="teensy.command_terminator" type="str" value="$(var command_terminator)"/>
     </node>
 
 </launch>

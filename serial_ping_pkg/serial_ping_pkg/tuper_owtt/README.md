@@ -89,7 +89,7 @@ address to set on this node.
 | Teensy → host | `#B<modem(3)><nn(2)><data>` | relayed broadcast (envelope + DCCL, or an ASCII control word) |
 | Teensy → host | `#I<delta_us>` | one-way travel-time delta, sent right after a timed modem line |
 
-Commands are terminated with `\r\n` by default (`teensy.command_terminator`).
+The driver appends `\r\n` to every text command (its own `command_terminator` setting).
 
 On a valid `$Y`, the Teensy negotiates the new modem address with the modem
 (`$A<own_id>` → `#A<own_id>`) and rejects host commands with `BUSY` until it is
@@ -170,7 +170,6 @@ a launch argument.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `teensy.own_modem_id` | `101` (follower) / `007` (leader) | this node's own modem address, set via `$Y<own_id><mode>` |
-| `teensy.command_terminator` | `\r\n` | terminator appended to Teensy commands |
 | `teensy.mode` | `receiver` / `transmitter` | per-node; set to `wire` for a passive transparent run |
 
 ### `owtt_leader_node`
@@ -280,8 +279,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
     listen_for_modem_id:=000 \
     broadcast_interval_s:=1 \
     send_period_s:=1.0 \
-    mode:=transmitter \
-    command_terminator:=$'\r\n'
+    mode:=transmitter
 ```
 
 > The serial device/baud are configured on the `succorfish_driver` (`teensy`
@@ -295,7 +293,6 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
 | `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
-| `command_terminator` | `\r\n` | appended to every Teensy command; rarely changed |
 
 ### Follower (receiver) — every argument, shown at its default
 
@@ -307,8 +304,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
     default_sound_velocity:=1500.0 \
     leader_gps_msg_type:=GeoPoint \
     own_modem_id:=101 \
-    mode:=receiver \
-    command_terminator:=$'\r\n'
+    mode:=receiver
 ```
 
 > The serial device/baud are configured on the `succorfish_driver` (`teensy`
@@ -323,7 +319,6 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 | `leader_gps_msg_type` | `GeoPoint` | `GeoPoint` or `NavSatFix` for published leader position |
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
 | `mode` | `receiver` | `receiver` or `wire` (passive passthrough) |
-| `command_terminator` | `\r\n` | appended to every Teensy command; rarely changed |
 
 ### Common recipes
 

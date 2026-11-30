@@ -38,7 +38,7 @@ beacon, publishing a `sensor_msgs/NavSatFix` for visualisation (e.g. Foxglove).
 ## Telemetry frame
 
 The application after the Teensy's timestamp envelope is DCCL
-`BeaconTelemetry` (id 124) plus a CRC-8-ATM trailer (`beacon.codec` is `dccl`).
+`BeaconTelemetry` (id 124) plus a CRC-8-ATM trailer.
 
 Schema: [`proto/dccl_acoustic.proto`](../../proto/dccl_acoustic.proto). Why
 `14.2334` as glyphs is not the same as DCCL bits, and how that differs from
@@ -333,12 +333,10 @@ overridable as a launch argument.
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
 | `beacon_name`                                    | `lolo`                                                 | beacon name in logs and the agent table (sources are under `robot_name`) |
 | `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`, `bt`              | subset of those five; position stays in every packet                 |
-| `codec`                                          | `dccl`                                                 | `dccl` (DCCL+CRC-8) or `ascii` (tagged `P…`); must match the surface unit |
 | `bt_json_field`                                  | `tip`                                                  | field pulled from the `waraps/sensor/bt` JSON                        |
 | `bt_name_only`                                   | `true`                                                 | keep only the action-client name, drop `(Status.RUNNING)`            |
 | `bt_basename`                                    | `true`                                                 | keep only the last path segment (`/lolo/move_to`→`move_to`)          |
 | `bt_strip_prefix`                                | `A_`                                                   | strip this leading prefix from the bt name (`A_Chilling`→`Chilling`) |
-| `position_precision`                             | `7`                                                    | lat/lon decimals in **ascii** payloads (`ascii_on_air.LATLON_DECIMALS`; DCCL uses proto 7 dp) |
 | `max_bt_len`                                     | `32`                                                   | bt text cap (DCCL proto `max_length` is 16)                          |
 | `max_onair_bytes`                                | `64`                                                   | modem packet cap; encoded payload auto-trimmed to fit                |
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
@@ -369,7 +367,6 @@ overridable as a launch argument.
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
-| `codec`                                          | `dccl`                                                 | `dccl` or `ascii`; **must match the beacon**                                  |
 | `beacon_modem_id`                                | `101`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
 | `mqtt_host` / `mqtt_port`                        | `20.240.40.232` / `1884`                               | broker                                                                        |
