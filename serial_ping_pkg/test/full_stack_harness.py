@@ -12,9 +12,10 @@ everyone else talks to it over ROS. So a faithful integration test wires up the
   background reader records every command the driver writes (so a test can make
   TX assertions) and, given a ``responder``, writes protocol replies back. Tests
   can also ``inject`` unsolicited lines (a broadcast, an ``#I`` delta, ...).
-* ``teensy_responder`` is a tiny pure function mapping an inbound command line
-  to the reply line(s) the Teensy OWTT front-end would emit (``$Y...`` ->
-  ``#A...`` then ``#Y,OK,...``).
+* ``teensy_responder`` is the driver's own pretend Teensy
+  (``succorfish_driver.backends.teensy_replies``): it maps an inbound command
+  line to the reply line(s) the OWTT front-end would emit (``$Y...`` -> ``#A...``
+  then ``#Y,OK,...``, or ``#E,Y,<reason>,...`` for a config the board refuses).
 * ``RosProbe`` joins the same ROS graph from the test process so a test can
   subscribe to a node's outputs and publish its inputs.
 
@@ -36,6 +37,11 @@ try:
 except Exception:  # pragma: no cover - ament missing
     get_package_prefix = None
 
+try:
+    from succorfish_driver.backends import teensy_replies
+except ImportError:  # pragma: no cover - driver not built; its tests skip on DRIVER_AVAILABLE
+    teensy_replies = None
+
 
 # --------------------------------------------------------------------------- #
 # Executable discovery                                                        #
@@ -56,7 +62,7 @@ DRIVER_EXE = exe('succorfish_driver_node', package='succorfish_driver')
 SOCAT = shutil.which('socat')
 # The fake serial port is a socat-linked pty pair (see ``FakeSerialPort``), so
 # the full-stack tests need both the built driver *and* socat on PATH.
-DRIVER_AVAILABLE = DRIVER_EXE is not None and SOCAT is not None
+DRIVER_AVAILABLE = DRIVER_EXE is not None and SOCAT is not None and teensy_replies is not None
 
 
 def _baud_for(profile):
@@ -103,24 +109,8 @@ def inject_until(fake, frames_for, predicate, timeout=10.0, period=0.5):
 # Protocol responders (the fake device's "brain")                            #
 # --------------------------------------------------------------------------- #
 
-def teensy_responder(line):
-    """Emulate a Teensy: ACK ``$Y<id><mode>`` with modem ``#A`` then ``#Y,OK``.
-
-    Real firmware only applies the mode after the modem address ACK, then emits
-    ``#Y,OK,<id>,…``. OWTT nodes gate on that ``#Y,OK`` line (not ``#A`` alone).
-    """
-    line = line.strip()
-    if line.startswith('$Y') and len(line) >= 6:
-        own_id = line[2:5]
-        mode = line[5]
-        if mode in ('T', 't') and len(line) >= 12:
-            listen = line[6:9]
-            # e.g. $Y042T0004s -> period digit(s) before trailing 's'
-            period = line[9:-1] if line.endswith('s') else '1'
-            return [f'#A{own_id}', f'#Y,OK,{own_id},T,{listen},{period}']
-        mode_char = mode.upper() if mode else '?'
-        return [f'#A{own_id}', f'#Y,OK,{own_id},{mode_char}']
-    return None
+# One pretend Teensy for the driver's test backend and these tests, so the two cannot drift.
+teensy_responder = teensy_replies
 
 
 # --------------------------------------------------------------------------- #

@@ -174,26 +174,31 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1
 ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
 ```
 
-### No hardware? Run against a fake or simulated modem
+### No hardware? Run against a fake modem or the sim
 
 The driver's `backend` decides where the bytes come from, so the nodes run
-unchanged with no modem attached. The beacon and surface unit launches can also
-bring up the driver (`start_driver:=true`, in the node's `robot_name` namespace)
-and forward the backend choice:
+unchanged with no modem attached. The beacon, surface unit and follower launches
+can also bring up the driver (`start_driver:=true`, in the node's `robot_name`
+namespace) and forward the backend choice:
 
 ```bash
 # In-memory pretend modem (no hardware, deterministic replies)
 ros2 launch serial_ping_pkg owtt_beacon_node.launch start_driver:=true driver_backend:=test
+```
 
-# Bridge the smarcUnity acoustic transceiver (one-way-travel-time ranging in sim)
+In the SMaRC Unity sim no driver runs: each vehicle's acoustic transceiver serves
+the same `succorfish/*` topics and `send_command` service under the vehicle's name
+(a Teensy front-end on vehicles that carry one, a plain NM3 otherwise). Launch the
+nodes with `start_driver:=false`, the vehicle's name and the sim clock:
+
+```bash
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
-    robot_name:=sam start_driver:=true driver_backend:=unity \
-    own_modem_id:=101 unity_own_modem_id:=101 autostart:=true \
-    telemetry_fields:="['depth']"
+    robot_name:=lolo_auv_v1 start_driver:=false use_sim_time:=true \
+    own_modem_id:=007 autostart:=true
 ```
 
 See the [driver README](../succorfish_driver/README.md#backends-where-the-bytes-come-from)
-for the full `test`/`unity` configuration and limitations.
+for the `test` backend's replies and knobs.
 
 ---
 

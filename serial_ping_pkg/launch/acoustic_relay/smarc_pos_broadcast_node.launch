@@ -9,14 +9,11 @@
     <arg name="start_driver" default="false" description="Also launch succorfish_driver in the same namespace"/>
     <arg name="driver_profile" default="succorfish" description="Driver profile: succorfish (9600/ttyUSB) or teensy (115200/ttyACM)"/>
     <arg name="driver_namespace" default="$(var robot_name)" description="Namespace for the driver (defaults to robot_name, matching the node)"/>
-    <group if="$(var start_driver)">
-        <!-- succorfish_driver.launch has no use_sim_time arg; set it here so the driver stamps on the nodes' clock. -->
-        <set_parameter name="use_sim_time" value="$(var use_sim_time)"/>
-        <include file="$(find-pkg-share succorfish_driver)/launch/succorfish_driver.launch">
-            <arg name="profile" value="$(var driver_profile)"/>
-            <arg name="namespace" value="$(var driver_namespace)"/>
-        </include>
-    </group>
+    <include file="$(find-pkg-share succorfish_driver)/launch/succorfish_driver.launch" if="$(var start_driver)">
+        <arg name="profile" value="$(var driver_profile)"/>
+        <arg name="namespace" value="$(var driver_namespace)"/>
+        <arg name="use_sim_time" value="$(var use_sim_time)"/>
+    </include>
 
     <node pkg="serial_ping_pkg"
           exec="smarc_pos_broadcast_node"

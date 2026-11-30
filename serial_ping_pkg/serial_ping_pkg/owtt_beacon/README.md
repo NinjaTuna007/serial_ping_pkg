@@ -285,40 +285,39 @@ ros2 service call /control_center/owtt_beacon/lolo/start  std_srvs/srv/Trigger
 ros2 service call /control_center/owtt_beacon/lolo/stop   std_srvs/srv/Trigger
 ```
 
-### In simulation (smarcUnity)
+### In simulation (SMaRC Unity)
 
-Run the same nodes with the driver's `unity` backend instead of a serial port.
-The bridge translates the modem's transmit/receive against Unity's acoustic
-`Transceiver` (`StringStamped` + time-of-flight), so the OWTT range falls out of
-the sim geometry. Put each node + its driver in the vehicle's namespace
-(`robot_name:=`); Unity publishes the acoustic topics under the same namespace.
+Run the same nodes with no driver. In the Unity sim each vehicle's acoustic
+transceiver serves the `succorfish/*` topics and the `send_command` service under
+the vehicle's name, as a Teensy front-end over an NM3 on vehicles that carry one
+(LoLo, FloatsamUSV) and a plain NM3 otherwise. The OWTT range falls out of the
+sim geometry. Launch each node with `start_driver:=false`, `robot_name:=` the
+vehicle's name, and `use_sim_time:=true`.
 
 ```bash
-# Beacon on 'sam' — transmit depth (svs/latlon are silent while submerged)
+# Beacon on LoLo
 ros2 launch serial_ping_pkg acoustic_cmd.launch \
-    robot_name:=sam own_modem_id:=101 handle_telemetry:=true
+    robot_name:=lolo_auv_v1 own_modem_id:=007 handle_telemetry:=true use_sim_time:=true
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
-    robot_name:=sam start_driver:=true driver_backend:=unity \
-    own_modem_id:=101 unity_own_modem_id:=101 autostart:=true \
-    telemetry_fields:="['depth']"
+    robot_name:=lolo_auv_v1 start_driver:=false use_sim_time:=true \
+    own_modem_id:=007 beacon_name:=lolo autostart:=true
 
-# Surface unit on 'lolo' tracking sam — sim ToF is geometric, so offset 0 and
-# no auto-calibrate; MQTT on so the inference node can read the reports.
+# Surface unit on a FloatsamUSV tracking LoLo. Sim travel time is exact, so
+# offset 0 and no auto-calibrate; MQTT on so the inference node can read the reports.
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
-    robot_name:=lolo start_driver:=true driver_backend:=unity \
-    own_modem_id:=067 unity_own_modem_id:=067 \
-    beacon_name:=sam beacon_modem_id:=101 \
-    owtt_offset_us:=0.0 auto_calibrate:=false unit_name:=lolo
+    robot_name:=floatsam_1 start_driver:=false use_sim_time:=true \
+    own_modem_id:=002 beacon_name:=lolo beacon_modem_id:=007 \
+    owtt_offset_us:=0.0 auto_calibrate:=false unit_name:=floatsam_1
 ```
 
 Notes:
 - The beacon only transmits when it has telemetry, so enable a field the sim
   actually publishes under `robot_name` (e.g. `smarc/depth`).
+- A modem only works under water. LoLo's sits on top of its hull, so it hears
+  nothing while LoLo floats at the surface.
 - The inference node ingests range reports over MQTT only, so a single receiver
   needs a seed (`inference.initial_lat/lon`, a seeded beacon GPS, or a second
   receiver for a multilateration fix) before it can start its range-only filter.
-- A ready-made tmux bring-up (bridge + beacon + surface unit + topic echoes +
-  foxglove + inference) lives at `smarc2/simulation/local/owtt_sim_bringup.sh`.
 
 All config defaults live in `config/owtt_beacon/owtt_beacon_config.yaml`; every value is
 overridable as a launch argument.
