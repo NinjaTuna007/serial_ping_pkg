@@ -215,8 +215,11 @@ Acoustic commands for the broker are action servers (`acoustic_abort`,
 `acoustic_enough` drops the vehicle's whole WARA-PS queue.
 `acoustic_enough_task` enoughs only the task that vehicle is running.
 The goal JSON is
-`{"target": "lolo"}`. `stick_bringup.sh` starts those, plus `wasp_bt`, by
-default. `ENABLE_WARAPS_COMMANDS=false` keeps the level-1 sensor agent.
+`{"target": "lolo"}`. The stick's `waraps_officer` (smarc2) lists each server
+as a task from its heartbeat and starts one only while `acoustic_action_node`
+reports vehicle health READY, which it does while `acoustic_cmd_node`'s service
+is up. `stick_bringup.sh` starts the action servers by default;
+`ENABLE_WARAPS_COMMANDS=false` keeps the level-1 sensor agent.
 
 The subscribe `+` wildcard means the inference node automatically picks up
 **every** surface unit that publishes — add more units (each with a distinct

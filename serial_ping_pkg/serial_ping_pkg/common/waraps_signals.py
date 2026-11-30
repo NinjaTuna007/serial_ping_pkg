@@ -12,9 +12,9 @@ def enough_tst_body(unit_name: str) -> dict[str, str]:
     """JSON object the MQTT bridge would deliver for a tst ``$enough``.
 
     Same shape as the QGIS ``signal-unit`` on ``tst/command``. No tst uuid:
-    wasp enoughs every task this vehicle is running and leaves the emergency
-    flag down. Raises ``ValueError`` for an empty unit: a signal to no unit
-    reaches nobody.
+    waraps_officer asks every task this vehicle is running to stop, as enough,
+    and does not publish ``smarc/abort``. Raises ``ValueError`` for an empty
+    unit: a signal to no unit reaches nobody.
     """
     name = str(unit_name).strip().strip('/')
     if not name:

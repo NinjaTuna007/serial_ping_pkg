@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <launch>
     <!-- WARA-PS acoustic tasks for one stick. Run beside acoustic_cmd, in the
-         same robot namespace. wasp_bt on that stick is what turns these
-         action servers into tasks-available. -->
+         same robot namespace. waraps_officer on that stick lists these
+         action servers as tasks-available from their heartbeats. -->
     <arg name="robot_name" default="stick_1"/>
     <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
     <arg name="beacon_name" default="lolo"/>
