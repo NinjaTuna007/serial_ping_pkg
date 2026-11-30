@@ -78,7 +78,10 @@ class SmarcPosReceiverNode(Node):
         msg = GeoPoint()
         msg.latitude = lat
         msg.longitude = lon
-        msg.altitude = 0.0
+        # GeoPoint altitude is up from the surface, depth is down. No depth in the
+        # frame: depth unknown, publish 0 not NaN, because the WARA-PS bridge
+        # turns smarc/latlon into JSON.
+        msg.altitude = 0.0 if depth is None else -float(depth)
         self.latlon_pub.publish(msg)
         self.get_logger().info(
             f"Modem {modem_id}: lat={msg.latitude}, lon={msg.longitude}"

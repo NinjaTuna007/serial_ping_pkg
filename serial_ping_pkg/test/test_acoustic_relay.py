@@ -192,5 +192,6 @@ def test_smarc_pos_receiver_node_publishes_position():
     assert all(msg.latitude == pytest.approx(59.1) for msg in got)
     assert got[0].latitude == pytest.approx(59.1)
     assert got[0].longitude == pytest.approx(18.8)
+    assert got[0].altitude == pytest.approx(-12.3)
     assert depths[0].data == pytest.approx(12.3)
     assert headings[0].data == pytest.approx(270.0)
