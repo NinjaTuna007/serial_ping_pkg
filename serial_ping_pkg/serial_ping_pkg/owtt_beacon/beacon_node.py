@@ -80,9 +80,6 @@ class BeaconNode(WireSafeSerialNode):
         # How often the host pushes a fresh $K: the Teensy drops a stored packet
         # after one PPS epoch, so this stays well under a second.
         self.send_period_s = self.declare_parameter('beacon.send_period_s', 0.2).get_parameter_value().double_value
-        # Modem ids allowed to command START/STOP. Empty list = accept anyone.
-        commander_ids_raw = self.declare_parameter('beacon.commander_modem_ids', [], id_desc).value or []
-        self.commander_modem_ids = {ti.normalize_modem_id(c) for c in commander_ids_raw}
         self.name = self.declare_parameter('beacon.name', DEFAULT_BEACON_NAME).get_parameter_value().string_value
         # Max on-air bytes for the modem packet (Succorfish NM3 caps at 64). The
         # encoded application is trimmed to this; the Teensy adds the envelope.
@@ -127,15 +124,13 @@ class BeaconNode(WireSafeSerialNode):
         self._setup_subscriptions()
 
         self.send_timer = self.create_timer(self.send_period_s, self.push_telemetry)
-        cmd_src = (', '.join(sorted(self.commander_modem_ids))
-                   if self.commander_modem_ids else 'anyone')
         self.get_logger().info(
             f"OWTT beacon '{self.name}' initialised (transmitter mode); fields="
             f"{self.telemetry_fields}, every {self.send_period_s}s. "
             f"Telemetry is {'ON (autostart)' if self.broadcasting else 'OFF'}; "
             f"waiting for START_TELEMETRY/STOP_TELEMETRY on "
             f"{PackageTopics.ACOUSTIC_TELEMETRY_TOPIC} "
-            f"(air address {self.own_modem_id}, from {cmd_src}).")
+            f"(air address {self.own_modem_id}; acoustic_cmd_node's telemetry_senders chooses who may send them).")
 
     # ------------------------------------------------------------------ setup
 

@@ -128,7 +128,8 @@ A command whose `dest` is some other modem is ignored, so one start does not
 turn on every beacon in range. The ack is **idempotent**: the beacon replies
 `OK` to every valid command, even when its state doesn't change. The surface
 units / inference service re-send until they hear an `OK`. By default any
-sender is accepted; restrict with `commander_modem_ids:="['067','069']"`.
+sender is accepted; restrict with `acoustic_cmd.launch`'s
+`telemetry_senders:="067,069"`.
 The ack goes out immediately (not on the PPS schedule). After a stop, the
 Teensy's stored telemetry ages out within a few epochs, so a few residual
 broadcasts may still go out before it falls silent.
@@ -249,8 +250,8 @@ Acoustic send and receive is `acoustic_cmd.launch`, one process next to the
 driver. The beacon, surface, and ranging launches do not start it. The beacon's
 copy sets `handle_telemetry:=true` so `START_TELEMETRY` and `STOP_TELEMETRY`
 are published on `acoustic_telemetry`. A stick or LoLo copy leaves that flag
-false. `telemetry_senders` is the beacon's `commander_modem_ids` list; empty
-means anyone.
+false. `telemetry_senders` lists the modems allowed to start or stop the
+beacon; empty means anyone.
 
 ```bash
 # Beacon (on the beacon vehicle, e.g. lolo). Position, depth, sound velocity
@@ -261,8 +262,7 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
     beacon_name:=lolo own_modem_id:=007 \
     telemetry_fields:="['position','depth','svs','speed']" \
     position_seed_count:=0 \
-    send_period_s:=0.2 broadcast_interval_s:=5 \
-    commander_modem_ids:="[]"
+    send_period_s:=0.2 broadcast_interval_s:=5
 
 
 # Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
@@ -337,7 +337,6 @@ with `--ros-args -p`.
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |
 | `autostart`                                      | `false`                                                | begin broadcasting without waiting for `START`                       |
-| `commander_modem_ids`                            | `[]`                                                   | modem ids allowed to command; `**[]` = anyone**                      |
 
 
 `beacon.max_onair_bytes` (`64`, the modem packet cap the encoded payload is
