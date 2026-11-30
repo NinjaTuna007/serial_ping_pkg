@@ -49,6 +49,7 @@ from smarc_georef_cpp import GeorefUtils
 from rclpy.publisher import Publisher
 from std_msgs.msg import Float32, Float64
 
+from smarc_msgs.msg import Topics
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import altitude_from_depth
@@ -166,6 +167,13 @@ class OwttFollowerNode(WireSafeSerialNode):
         # node's namespace.
         self._leader_pubs: dict[str, _LeaderPublishers] = {}
 
+        # A submerged follower (LoLo) ranges through the water to the leader:
+        # auto-cal needs its depth. None until the depth topic publishes (a stick
+        # never does, and is at the surface).
+        self._own_depth_m: float | None = None
+        depth_sub = self.create_subscription(
+            Float32, Topics.DEPTH_TOPIC, self.depth_callback, 10)
+        self.get_logger().info(f"Own depth for auto-cal from {depth_sub.topic_name} when it publishes")
         sound_velocity_sub = self.create_subscription(
             Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
         self.get_logger().info(
@@ -264,7 +272,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         # Absolute #I TOF -> range, paired with the most recent broadcast.
         delta_us = ti.parse_owtt_delta(line, self.delta_prefix)
         if delta_us is not None:
-            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon)
+            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon, self._own_depth_m)
             if ranged is not None:
                 modem_id, range_m = ranged
                 self._publishers_for(modem_id).range.publish(Float32(data=range_m))
@@ -294,6 +302,9 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     def sound_velocity_callback(self, msg: Float64) -> None:
         self.follower.sound_velocity = float(msg.data)
+
+    def depth_callback(self, msg: Float32) -> None:
+        self._own_depth_m = float(msg.data)
 
 
 def main(args: list[str] | None = None) -> None:

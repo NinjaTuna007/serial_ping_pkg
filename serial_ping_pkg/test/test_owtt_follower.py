@@ -38,12 +38,12 @@ def test_broadcast_publishes_the_leader_and_pairs_the_next_delta() -> None:
     modem, position = follower.on_broadcast(_frame('007', THERE))
     assert modem == '007' and (position.lat, position.lon) == pytest.approx(THERE, abs=1e-7)
     assert position.depth is None
-    assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE) == ('007', pytest.approx(C_MPS))
+    assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE, own_depth_m=None) == ('007', pytest.approx(C_MPS))
 
 
 def test_delta_before_any_broadcast_has_no_range_and_says_so() -> None:
     log = RecordingLogger()
-    assert _follower(log).on_delta(DELTA_US, lambda: HERE) is None
+    assert _follower(log).on_delta(DELTA_US, lambda: HERE, own_depth_m=None) is None
     assert log.said('warning', 'no preceding broadcast')
 
 
@@ -53,7 +53,7 @@ def test_a_broadcast_without_a_pose_still_pairs_the_delta() -> None:
     follower = _follower(log, auto_calibrate=False)
     assert follower.on_broadcast(b'#B00714T04|003A|P|1,2') is None
     assert log.said('warning', 'No Pose in broadcast from 007')
-    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE)[0] == '007'
+    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE, own_depth_m=None)[0] == '007'
 
 
 def test_frozen_leader_holds_back_position_and_range_until_it_moves() -> None:
@@ -62,14 +62,14 @@ def test_frozen_leader_holds_back_position_and_range_until_it_moves() -> None:
     follower = _follower(log, auto_calibrate=False)
     for k in range(2):
         assert follower.on_broadcast(_frame('007', THERE)) is not None
-        assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE) is not None
+        assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE, own_depth_m=None) is not None
     assert follower.on_broadcast(_frame('007', THERE)) is None
     assert log.said('warning', 'GPS position frozen')
-    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE) is None
+    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE, own_depth_m=None) is None
     moved = offset_latlon(*THERE, 1.0, 0.0)
     assert follower.on_broadcast(_frame('007', moved)) is not None
     assert log.said('info', 'position updating again')
-    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE) is not None
+    assert follower.on_delta(CONFIGURED_US + 1e5, lambda: HERE, own_depth_m=None) is not None
 
 
 def test_unphysical_range_is_dropped_with_a_reason() -> None:
@@ -77,8 +77,8 @@ def test_unphysical_range_is_dropped_with_a_reason() -> None:
     log = RecordingLogger()
     follower = _follower(log, auto_calibrate=False, max_range_m=1000.0)
     follower.on_broadcast(_frame('007', THERE))
-    assert follower.on_delta(CONFIGURED_US - 10.0, lambda: HERE) is None
-    assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE) is None
+    assert follower.on_delta(CONFIGURED_US - 10.0, lambda: HERE, own_depth_m=None) is None
+    assert follower.on_delta(CONFIGURED_US + 1e6, lambda: HERE, own_depth_m=None) is None
     assert log.said('warning', 'dropping unphysical range')
 
 
@@ -95,7 +95,7 @@ def test_auto_cal_locks_and_then_stops_asking_tf() -> None:
     ranges = []
     for k in range(4):
         follower.on_broadcast(_frame('007', offset_latlon(*THERE, 0.0, 0.01 * k)))
-        ranges.append(follower.on_delta(DELTA_US, own_modem)[1])
+        ranges.append(follower.on_delta(DELTA_US, own_modem, own_depth_m=None)[1])
     assert len(asked) == 2
     assert log.said('info', 'Locked.')
     assert ranges[-1] == pytest.approx(500.0, abs=0.05)
@@ -107,7 +107,17 @@ def test_auto_cal_uses_the_slant_range_through_the_leader_depth() -> None:
     flat = offset_latlon(*HERE, 0.0, 400.0)
     for k in range(3):
         follower.on_broadcast(_frame('007', offset_latlon(*flat, 0.0, 0.01 * k), depth=300.0))
-        _, range_m = follower.on_delta(DELTA_US, lambda: HERE)
+        _, range_m = follower.on_delta(DELTA_US, lambda: HERE, own_depth_m=None)
+    assert range_m == pytest.approx(500.0, abs=0.05)
+
+
+def test_auto_cal_uses_the_slant_range_from_a_submerged_follower() -> None:
+    """A follower at 300 m depth and a surface leader 400 m away horizontally are 500 m apart."""
+    follower = _follower(RecordingLogger())
+    flat = offset_latlon(*HERE, 0.0, 400.0)
+    for k in range(3):
+        follower.on_broadcast(_frame('007', offset_latlon(*flat, 0.0, 0.01 * k)))
+        _, range_m = follower.on_delta(DELTA_US, lambda: HERE, own_depth_m=300.0)
     assert range_m == pytest.approx(500.0, abs=0.05)
 
 
@@ -115,7 +125,7 @@ def test_without_own_modem_position_the_configured_offset_is_used() -> None:
     """tf has nothing yet: no sample, the configured offset."""
     follower = _follower(RecordingLogger())
     follower.on_broadcast(_frame('007', THERE))
-    _, range_m = follower.on_delta(CONFIGURED_US + 1e5, lambda: None)
+    _, range_m = follower.on_delta(CONFIGURED_US + 1e5, lambda: None, own_depth_m=None)
     assert range_m == pytest.approx(150.0)
 
 

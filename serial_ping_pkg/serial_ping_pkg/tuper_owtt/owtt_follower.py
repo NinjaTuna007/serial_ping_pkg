@@ -136,11 +136,14 @@ class OwttFollower:
         self,
         delta_us: float,
         own_modem: Callable[[], tuple[float, float] | None],
+        own_depth_m: float | None,
     ) -> tuple[str, float] | None:
         """A ``#I`` delta: (modem_id, range_m) for the latest broadcast's leader, or None (logged).
 
         ``own_modem`` gives this vehicle's modem (lat, lon) from tf, or None;
         it is only called when the delta can be an auto-cal sample.
+        ``own_depth_m`` is this vehicle's depth (+down), None for one with no
+        depth sensor, which is at the surface.
         """
         if self._pending_modem_id is None:
             self.logger.warning("Got OWTT delta with no preceding broadcast, ignoring.")
@@ -150,7 +153,8 @@ class OwttFollower:
         if track.stale:
             self.logger.debug(f"[{modem_id}] range suppressed: leader position is frozen/stale.")
             return None
-        offset_us, offset_src = self._resolve_offset(self._pending_modem_id, delta_us, track, own_modem)
+        offset_us, offset_src = self._resolve_offset(
+            self._pending_modem_id, delta_us, track, own_modem, own_depth_m)
         rng = ti.delta_to_range_m(delta_us, offset_us, self.sound_velocity)
         if not (0.0 < rng <= self.max_range_m):
             self.logger.warning(
@@ -172,12 +176,14 @@ class OwttFollower:
         delta_us: float,
         leader: _LeaderTrack,
         own_modem: Callable[[], tuple[float, float] | None],
+        own_depth_m: float | None,
     ) -> tuple[float, OffsetSource]:
         """Feed this delta to the calibrator if both modem positions are known, then return its offset.
 
-        The true range is the slant from our modem, at the surface, to the
-        leader's modem at the depth it sent (0 if it sent none). A submerged
-        leader such as LoLo would otherwise lock an offset short by its depth.
+        The true range is the slant between the two modems: the horizontal
+        distance and the difference of their depths. Either end may be
+        submerged (a LoLo leading or following); a depth that is None is 0,
+        a vehicle at the surface.
         """
         leader_pos = leader.last_pos
         c = self.sound_velocity
@@ -187,10 +193,11 @@ class OwttFollower:
                         and source is not OffsetSource.AUTO_LOCKED)
         own = own_modem() if wants_sample else None
         if own is not None:
+            depth_difference_m = (leader.last_depth_m or 0.0) - (own_depth_m or 0.0)
+            slant = math.hypot(geodesic_m(*own, *leader_pos), depth_difference_m)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'leader {ti.normalize_modem_id(modem_id)}',
-                self.own_modem_id, modem_id, delta_us,
-                math.hypot(geodesic_m(*own, *leader_pos), leader.last_depth_m or 0.0), c)
+                self.own_modem_id, modem_id, delta_us, slant, c)
         return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------ holdover experiment

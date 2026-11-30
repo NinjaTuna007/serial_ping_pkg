@@ -145,6 +145,7 @@ modem link, the leader warns (throttled) and pushes nothing.
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
 | Subscribe | `smarc/sound_velocity` (`SOUND_VELOCITY_TOPIC`) | `std_msgs/Float64` | live sound speed in m/s; `owtt.default_sound_velocity` until one arrives |
+| Subscribe | `smarc/depth` (`DEPTH_TOPIC`) | `std_msgs/Float32` | own depth (+down) for auto-calibration's slant range; 0 (at the surface) until one arrives |
 | tf | `<robot_name>/modem_link` in `utm_<zone>_<band>` | | own modem position for auto-calibration (when `owtt.auto_calibrate`); samples are skipped until it is available |
 | Publish | `owtt/m<modem_id>/latlon` (`OWTT_LEADER_LATLON_TOPIC`) | `GeoPoint` | reconstructed leader position |
 | Publish | `owtt/m<modem_id>/range` (`OWTT_LEADER_RANGE_TOPIC`) | `std_msgs/Float32` | OWTT-derived range in metres |
