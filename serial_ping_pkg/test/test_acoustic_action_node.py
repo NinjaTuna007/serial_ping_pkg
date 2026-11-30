@@ -9,6 +9,10 @@ from serial_ping_pkg.owtt_beacon.agent_map import Agent
 from full_stack_harness import DRIVER_AVAILABLE, Stack, exe, wait_until
 from recording_logger import RecordingLogger
 
+# Waits the test picks, different from the node's defaults so the args are what count.
+SERVICE_WAIT_S = 3.0
+ANSWER_WAIT_S = 7.0
+
 
 class _Clock:
     """A node clock the test moves by hand."""
@@ -82,7 +86,8 @@ def monotonic(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 def _verb(client: _Client) -> tuple[aan.AcousticVerb, _Server, _Node]:
     node = _Node()
-    verb = aan.AcousticVerb(node, CommandCode.ABORT, {'sam': Agent('sam', '005')}, client, _Server)
+    verb = aan.AcousticVerb(node, CommandCode.ABORT, {'sam': Agent('sam', '005')}, client, _Server,
+                            service_wait_s=SERVICE_WAIT_S, answer_wait_s=ANSWER_WAIT_S)
     server = verb._server
     assert server.on_goal({'target': 'sam'})
     server.prepare()
@@ -113,10 +118,10 @@ def test_a_cancel_before_sending_stops_the_send(monotonic: list[float]) -> None:
 
 
 def test_gives_up_when_the_service_never_comes_up(monotonic: list[float]) -> None:
-    """Before: waited forever. Now: fails after _SERVICE_WAIT_S of laptop time, nothing sent."""
+    """Before: waited forever. Now: fails after service_wait_s of laptop time, nothing sent."""
     client = _Client(ready=False)
     _verb_, server, node = _verb(client)
-    monotonic[0] += aan._SERVICE_WAIT_S - 1.0
+    monotonic[0] += SERVICE_WAIT_S - 1.0
     assert server.loop() is None
     monotonic[0] += 2.0
     assert server.loop() is False
@@ -125,11 +130,11 @@ def test_gives_up_when_the_service_never_comes_up(monotonic: list[float]) -> Non
 
 
 def test_gives_up_when_the_service_never_answers(monotonic: list[float]) -> None:
-    """Before: waited forever. Now: fails after _ANSWER_WAIT_S of node-clock time, and says the outcome is unknown."""
+    """Before: waited forever. Now: fails after answer_wait_s of node-clock time, and says the outcome is unknown."""
     client = _Client()
     _verb_, server, node = _verb(client)
     assert server.loop() is None
-    node.clock.seconds += aan._ANSWER_WAIT_S - 1.0
+    node.clock.seconds += ANSWER_WAIT_S - 1.0
     assert server.loop() is None
     node.clock.seconds += 2.0
     assert server.loop() is False

@@ -38,22 +38,36 @@ _ACTION_LOOP_HZ = 2.0
 # waraps_officer runs a task only while vehicle health reads READY; this
 # process says once a second whether the service that does the work is up.
 _HEALTH_PERIOD_S = 1.0
-# How long a goal waits for acoustic_cmd_node's service to appear (laptop
-# time: it waits for a process on the graph, not for the world).
+# Default of action.service_wait_s: how long a goal waits for acoustic_cmd_node's
+# service to appear (laptop time: it waits for a process on the graph, not for the world).
 _SERVICE_WAIT_S = 10.0
-# How long a sent command waits for the service's answer (node clock: the
-# service times its acks on it). acoustic_cmd_node's own retries end well
-# inside this (3 attempts of 3 s, or 3 panic shouts 2 s apart, by default), so
-# only a hung or dead service reaches it.
+# Default of action.answer_wait_s: how long a sent command waits for the
+# service's answer (node clock: the service times its acks on it).
+# acoustic_cmd_node's own retries end well inside this (3 attempts of 3 s, or
+# 3 panic shouts 2 s apart, by default), so only a hung or dead service reaches it.
 _ANSWER_WAIT_S = 60.0
 
 
 class AcousticVerb:
     """One action server, ``acoustic_<word>``, that sends one CommandCode through the service."""
 
-    def __init__(self, node: Node, command: CommandCode, agents_by_name: dict[str, Agent], client: Client,
-                 server_cls: type) -> None:
-        """Serve ``acoustic_<word>`` on ``node`` with ``server_cls`` (smarc's GentlerActionServer)."""
+    def __init__(
+        self,
+        node: Node,
+        command: CommandCode,
+        agents_by_name: dict[str, Agent],
+        client: Client,
+        server_cls: type,
+        service_wait_s: float,
+        answer_wait_s: float,
+    ) -> None:
+        """Serve ``acoustic_<word>`` on ``node`` with ``server_cls`` (smarc's GentlerActionServer).
+
+        A goal fails when the service is not up within ``service_wait_s``
+        (laptop time) or has not answered ``answer_wait_s`` (node clock) after sending.
+        """
+        self._service_wait_s = service_wait_s
+        self._answer_wait_s = answer_wait_s
         self._node = node
         self._command = command
         # The lowercase name is both the action's suffix and the service word.
@@ -110,8 +124,8 @@ class AcousticVerb:
     def _loop(self) -> bool | None:
         """Send once, then None until the service answers; its success ends the action.
 
-        False when the service does not appear within ``_SERVICE_WAIT_S`` or
-        does not answer within ``_ANSWER_WAIT_S``.
+        False when the service does not appear within ``service_wait_s`` or
+        does not answer within ``answer_wait_s``.
         """
         with self._lock:
             if self._cancelled:
@@ -119,9 +133,9 @@ class AcousticVerb:
                 return None
             if not self._sent:
                 if not self._client.service_is_ready():
-                    if time.monotonic() - self._waiting_since > _SERVICE_WAIT_S:
+                    if time.monotonic() - self._waiting_since > self._service_wait_s:
                         self._node.get_logger().error(
-                            f'{self._word}: acoustic_command service not up after {_SERVICE_WAIT_S:.0f} s; not sent.')
+                            f'{self._word}: acoustic_command service not up after {self._service_wait_s:.0f} s; not sent.')
                         return False
                     return None
                 request = AcousticCommand.Request()
@@ -132,9 +146,9 @@ class AcousticVerb:
                 self._sent_at = node_seconds(self._node)
                 return None
         if self._future is None or not self._future.done():
-            if node_seconds(self._node) - self._sent_at > _ANSWER_WAIT_S:
+            if node_seconds(self._node) - self._sent_at > self._answer_wait_s:
                 self._node.get_logger().error(
-                    f'{self._word}: no answer from acoustic_command after {_ANSWER_WAIT_S:.0f} s; '
+                    f'{self._word}: no answer from acoustic_command after {self._answer_wait_s:.0f} s; '
                     'whether it went out is unknown.')
                 return False
             return None
@@ -175,6 +189,8 @@ def main(args: list[str] | None = None) -> None:
 
     beacon_name = node.get_parameter('beacon.name').get_parameter_value().string_value
     beacon_modem = node.get_parameter('beacon.modem_id').value
+    service_wait_s = node.declare_parameter('action.service_wait_s', _SERVICE_WAIT_S).get_parameter_value().double_value
+    answer_wait_s = node.declare_parameter('action.answer_wait_s', _ANSWER_WAIT_S).get_parameter_value().double_value
     agents_by_name, _by_modem = build_agent_tables(config, beacon_name, beacon_modem)
 
     group = ReentrantCallbackGroup()
@@ -191,7 +207,15 @@ def main(args: list[str] | None = None) -> None:
     node.create_timer(_HEALTH_PERIOD_S, _pulse_health)
     _pulse_health()
     verbs = [
-        AcousticVerb(node, command, agents_by_name, client, GentlerActionServer)
+        AcousticVerb(
+            node,
+            command,
+            agents_by_name,
+            client,
+            GentlerActionServer,
+            service_wait_s=service_wait_s,
+            answer_wait_s=answer_wait_s,
+        )
         for command in REQUEST_CODES
     ]
     del verbs
