@@ -12,8 +12,11 @@ Two layers:
   built/sourced.
 """
 
+from __future__ import annotations
+
 import signal
 import time
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -23,12 +26,16 @@ from serial_ping_pkg.tuper_owtt.teensy_envelope import unwrap_timestamp_envelope
 
 from full_stack_harness import (
     DRIVER_AVAILABLE,
+    RosProbe,
     Stack,
     exe,
     inject_until,
     teensy_replies,
     wait_until,
 )
+
+if TYPE_CHECKING:
+    from tf2_ros import StaticTransformBroadcaster
 
 
 # The follower mutes a leader whose position repeats, so each retry moves it.
@@ -40,14 +47,15 @@ LEADER_ROBOT = 'stick_1'
 FOLLOWER_ROBOT = 'stick_3'
 
 
-def _leader_frames(modem_id, lat, lon, delta_line, prefix=b'', depth=None):
+def _leader_frames(modem_id: str, lat: float, lon: float, delta_line: str,
+                   prefix: bytes = b'', depth: float | None = None) -> list[bytes | str]:
     """One leader broadcast (#B with a DCCL pose, with ``depth`` if given) and the #I the Teensy adds."""
     from serial_ping_pkg.common.dccl_codec import pack_pose
     payload = prefix + pack_pose(lat, lon, depth=depth)
     return [f'#B{modem_id}{len(payload):02d}'.encode('ascii') + payload, delta_line]
 
 
-def _sent_latitude(latitude, first, attempts=20):
+def _sent_latitude(latitude: float, first: float, attempts: int = 20) -> bool:
     """True when ``latitude`` is one of the latitudes inject_until sent."""
     return any(abs(latitude - (first + n * LAT_STEP)) < 5e-8 for n in range(attempts))
 
@@ -89,12 +97,18 @@ def test_gps_command():
     assert ti.build_gps_command(59.1, 18.8) == '$G59.1000000,18.8000000'
 
 
+def _position(frame: str | bytes) -> ti.BroadcastPosition:
+    """The leader position in a ``#B`` frame, the way the follower reads it."""
+    _modem_id, app = ti.parse_broadcast_payload(frame)
+    return ti.pose_from_application(app)
+
+
 def test_parse_broadcast_latlon():
     """ASCII lat,lon is not an OWTT position. The payload text is still returned."""
     data = '59.12345678,18.87654321'
     frame = '#B007%02d%s' % (len(data), data)
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(frame)
+        _position(frame)
     assert ti.parse_broadcast_payload(frame) == ('007', data)
 
 
@@ -104,7 +118,7 @@ def test_parse_broadcast_timestamped_gps():
     payload = f'T04|003A|P|{app}'
     frame = f'#B002{len(payload):02d}{payload}'
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(frame)
+        _position(frame)
     modem_id, data = ti.parse_broadcast_payload(frame)
     assert modem_id == '002'
     assert data == app
@@ -133,7 +147,7 @@ def test_parse_broadcast_timestamped_telemetry_not_gps():
     payload = f'T04|0001|H|0000000B|{app}'
     frame = f'#B101{len(payload):02d}{payload}'
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(frame)
+        _position(frame)
     assert ti.parse_broadcast_payload(frame) == ('101', app)
 
 
@@ -145,7 +159,6 @@ def test_parse_broadcast_bad_length():
 def test_parse_broadcast_non_broadcast():
     """Non-``#B`` lines are not treated as broadcasts."""
     assert ti.parse_broadcast_payload('#I123') is None
-    assert ti.parse_broadcast_position('#I123') is None
 
 
 def test_parse_broadcast_bytes_and_binary_application():
@@ -154,7 +167,7 @@ def test_parse_broadcast_bytes_and_binary_application():
     payload = f'T04|003A|P|{gps}'
     frame = f'#B007{len(payload):02d}{payload}'.encode('ascii')
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(frame)
+        _position(frame)
     modem_id, app = ti.parse_broadcast_payload(frame)
     assert modem_id == '007'
     assert app == gps
@@ -162,39 +175,38 @@ def test_parse_broadcast_bytes_and_binary_application():
     blob = b'T04|0001|P|' + b'\xff\x00\x0a\x7f'
     framed = b'#B002' + f'{len(blob):02d}'.encode('ascii') + blob
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(framed)
+        _position(framed)
     modem_id, app = ti.parse_broadcast_payload(framed)
     assert modem_id == '002'
     assert app == b'\xff\x00\x0a\x7f'
 
 
-def test_parse_broadcast_position_dccl_pose():
+def test_pose_from_application_dccl_pose():
     """Stick GPS on air is DCCL Pose after the envelope."""
     from serial_ping_pkg.common.dccl_codec import pack_pose
 
     blob = pack_pose(59.34837037, 18.07220699)
     payload = b'T04|003A|P|' + blob
     frame = b'#B002' + f'{len(payload):02d}'.encode('ascii') + payload
-    got = ti.parse_broadcast_position(frame)
-    assert got is not None
+    got = _position(frame)
     assert got.lat == pytest.approx(59.34837037, abs=5e-8)
     assert got.lon == pytest.approx(18.07220699, abs=5e-8)
     assert got.depth is None
     deep = b'T04|003A|P|' + pack_pose(59.34837037, 18.07220699, depth=12.5)
     deep_frame = b'#B002' + f'{len(deep):02d}'.encode('ascii') + deep
-    assert ti.parse_broadcast_position(deep_frame).depth == pytest.approx(12.5)
+    assert _position(deep_frame).depth == pytest.approx(12.5)
     assert ti.build_telemetry_command(blob).startswith(b'$K')
 
     prefixed = b'T04|003A|P|' + b'TEL:' + blob
     prefixed_frame = b'#B002' + f'{len(prefixed):02d}'.encode('ascii') + prefixed
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(prefixed_frame)
+        _position(prefixed_frame)
 
     from serial_ping_pkg.owtt_beacon.beacon_telemetry import encode_telemetry
     telem = encode_telemetry(['position'], position=(59.0, 18.0))
     telem_frame = b'#B101' + f'{len(telem):02d}'.encode('ascii') + telem
     with pytest.raises(ValueError):
-        ti.parse_broadcast_position(telem_frame)
+        _position(telem_frame)
 
 
 def test_build_broadcast_command_bytes():
@@ -288,7 +300,6 @@ def test_owtt_follower_publishes_position_and_range():
     """
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
-    from serial_ping_pkg.common.dccl_codec import pack_pose
 
     st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
@@ -315,7 +326,6 @@ def test_owtt_follower_opens_a_topic_per_modem():
     """A second modem id opens its own latlon and range topics."""
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
-    from serial_ping_pkg.common.dccl_codec import pack_pose
 
     st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
@@ -351,7 +361,6 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     """Same #B/#I path with host-packed DCCL Pose after the envelope, from a leader 12.5 m deep."""
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
-    from serial_ping_pkg.common.dccl_codec import pack_pose
 
     st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
@@ -478,7 +487,7 @@ UTM_SCALE = 0.9996
 UTM_FALSE_EASTING_M = 500000.0
 
 
-def _publish_modem_in_utm(probe, robot):
+def _publish_modem_in_utm(probe: RosProbe, robot: str) -> StaticTransformBroadcaster:
     """Latch ``<robot>/modem_link`` at (MODEM_LAT, MODEM_LON) under UTM_FRAME on /tf_static.
 
     Returns the broadcaster; the caller keeps it alive for the test.
@@ -501,7 +510,7 @@ def _publish_modem_in_utm(probe, robot):
     return broadcaster
 
 
-def _pushed_poses(raw):
+def _pushed_poses(raw: bytes) -> list:
     """Decode every ``$K<nn><DCCL Pose>`` the leader wrote to the Teensy."""
     from serial_ping_pkg.common.dccl_codec import unpack
     poses = []

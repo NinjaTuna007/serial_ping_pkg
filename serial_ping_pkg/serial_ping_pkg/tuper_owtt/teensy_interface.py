@@ -199,8 +199,13 @@ class BroadcastPosition:
     depth: float | None   # m, +down; None when the leader sent none (a surface vehicle, or one without a depth sensor)
 
 
-def _pose_from_application(data: str | bytes) -> BroadcastPosition:
-    """Decode a DCCL ``Pose`` from application bytes. Raises ``ValueError`` saying why it is not one."""
+def pose_from_application(data: str | bytes) -> BroadcastPosition:
+    """Leader position from a broadcast's application (``parse_broadcast_payload``'s data): DCCL ``Pose`` only.
+
+    Stick GPS on air is packed ``Pose`` after the envelope. Anything else
+    (ASCII ``lat,lon``, a ``BeaconTelemetry`` the surface unit owns, garbage)
+    raises ``ValueError`` saying why.
+    """
     raw = as_bytes(data)
     if len(raw) < 2:
         raise ValueError('short application')
@@ -215,20 +220,3 @@ def _pose_from_application(data: str | bytes) -> BroadcastPosition:
         raise ValueError(f'not Pose ({name!r})')
     depth = float(msg.depth) if msg.HasField('depth') else None
     return BroadcastPosition(lat=float(msg.lat), lon=float(msg.lon), depth=depth)
-
-
-def parse_broadcast_position(line: bytes | str, prefix: str = "#B") -> BroadcastPosition | None:
-    """Leader position from a relayed ``#B``: DCCL ``Pose`` only.
-
-    Stick GPS on air is packed ``Pose`` after the envelope. Returns the
-    position, or ``None`` when ``line`` is not a broadcast (the sender's modem
-    id is ``parse_broadcast_payload``'s).
-    A broadcast that carries something else (ASCII ``lat,lon``, a
-    ``BeaconTelemetry`` the surface unit owns, garbage) raises ``ValueError``
-    saying why.
-    """
-    parsed = parse_broadcast_payload(line, prefix=prefix)
-    if parsed is None:
-        return None
-    _modem_id, data = parsed
-    return _pose_from_application(data)

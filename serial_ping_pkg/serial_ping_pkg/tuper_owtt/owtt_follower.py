@@ -95,7 +95,7 @@ class OwttFollower:
         modem_id, app = parsed
         self._pending_modem_id = modem_id
         try:
-            position = ti.parse_broadcast_position(frame)
+            position = ti.pose_from_application(app)
         except ValueError as why:
             preview = app if isinstance(app, str) else bytes(app)[:24]
             self.logger.warning(
