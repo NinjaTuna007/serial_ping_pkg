@@ -30,6 +30,8 @@ from serial_ping_pkg.tuper_owtt.teensy_envelope import _as_bytes, application_as
 
 
 class TeensyMode(str, Enum):
+    """What the Teensy does with the modem; the value is the launch/parameter word."""
+
     RECEIVER = "receiver"
     TRANSMITTER = "transmitter"
     WIRE = "wire"
@@ -43,7 +45,7 @@ _MODE_CODE = {
 }
 
 
-def normalize_modem_id(value, width=3, default="000"):
+def normalize_modem_id(value: int | float | str | None, width: int = 3, default: str = "000") -> str:
     """Coerce a modem id into a canonical zero-padded string (e.g. ``'069'``).
 
     ``ros2 launch`` will happily turn a numeric-looking override such as ``069``
@@ -63,8 +65,8 @@ def normalize_modem_id(value, width=3, default="000"):
     return s.zfill(width) if s.isdigit() else s
 
 
-def build_config_command(mode, own_modem_id, listen_for_modem_id="000",
-                         broadcast_interval_s=4, prefix="$Y"):
+def build_config_command(mode: TeensyMode | str, own_modem_id: int | str, listen_for_modem_id: int | str = "000",
+                         broadcast_interval_s: int = 4, prefix: str = "$Y") -> str:
     """Build the ``$Y<own_id><mode><args>`` config command sent to the Teensy.
 
     ``own_modem_id`` is THIS node's modem address (set on the modem by the
@@ -84,7 +86,7 @@ def build_config_command(mode, own_modem_id, listen_for_modem_id="000",
     return f"{prefix}{own}{code}"
 
 
-def build_gps_command(lat, lon, prefix="$G"):
+def build_gps_command(lat: float, lon: float, prefix: str = "$G") -> str:
     """Build the ``$G<lat>,<lon>`` command that updates the transmitter's GPS.
 
     Lat/lon are formatted with ``ascii_on_air.LATLON_DECIMALS``. The Teensy stores the
@@ -94,7 +96,7 @@ def build_gps_command(lat, lon, prefix="$G"):
     return f'{prefix}{format_latlon(lat, lon)}'
 
 
-def build_telemetry_command(payload, prefix="$K"):
+def build_telemetry_command(payload: bytes | str, prefix: str = "$K") -> bytes | str:
     """Build ``$K<nn><payload>`` for the transmitter.
 
     ``$K`` is used (not ``$T``) because ``$T`` is a Succorfish modem command.
@@ -115,7 +117,7 @@ def build_telemetry_command(payload, prefix="$K"):
     return cmd
 
 
-def build_broadcast_command(data, prefix="$B"):
+def build_broadcast_command(data: bytes | str, prefix: str = "$B") -> bytes | str:
     """Build a one-shot Succorfish broadcast command ``$B<nn><data>``.
 
     ``nn`` is the 2-digit byte length of ``data``. In transmitter mode the
@@ -134,7 +136,7 @@ def build_broadcast_command(data, prefix="$B"):
     return cmd
 
 
-def parse_broadcast_payload(line, prefix="#B"):
+def parse_broadcast_payload(line: bytes | str, prefix: str = "#B") -> tuple[str, bytes | str] | None:
     """Parse a Succorfish broadcast frame into ``(modem_id, application_data)``.
 
     Format: ``#B<modem_id(3)><num_chars(2)><data>``. ``data`` may be a stick-v1
@@ -157,7 +159,7 @@ def parse_broadcast_payload(line, prefix="#B"):
     return '000', application
 
 
-def parse_owtt_delta(line, prefix="#I"):
+def parse_owtt_delta(line: bytes | bytearray | str, prefix: str = "#I") -> float | None:
     """Return the raw OWTT delta (microseconds) from a Teensy report line.
 
     Returns ``None`` if the line is not an OWTT-delta line.
@@ -179,7 +181,7 @@ def parse_owtt_delta(line, prefix="#I"):
         return None
 
 
-def delta_to_range_m(delta_us, offset_us, sound_velocity_mps):
+def delta_to_range_m(delta_us: float, offset_us: float, sound_velocity_mps: float) -> float:
     """Convert a one-way travel-time delta into a range in metres.
 
     range = (delta_t - offset) * 1e-6 * c
@@ -204,7 +206,7 @@ def _pose_from_application(data: str | bytes) -> tuple[float, float]:
     return float(msg.lat), float(msg.lon)
 
 
-def parse_broadcast_position(line, prefix="#B"):
+def parse_broadcast_position(line: bytes | str, prefix: str = "#B") -> tuple[str, float, float] | None:
     """Leader position from a relayed ``#B``: DCCL ``Pose`` only.
 
     Stick GPS on air is packed ``Pose`` after the envelope. Returns

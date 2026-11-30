@@ -25,12 +25,22 @@ loss (or the driver being down) can bypass this.
 import atexit
 import signal
 import time
+from collections.abc import Callable
 
 import rclpy
+from builtin_interfaces.msg import Time
+from rclpy.callback_groups import CallbackGroup
 from rclpy.node import Node
+from rclpy.timer import Timer
 
 from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+
+# How often the startup wait looks at the graph, and the shutdown flush spins.
+_POLL_S = 0.05
+# How long to_wire_mode spins so DDS can hand $YW to the driver before the
+# node goes; the driver's own shutdown command is the real guarantee.
+_WIRE_FLUSH_S = 0.5
 
 
 class WireSafeSerialNode(Node):
@@ -41,9 +51,10 @@ class WireSafeSerialNode(Node):
     # WIRE while ROS falsely believes configuration succeeded.
     CONFIG_RETRY_PERIOD_S = 6.0
 
-    def __init__(self, name):
+    def __init__(self, name: str) -> None:
+        """A node called ``name``, with no driver until ``connect_driver``."""
         super().__init__(name)
-        self.driver = None
+        self.driver: DriverClient | None = None
         self.command_terminator = '\r\n'
         # This node's modem address; used in the $Y config command. Subclasses
         # overwrite it from their parameters before installing the guard.
@@ -53,10 +64,13 @@ class WireSafeSerialNode(Node):
         self.config_confirmed = True  # True until a $Y retry loop is armed
         self._config_cmd = ''
         self._expected_ok_prefix = ''
-        self._config_retry_timer = None
+        self._config_retry_timer: Timer | None = None
 
-    def connect_driver(self, on_line=None, on_status=None, on_frame=None,
-                       callback_group=None, wait_timeout=None):
+    def connect_driver(self, on_line: Callable[[str], None] | None = None,
+                       on_status: Callable[[bool], None] | None = None,
+                       on_frame: Callable[[bytes, Time], None] | None = None,
+                       callback_group: CallbackGroup | None = None,
+                       wait_timeout: float | None = None) -> DriverClient:
         """Create the ``DriverClient``. Call once, after params are read.
 
         ``on_line`` (if given) receives every inbound *text* serial line;
@@ -91,7 +105,7 @@ class WireSafeSerialNode(Node):
                 # Graph matching happens in the middleware; no spin needed.
                 while (self.driver.tx_pub.get_subscription_count() == 0
                        and time.monotonic() < deadline):
-                    time.sleep(0.05)
+                    time.sleep(_POLL_S)
                 if self.driver.tx_pub.get_subscription_count() == 0:
                     self.get_logger().warn(
                         "succorfish_driver is up but has not matched our tx "
@@ -102,7 +116,7 @@ class WireSafeSerialNode(Node):
                     "dropped until it comes up.")
         return self.driver
 
-    def send_command(self, cmd):
+    def send_command(self, cmd: str | bytes | bytearray | memoryview) -> None:
         """Publish a command to the driver.
 
         ``bytes`` go out on ``tx_bytes`` (no terminator) so a binary ``$B``
@@ -124,7 +138,7 @@ class WireSafeSerialNode(Node):
         if self.driver is not None:
             self.driver.write(cmd)
 
-    def arm_config_retry(self, config_cmd, retry_period_s=None):
+    def arm_config_retry(self, config_cmd: str, retry_period_s: float | None = None) -> None:
         """Send ``config_cmd`` and resend until ``#Y,OK,<own_id>`` is seen.
 
         The modem-address line ``#A<id>`` alone is *not* enough: the Teensy
@@ -146,14 +160,14 @@ class WireSafeSerialNode(Node):
             f"Waiting for Teensy mode apply ({self._expected_ok_prefix}…); "
             f"will retry $Y every {period:.1f}s until confirmed.")
 
-    def _retry_config_if_needed(self):
+    def _retry_config_if_needed(self) -> None:
         if self.config_confirmed or not self._config_cmd:
             return
         self.get_logger().warn(
             f"No {self._expected_ok_prefix} yet; retrying {self._config_cmd!r}")
         self.send_command(self._config_cmd)
 
-    def handle_config_line(self, line):
+    def handle_config_line(self, line: str) -> bool:
         """Process Teensy config traffic. Returns True if the line was consumed."""
         if not line:
             return False
@@ -173,7 +187,7 @@ class WireSafeSerialNode(Node):
             return True
         return False
 
-    def install_shutdown_guard(self):
+    def install_shutdown_guard(self) -> None:
         """Register atexit + SIGTERM hooks. Call once, after connect_driver."""
         if self._guard_installed:
             return
@@ -185,10 +199,10 @@ class WireSafeSerialNode(Node):
             # Not running in the main thread; run_node's before_shutdown still covers us.
             pass
 
-    def _on_sigterm(self, signum, frame):
+    def _on_sigterm(self, signum: int, frame: object) -> None:
         raise KeyboardInterrupt()
 
-    def to_wire_mode(self):
+    def to_wire_mode(self) -> None:
         """Ask the driver to put the Teensy in ``$YW``. Idempotent, exception-safe."""
         if self._went_wire:
             return
@@ -206,13 +220,12 @@ class WireSafeSerialNode(Node):
             # its registered shutdown command when *it* exits (it is the last
             # holder of the open port), so we keep this window short.
             if rclpy.ok():
-                deadline = time.time() + 0.5
+                deadline = time.time() + _WIRE_FLUSH_S
                 while time.time() < deadline:
-                    rclpy.spin_once(self, timeout_sec=0.05)
+                    rclpy.spin_once(self, timeout_sec=_POLL_S)
             try:
                 self.get_logger().info("Requested Teensy WIRE mode on shutdown.")
             except Exception:
                 pass
         except Exception:
             pass
-

@@ -39,7 +39,7 @@ from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.common.driver_client import DriverClient
 
 
-def _build_command(args):
+def _build_command(args: argparse.Namespace) -> str:
     """Resolve the command string from the convenience flags or positional arg."""
     modes = [('wire', ti.TeensyMode.WIRE),
              ('receiver', ti.TeensyMode.RECEIVER),
@@ -60,7 +60,7 @@ def _build_command(args):
     return args.command
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='teensy_cmd',
         description="Send a single command to the Teensy/modem via succorfish_driver and exit.")

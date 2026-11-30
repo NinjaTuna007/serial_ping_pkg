@@ -40,6 +40,7 @@ A modem that has not been heard yet has no topics.
 """
 
 
+from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from sensor_msgs.msg import NavSatFix
@@ -62,7 +63,9 @@ _IGNORE_PPS_ACK_RETRY_S = 2.0
 
 
 class OwttFollowerNode(WireSafeSerialNode):
-    def __init__(self):
+    """Leader broadcasts and #I deltas in, each leader's position and range out."""
+
+    def __init__(self) -> None:
         super().__init__('owtt_follower_node')
 
         config = load_yaml_config('serial_ping_pkg', 'tuper_owtt/tuper_owtt_config.yaml')
@@ -196,7 +199,7 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ helpers
 
-    def _resolve_gps_type(self, name):
+    def _resolve_gps_type(self, name: str) -> type[GeoPoint] | type[NavSatFix]:
         if name == 'GeoPoint':
             return GeoPoint
         if name == 'NavSatFix':
@@ -211,7 +214,7 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data: bytes, stamp) -> None:
+    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
         """Every serial record in wire order: ``#B``/``#U`` as bytes, the rest as text.
 
         An ``#I`` pairs with the last broadcast heard, so both must come on the
@@ -312,7 +315,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.follower.sound_velocity = float(msg.data)
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
     run_node(OwttFollowerNode, args=args, before_shutdown=OwttFollowerNode.to_wire_mode)
 

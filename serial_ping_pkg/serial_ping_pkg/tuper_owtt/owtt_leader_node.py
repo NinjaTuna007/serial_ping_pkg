@@ -39,7 +39,9 @@ from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 
 
 class OwttLeaderNode(WireSafeSerialNode):
-    def __init__(self):
+    """Pushes this vehicle's modem position to the Teensy as a DCCL Pose, once configured."""
+
+    def __init__(self) -> None:
         super().__init__('owtt_leader_node')
 
         config = load_yaml_config('serial_ping_pkg', 'tuper_owtt/tuper_owtt_config.yaml')
@@ -149,7 +151,7 @@ class OwttLeaderNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_line(self, line):
+    def _on_serial_line(self, line: str) -> None:
         """Confirm mode apply on #Y,OK; #A alone is not enough."""
         line = line.strip()
         was_confirmed = self.config_confirmed
@@ -157,14 +159,15 @@ class OwttLeaderNode(WireSafeSerialNode):
         if self.config_confirmed and not was_confirmed:
             self._apply_payload_ttl()
 
-    def _apply_payload_ttl(self):
+    def _apply_payload_ttl(self) -> None:
         """Push Teensy payload expiry so a dead host cannot keep stale acoustics on air."""
         if self._payload_ttl_sent:
             return
         self.send_command(f'$ZPAYLOADTTL={int(self.payload_ttl_epochs)}')
         self._payload_ttl_sent = True
 
-    def push_gps_to_teensy(self):
+    def push_gps_to_teensy(self) -> None:
+        """Timer: hand the Teensy a fresh Pose while the position topic is alive."""
         # Inbound #Y,OK config confirmation arrives via _on_serial_line.
         if not self.config_confirmed:
             self.get_logger().info(
@@ -199,7 +202,7 @@ class OwttLeaderNode(WireSafeSerialNode):
             self.get_logger().error(f"Serial communication error: {e}")
 
 
-def main(args=None):
+def main(args: list[str] | None = None) -> None:
     # The Teensy goes back to WIRE on any exit, while rclpy can still publish.
     run_node(OwttLeaderNode, args=args, before_shutdown=OwttLeaderNode.to_wire_mode)
 

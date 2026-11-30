@@ -18,7 +18,8 @@ envelope from a heard broadcast so the nodes see only the application (a DCCL
 # nodes unwrap this and ignore the TX stamp unless a caller asks.
 
 
-def _as_bytes(data):
+def _as_bytes(data: bytes | bytearray | memoryview | str) -> bytes:
+    """``data`` as bytes; a ``str`` is taken as latin-1, one byte per character."""
     if isinstance(data, (bytes, bytearray, memoryview)):
         return bytes(data)
     if isinstance(data, str):
@@ -26,7 +27,7 @@ def _as_bytes(data):
     raise TypeError(f'expected bytes or str, got {type(data)!r}')
 
 
-def application_as_text(data):
+def application_as_text(data: bytes | str) -> str | None:
     """Return ASCII text, or None when ``data`` is a binary application blob."""
     if isinstance(data, bytes):
         try:
@@ -36,7 +37,7 @@ def application_as_text(data):
     return data
 
 
-def unwrap_timestamp_envelope(data):
+def unwrap_timestamp_envelope(data: bytes | str) -> bytes | str:
     """Strip a stick-v1 TX timestamp envelope if present.
 
     Returns the application. When ``data`` is not enveloped (a control
