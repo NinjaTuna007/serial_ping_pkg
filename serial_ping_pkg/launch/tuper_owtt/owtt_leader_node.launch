@@ -19,7 +19,7 @@
     <arg name="listen_for_modem_id" default="000" description="Modem id to wait for before broadcasting (000 = go first)"/>
     <arg name="broadcast_interval_s" default="4" description="Broadcast cadence in epochs (PPS multiple 1-4)"/>
 
-    <!-- Leader settings (this leader runs on a vehicle; it is never 'lolo') -->
+    <!-- Leader settings -->
     <arg name="send_period_s" default="1.0" description="How often to push GPS to the Teensy"/>
     <arg name="max_position_age_s" default="5.0"
          description="Stop $G if the position topic has been silent this many seconds"/>

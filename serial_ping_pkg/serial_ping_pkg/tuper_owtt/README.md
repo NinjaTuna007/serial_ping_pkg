@@ -289,7 +289,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `own_modem_id` | `007` | this leader's modem address → `$Y007T…` |
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
 | `broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
-| `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. Leaders are never `lolo` |
+| `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. |
 | `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
 

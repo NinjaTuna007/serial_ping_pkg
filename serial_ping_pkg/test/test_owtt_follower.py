@@ -27,8 +27,8 @@ def _follower(log: RecordingLogger, **overrides: object) -> OwttFollower:
     return OwttFollower(**config)
 
 
-def _frame(modem: str, latlon: tuple[float, float]) -> bytes:
-    body = b'T04|003A|P|' + pack_pose(*latlon)
+def _frame(modem: str, latlon: tuple[float, float], depth: float | None = None) -> bytes:
+    body = b'T04|003A|P|' + pack_pose(*latlon, depth=depth)
     return b'#B' + modem.encode() + f'{len(body):02d}'.encode() + body
 
 
@@ -99,6 +99,16 @@ def test_auto_cal_locks_and_then_stops_asking_tf() -> None:
     assert len(asked) == 2
     assert log.said('info', 'Locked.')
     assert ranges[-1] == pytest.approx(500.0, abs=0.05)
+
+
+def test_auto_cal_uses_the_slant_range_through_the_leader_depth() -> None:
+    """A leader 400 m away horizontally at 300 m depth is 500 m away: the offset locks true."""
+    follower = _follower(RecordingLogger())
+    flat = offset_latlon(*HERE, 0.0, 400.0)
+    for k in range(3):
+        follower.on_broadcast(_frame('007', offset_latlon(*flat, 0.0, 0.01 * k), depth=300.0))
+        _, range_m = follower.on_delta(DELTA_US, lambda: HERE)
+    assert range_m == pytest.approx(500.0, abs=0.05)
 
 
 def test_without_own_modem_position_the_configured_offset_is_used() -> None:

@@ -11,6 +11,7 @@ holdover experiment's ``$ZIGNOREPPSAFTER`` exchange.
 Messages go to a ``NodeLogger``.
 """
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -44,6 +45,7 @@ class _LeaderTrack:
     """What the follower remembers about one leader modem."""
 
     last_pos: tuple[float, float] | None = None
+    last_depth_m: float | None = None   # +down, from the same broadcast as last_pos
     identical_count: int = 0     # broadcasts in a row with exactly last_pos
     stale: bool = False          # frozen: position and range are held back
     stale_warned: bool = False
@@ -116,6 +118,7 @@ class OwttFollower:
             track.stale = False
             track.stale_warned = False
         track.last_pos = pos
+        track.last_depth_m = position.depth
         if track.identical_count >= _FROZEN_REPEAT_LIMIT:
             track.stale = True
         if track.stale:
@@ -148,8 +151,7 @@ class OwttFollower:
         if track.stale:
             self.logger.debug(f"[{modem_id}] range suppressed: leader position is frozen/stale.")
             return None
-        offset_us, offset_src = self._resolve_offset(
-            self._pending_modem_id, delta_us, track.last_pos, own_modem)
+        offset_us, offset_src = self._resolve_offset(self._pending_modem_id, delta_us, track, own_modem)
         rng = ti.delta_to_range_m(delta_us, offset_us, self.sound_velocity)
         if not (0.0 < rng <= self.max_range_m):
             self.logger.warning(
@@ -169,14 +171,16 @@ class OwttFollower:
         self,
         modem_id: str,
         delta_us: float,
-        leader_pos: tuple[float, float] | None,
+        leader: _LeaderTrack,
         own_modem: Callable[[], tuple[float, float] | None],
     ) -> tuple[float, OffsetSource]:
         """Feed this delta to the calibrator if both modem positions are known, then return its offset.
 
-        The true range is horizontal modem to modem: both ends are surface
-        robots, so there is no depth term.
+        The true range is the slant from our modem, at the surface, to the
+        leader's modem at the depth it sent (0 if it sent none). A submerged
+        leader such as LoLo would otherwise lock an offset short by its depth.
         """
+        leader_pos = leader.last_pos
         c = self.sound_velocity
         _, source = self.offset_calibrator.offset_for(modem_id)
         # Ask tf only when the sample can be used: a locked pair takes no more.
@@ -186,7 +190,8 @@ class OwttFollower:
         if own is not None:
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'leader {ti.normalize_modem_id(modem_id)}',
-                self.own_modem_id, modem_id, delta_us, geodesic_m(*own, *leader_pos), c)
+                self.own_modem_id, modem_id, delta_us,
+                math.hypot(geodesic_m(*own, *leader_pos), leader.last_depth_m or 0.0), c)
         return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------ holdover experiment

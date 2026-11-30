@@ -12,8 +12,9 @@ schedule. This node's job on the ROS side is:
      The Teensy shunts those bytes on air (envelope + application) and does
      timing; it does not encode.
 
-``robot_name`` is a parameter; the launch also uses it as the namespace. Leaders are
-vehicle-specific and are never named ``lolo`` (that is the follower).
+``robot_name`` is a parameter; the launch also uses it as the namespace. A
+submerged leader (LoLo) sends its depth in the Pose, so followers range to it
+through the water rather than along the surface.
 
 ``smarc/latlon`` is subscribed only as a liveness signal: when the GPS goes
 silent for ``max_position_age_s`` the leader stops pushing, because tf keeps
