@@ -1,4 +1,4 @@
-"""Beacon telemetry codec: DCCL ``BeaconTelemetry`` (id 124) plus CRC-8-ATM.
+"""Beacon telemetry: which fields a broadcast carries, and their DCCL ``BeaconTelemetry`` (id 124) plus CRC-8-ATM.
 
 Application bytes sit after the Teensy timestamp envelope. Beacon and surface
 unit both use this encoding.
@@ -9,6 +9,19 @@ from collections.abc import Iterable
 _FORBIDDEN = (';', '\r', '\n')
 _TRIM_ORDER = ('bt', 'speed', 'depth', 'svs')
 _DCCL_BT_MAX = 16
+
+
+def telemetry_fields(enabled_fields: Iterable[str], sent_count: int, position_seed_count: int) -> list[str]:
+    """The fields of the beacon's next broadcast, after ``sent_count`` broadcasts so far.
+
+    The enabled fields, plus ``position`` for the first ``position_seed_count``
+    broadcasts: the inference node needs the beacon's own GPS early to lock the
+    right one of the two mirror fixes, and drops back to the cheaper packet after.
+    """
+    fields = list(enabled_fields)
+    if sent_count < position_seed_count and 'position' not in fields:
+        fields.append('position')
+    return fields
 
 
 def sanitize(text: object) -> str:

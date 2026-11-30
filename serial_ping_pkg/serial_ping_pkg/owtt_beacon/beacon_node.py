@@ -297,12 +297,7 @@ class BeaconNode(WireSafeSerialNode):
                 "before sending telemetry...", throttle_duration_sec=5.0)
             return
 
-        # During the seeding window, force-include position so the inference
-        # node can lock the correct branch; afterwards revert to configured fields.
-        fields = list(self.telemetry_fields)
-        seeding = self._telemetry_sent < self.position_seed_count
-        if seeding and 'position' not in fields:
-            fields = fields + ['position']
+        fields = bt_codec.telemetry_fields(self.telemetry_fields, self._telemetry_sent, self.position_seed_count)
 
         payload = bt_codec.encode_telemetry(
             fields,
@@ -335,7 +330,8 @@ class BeaconNode(WireSafeSerialNode):
         try:
             self.send_command(ti.build_telemetry_command(payload))
             self._telemetry_sent += 1
-            if seeding and self._telemetry_sent == self.position_seed_count:
+            # The broadcast just sent was the last seeded one.
+            if self._telemetry_sent == self.position_seed_count:
                 self.get_logger().info(
                     f"Position-seeding done after {self.position_seed_count} broadcasts; "
                     "reverting to configured telemetry fields.")

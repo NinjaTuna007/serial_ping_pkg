@@ -17,6 +17,7 @@ from serial_ping_pkg.owtt_beacon.beacon_telemetry import (
     decode_telemetry,
     encode_telemetry,
     sanitize,
+    telemetry_fields,
 )
 from serial_ping_pkg.common.dccl_codec import _ensure_dccl, crc8_atm, pack, unpack
 
@@ -98,6 +99,15 @@ def test_encode_only_enabled_fields():
     payload = encode_telemetry(['bt'], position=(1.0, 2.0), bt='hi')
     out = decode_telemetry(payload)
     assert out == {'bt': 'hi'}
+
+
+def test_telemetry_fields_add_position_only_while_seeding() -> None:
+    """Position joins the first position_seed_count broadcasts, once, and never when already enabled."""
+    assert telemetry_fields(['bt'], 0, 2) == ['bt', 'position']
+    assert telemetry_fields(['bt'], 1, 2) == ['bt', 'position']
+    assert telemetry_fields(['bt'], 2, 2) == ['bt']
+    assert telemetry_fields(['bt'], 0, 0) == ['bt']
+    assert telemetry_fields(['position', 'bt'], 0, 3) == ['position', 'bt']
 
 
 def test_envelope_unwrap_returns_application():
