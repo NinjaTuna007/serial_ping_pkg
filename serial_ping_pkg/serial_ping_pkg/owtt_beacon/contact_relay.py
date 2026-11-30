@@ -85,20 +85,25 @@ class ContactRelay:
         self._heartbeat: dict[str, float] = {}   # vehicle namespace -> arrival time
         self._open: dict[str, _OpenBroadcast] = {}   # by vehicle namespace
 
-    def note_heartbeat(self, topic: str, payload: str, now: float) -> None:
-        """Record that the vehicle under ``topic`` is alive at ``now``."""
+    def note_heartbeat(self, topic: str, payload: str, now: float) -> bool:
+        """Record that the vehicle under ``topic`` is alive at ``now``.
+
+        Returns whether ``topic`` is a heartbeat topic at all, so the caller
+        hands anything else on; a heartbeat with a bad payload is still one.
+        """
         if not topic.endswith('/heartbeat'):
-            return
+            return False
         namespace = topic[: -len('/heartbeat')]
         try:
             data = json.loads(payload)
         except (TypeError, ValueError):
-            return
+            return True
         if not isinstance(data, dict):
-            return
+            return True
         # The sender's stamp is another machine's clock; staleness is judged
         # on ours, so keep the arrival time.
         self._heartbeat[namespace] = now
+        return True
 
     def heartbeat_fresh(self, namespace: str, now: float) -> bool:
         """True while the vehicle's own heartbeat is under ``stale_s`` old."""

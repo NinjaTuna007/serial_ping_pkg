@@ -46,7 +46,7 @@ from std_srvs.srv import Trigger
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.geo import altitude_from_depth, offset_latlon
 from serial_ping_pkg.common.node_clock import node_seconds, wait_on_node_clock
-from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, expand_mqtt_reports
+from serial_ping_pkg.owtt_beacon.acoustic_sensor import STICK_ACOUSTIC_SUBSCRIPTION, RangeReport, expand_mqtt_reports
 from serial_ping_pkg.owtt_beacon.beacon_locator import BeaconFix, BeaconLocator, InferenceConfig
 from serial_ping_pkg.owtt_beacon.multilateration import FirstFixSide
 from serial_ping_pkg.owtt_beacon.beacon_commander import BeaconCommander
@@ -124,8 +124,7 @@ class InferenceNode(Node):
         self.mqtt.set_message_handler(self._on_mqtt)
         self.mqtt.add_subscription(self.sub_topic)
         # The sticks' acoustic sensor documents carry the same reports.
-        self.mqtt.add_subscription(self.declare_parameter(
-            'mqtt.acoustic_topic', '+/unit/surface/+/+/sensor/acoustic').get_parameter_value().string_value)
+        self.mqtt.add_subscription(STICK_ACOUSTIC_SUBSCRIPTION)
         self.mqtt.add_subscription(self.cmd_ack_topic, qos=1)
         self.mqtt.start()
 

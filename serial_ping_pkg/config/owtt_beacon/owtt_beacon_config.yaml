@@ -78,9 +78,6 @@ mqtt:
   username: ""
   password: ""
   topic_prefix: "tuper/owtt_beacon"   # legacy report topic: <prefix>/<beacon>/range/<unit>
-  # Stick WARA-PS sensor. The bridge forwards waraps/sensor/acoustic here.
-  acoustic_topic: "+/unit/surface/+/+/sensor/acoustic"
-  heartbeat_topic: "+/unit/+/+/+/heartbeat"
   qos: 0
 
 # Underwater agents besides the beacon row. beacon.name / beacon.modem_id

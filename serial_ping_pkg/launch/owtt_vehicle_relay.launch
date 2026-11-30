@@ -4,8 +4,8 @@
          sensor/acoustic and writes the vehicle's position, depth, and speed
          while that vehicle's heartbeat is stale. -->
     <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
-    <arg name="mqtt_host" default="20.240.40.232"/>
-    <arg name="mqtt_port" default="1884"/>
+    <arg name="mqtt_host" default="" description="MQTT broker host; empty = the default broker (mqtt_helper.DEFAULT_BROKER_HOST)"/>
+    <arg name="mqtt_port" default="0" description="MQTT broker port; 0 = the default broker's port"/>
     <arg name="beacon_name" default="lolo"/>
     <arg name="beacon_modem_id" default="007"/>
 

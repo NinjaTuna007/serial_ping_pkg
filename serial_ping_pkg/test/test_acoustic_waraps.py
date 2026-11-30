@@ -198,7 +198,9 @@ def test_relay_writes_once_per_broadcast_and_stops_when_the_vehicle_is_alive():
     assert later
 
     namespace = vehicle_namespace(topic, 'stick_2', agent)
-    relay.note_heartbeat(
+    assert relay.note_heartbeat(
         namespace + '/heartbeat', json.dumps({'stamp': 200.0}), now=201.0)
+    # Not a heartbeat: handed back, and the vehicle is still alive.
+    assert not relay.note_heartbeat(topic, json.dumps(document), now=202.0)
     quiet, _warnings = relay.observe(topic, document, now=205.0)
     assert quiet == []

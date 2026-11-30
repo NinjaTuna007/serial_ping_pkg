@@ -71,7 +71,7 @@ from serial_ping_pkg.owtt_beacon.command_channel import (
     BeaconCommandRequest,
 )
 from serial_ping_pkg.owtt_beacon.fake_beacon_world import FakeBeaconConfig, FakeBeaconWorld, estimate_speed
-from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
+from serial_ping_pkg.owtt_beacon.mqtt_helper import DEFAULT_BROKER_HOST, DEFAULT_BROKER_PORT, MqttClient
 
 
 class _StdoutLogger:
@@ -105,8 +105,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     scenario = FakeBeaconConfig()
 
     # MQTT
-    p.add_argument('--mqtt-host', default='20.240.40.232', help='MQTT broker host')
-    p.add_argument('--mqtt-port', type=int, default=1884, help='MQTT broker port')
+    p.add_argument('--mqtt-host', default=DEFAULT_BROKER_HOST, help='MQTT broker host')
+    p.add_argument('--mqtt-port', type=int, default=DEFAULT_BROKER_PORT, help='MQTT broker port')
     p.add_argument('--username', default='', help='MQTT username (optional)')
     p.add_argument('--password', default='', help='MQTT password (optional)')
     p.add_argument('--topic-prefix', default='tuper/owtt_beacon',

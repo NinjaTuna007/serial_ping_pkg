@@ -18,6 +18,10 @@ from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
 DOCUMENT_TYPE = 'AcousticContacts'
 
+# MQTT subscriptions: every stick's acoustic document, and every agent's heartbeat.
+STICK_ACOUSTIC_SUBSCRIPTION = '+/unit/surface/+/+/sensor/acoustic'
+HEARTBEAT_SUBSCRIPTION = '+/unit/+/+/+/heartbeat'
+
 # Hex digits kept of a payload's SHA-1: 48 bits, so two different broadcasts
 # inside one cluster window never share an id, while a log line stays short.
 _CLUSTER_ID_HEX_DIGITS = 12
