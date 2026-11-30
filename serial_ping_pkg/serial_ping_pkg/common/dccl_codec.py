@@ -51,9 +51,9 @@ def _use_unpacked_dccl4(prefix: Path) -> None:
 
 # apt's python3-dccl4 is on the default paths. DCCL4_PREFIX names an unpacked
 # install instead, on a machine where apt is not an option.
-_DCCL4_PREFIX = os.environ.get('DCCL4_PREFIX')
-if _DCCL4_PREFIX:
-    _use_unpacked_dccl4(Path(_DCCL4_PREFIX))
+_DCCL4_PREFIX = Path(os.environ['DCCL4_PREFIX']) if os.environ.get('DCCL4_PREFIX') else None
+if _DCCL4_PREFIX is not None:
+    _use_unpacked_dccl4(_DCCL4_PREFIX)
 
 import dccl  # noqa: E402  (after the paths above)
 
@@ -116,8 +116,8 @@ def _codec() -> Any:
     if _CODEC is not None:
         return _CODEC
     include_dirs = [Path('/usr/include')]
-    if _DCCL4_PREFIX:
-        include_dirs.insert(0, Path(_DCCL4_PREFIX) / 'usr' / 'include')
+    if _DCCL4_PREFIX is not None:
+        include_dirs.insert(0, _DCCL4_PREFIX / 'usr' / 'include')
     for candidate in include_dirs:
         if (candidate / 'dccl' / 'option_extensions.proto').is_file():
             dccl.addProtoIncludePath(str(candidate))

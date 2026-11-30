@@ -210,10 +210,12 @@ def pose_from_application(data: bytes) -> BroadcastPosition:
     (ASCII ``lat,lon``, a ``BeaconTelemetry`` the surface unit owns, garbage)
     raises ``ValueError`` saying why.
     """
+    # Here, not at the top: the ASCII position relay imports this module and
+    # runs without libdccl. Outside the try, so a missing libdccl is not "not a Pose".
+    from serial_ping_pkg.common.dccl_codec import unpack
     if len(data) < 2:
         raise ValueError('short application')
     try:
-        from serial_ping_pkg.common.dccl_codec import unpack
         msg = unpack(data)
     except Exception as exc:
         raise ValueError(f'{type(exc).__name__}: {exc}') from exc

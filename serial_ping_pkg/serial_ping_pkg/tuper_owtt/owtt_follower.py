@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
+# Loads libdccl now, so a follower without it fails at startup, not on every broadcast.
+import serial_ping_pkg.common.dccl_codec  # noqa: F401
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_logger import NodeLogger
 from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
