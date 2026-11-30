@@ -268,12 +268,12 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
 # Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_0 unit_name:=floatsam_usv_0 own_modem_id:=067 \
-    beacon_name:=lolo beacon_modem_id:=007 commander:=false
+    beacon_name:=lolo beacon_modem_id:=007 commander:=true
 
 # Surface unit 2 — a listener (commander defaults to false)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_1 unit_name:=floatsam_usv_1 own_modem_id:=069 \
-    beacon_name:=lolo beacon_modem_id:=007 commander:=true
+    beacon_name:=lolo beacon_modem_id:=007
 
 # Inference (laptop) — hosts the /start /stop services
 ros2 launch serial_ping_pkg owtt_inference_node.launch \
