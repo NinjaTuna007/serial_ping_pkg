@@ -1,9 +1,0 @@
-# Defaults for the acoustic_relay nodes (smarc_pos_broadcast_node, smarc_pos_receiver_node).
-# Every value is overridable via launch args; this file is the bare-`ros2 run` fallback.
-#
-# The physical serial link (port/baud) now lives with the succorfish_driver node,
-# which owns the port.
-
-# One receiver per relayed vehicle; the launch namespace (relay_<name>) names it.
-pos_receiver:
-  modem_id: 7

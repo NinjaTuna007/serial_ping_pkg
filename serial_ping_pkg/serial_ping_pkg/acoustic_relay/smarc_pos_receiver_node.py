@@ -32,7 +32,6 @@ from serial_ping_pkg.common.driver_client import DriverClient
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.tuper_owtt.teensy_interface import normalize_modem_id
-from serial_ping_pkg.utils import load_yaml_config
 
 
 class SmarcPosReceiverNode(Node):
@@ -41,14 +40,9 @@ class SmarcPosReceiverNode(Node):
     def __init__(self) -> None:
         super().__init__('smarc_pos_receiver_node')
 
-        config = load_yaml_config('serial_ping_pkg', 'acoustic_relay/acoustic_relay_config.yaml')
-        pos_receiver_cfg = config.get('pos_receiver', {})
-        # Dynamic type: ros2 launch turns '007' into the int 7.
-        self.declare_parameter(
-            'modem_id',
-            pos_receiver_cfg.get('modem_id', 7),
-            ParameterDescriptor(dynamic_typing=True))
-        self.modem_id = normalize_modem_id(self.get_parameter('modem_id').value)
+        # Dynamic type: ros2 launch turns '007' into the int 7. Default: LoLo's modem.
+        self.modem_id = normalize_modem_id(
+            self.declare_parameter('modem_id', 7, ParameterDescriptor(dynamic_typing=True)).value)
 
         self.latlon_pub = self.create_publisher(GeoPoint, Topics.POS_LATLON_TOPIC, 10)
         self.depth_pub = self.create_publisher(Float32, Topics.DEPTH_TOPIC, 10)

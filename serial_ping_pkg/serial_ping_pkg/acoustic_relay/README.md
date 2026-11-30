@@ -82,10 +82,8 @@ is left to that vehicle's receiver. Bare run:
 
 ## Parameters
 
-Defaults live in
-[`config/acoustic_relay/acoustic_relay_config.yaml`](../../../config/acoustic_relay/acoustic_relay_config.yaml);
-every value is overridable through the launch args above (YAML is only the
-bare-`ros2 run` fallback).
+Each parameter's default is in the node; the launch args above set the ones a
+vehicle changes.
 
 ### `smarc_pos_broadcast_node`
 
