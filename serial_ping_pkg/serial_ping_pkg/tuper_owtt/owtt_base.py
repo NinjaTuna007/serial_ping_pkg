@@ -60,6 +60,18 @@ class WireSafeSerialNode(Node):
         self._config_retry_timer: Timer | None = None
         self._config_slot: BroadcastSlot | None = None
 
+    def _declare_teensy_mode(self, role: ti.TeensyMode) -> ti.TeensyMode:
+        """Declare ``teensy.mode`` (default ``role``) and return it as a TeensyMode.
+
+        A node configures its Teensy only as its own ``role`` or as WIRE (passive,
+        transparent), so any other word raises here, before the Teensy is touched.
+        """
+        word = self.declare_parameter('teensy.mode', role.value).get_parameter_value().string_value.lower()
+        if word not in (role.value, ti.TeensyMode.WIRE.value):
+            raise ValueError(
+                f"teensy.mode must be '{role.value}' or '{ti.TeensyMode.WIRE.value}', got '{word}'.")
+        return ti.TeensyMode(word)
+
     def connect_driver(self, on_line: Callable[[str], None] | None = None,
                        on_status: Callable[[bool], None] | None = None,
                        on_frame: Callable[[bytes, Time], None] | None = None,

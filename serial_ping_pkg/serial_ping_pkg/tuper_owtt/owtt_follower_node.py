@@ -125,9 +125,8 @@ class OwttFollowerNode(WireSafeSerialNode):
         # the own modem position, so only auto-cal needs it. Checked before
         # touching the Teensy so a bad launch fails without leaving it half-configured.
         robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
-        # 'receiver', or 'wire' for a passive, transparent Teensy.
-        self.mode = self.declare_parameter('teensy.mode', 'receiver').get_parameter_value().string_value.lower()
-        uses_tf = self.auto_calibrate and self.mode != 'wire'
+        self.mode = self._declare_teensy_mode(ti.TeensyMode.RECEIVER)
+        uses_tf = self.auto_calibrate and self.mode is not ti.TeensyMode.WIRE
         if uses_tf and not robot_name:
             raise ValueError(
                 "owtt_follower_node: robot_name is empty, so there is no "
@@ -146,7 +145,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.connect_driver(on_frame=self._on_serial_frame, wait_timeout=5.0)
 
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
-        if self.mode == 'wire':
+        if self.mode is ti.TeensyMode.WIRE:
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, follower is passive.")
             return

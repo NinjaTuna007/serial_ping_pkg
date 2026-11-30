@@ -106,8 +106,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             logger=self.get_logger(),
         )
 
-        # 'receiver', or 'wire' for a passive, transparent Teensy.
-        self.mode = self.declare_parameter('teensy.mode', 'receiver').get_parameter_value().string_value.lower()
+        self.mode = self._declare_teensy_mode(ti.TeensyMode.RECEIVER)
         # MQTT is set up last, but its params are declared here, before the
         # wire-mode return and whether or not MQTT is enabled, so they always
         # show in `ros2 param list` and a launch value is never dropped silently.
@@ -134,7 +133,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # #I arrives after the #B it follows on the wire (see _on_serial_frame).
         self.connect_driver(on_frame=self._on_serial_frame, wait_timeout=5.0)
 
-        if self.mode == 'wire':
+        if self.mode is ti.TeensyMode.WIRE:
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, surface unit is passive.")
             return

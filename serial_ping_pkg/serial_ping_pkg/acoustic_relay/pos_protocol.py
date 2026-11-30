@@ -22,7 +22,7 @@ from serial_ping_pkg.common.ascii_on_air import (
     format_heading,
     format_latlon,
 )
-from succorfish_driver.nm3_frame import build_broadcast, parse
+from succorfish_driver.nm3_frame import Nm3FrameKind, build_broadcast, parse
 
 
 def build_pos_broadcast(lat: float, lon: float, depth: float | None, heading: float | None) -> str:
@@ -52,7 +52,7 @@ def parse_pos_broadcast(line: str | bytes) -> tuple[str, float, float, float | N
     fewer than two fields, or non-numeric lat/lon).
     """
     msg = parse(line)
-    if msg is None or msg.kind != 'broadcast' or msg.source_id is None:
+    if msg is None or msg.kind is not Nm3FrameKind.BROADCAST or msg.source_id is None:
         return None
     text = msg.payload_text()
     if text is None:

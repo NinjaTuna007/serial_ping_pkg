@@ -76,7 +76,7 @@ def normalize_modem_id(value: int | float | str | None, width: int = 3, default:
     return s.zfill(width) if s.isdigit() else s
 
 
-def build_config_command(mode: TeensyMode | str, own_modem_id: int | str, listen_for_modem_id: int | str = "000",
+def build_config_command(mode: TeensyMode, own_modem_id: int | str, listen_for_modem_id: int | str = "000",
                          broadcast_interval_s: int = 4) -> str:
     """Build the ``$Y<own_id><mode><args>`` config command sent to the Teensy.
 
@@ -87,7 +87,6 @@ def build_config_command(mode: TeensyMode | str, own_modem_id: int | str, listen
         transmitter  -> ``$Y042T0074s``   (wait to hear modem 007, every 4 epochs)
         wire         -> ``$Y007W``
     """
-    mode = TeensyMode(mode)
     code = _MODE_CODE[mode]
     own = normalize_modem_id(own_modem_id)
     if mode == TeensyMode.TRANSMITTER:
@@ -160,9 +159,9 @@ def parse_broadcast_payload(line: bytes | str) -> tuple[str, bytes] | None:
     application is always ``bytes``. Returns ``None`` if the frame is not a
     parseable broadcast.
     """
-    from succorfish_driver.nm3_frame import parse
+    from succorfish_driver.nm3_frame import Nm3FrameKind, parse
     msg = parse(line)
-    if msg is None or msg.kind != 'broadcast':
+    if msg is None or msg.kind is not Nm3FrameKind.BROADCAST:
         return None
     return msg.source_id, unwrap_timestamp_envelope(msg.payload)
 

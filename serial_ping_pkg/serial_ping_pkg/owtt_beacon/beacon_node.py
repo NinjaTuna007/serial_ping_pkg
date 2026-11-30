@@ -58,8 +58,7 @@ class BeaconNode(WireSafeSerialNode):
         self.autostart = self.declare_parameter('beacon.autostart', False).get_parameter_value().bool_value
         # Modem ids tolerate ros2 launch coercion (str '069', int 69): dynamically typed, normalised on read.
         id_desc = ParameterDescriptor(dynamic_typing=True)
-        # 'transmitter', or 'wire' for a passive, transparent Teensy.
-        self.mode = self.declare_parameter('teensy.mode', 'transmitter').get_parameter_value().string_value.lower()
+        self.mode = self._declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
         self.own_modem_id = ti.normalize_modem_id(
             self.declare_parameter('teensy.own_modem_id', DEFAULT_BEACON_MODEM_ID, id_desc).value)
         # '000' = go first; otherwise wait to hear this modem before broadcasting.
@@ -92,7 +91,7 @@ class BeaconNode(WireSafeSerialNode):
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
 
-        if self.mode == 'wire':
+        if self.mode is ti.TeensyMode.WIRE:
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, beacon is passive.")
             return

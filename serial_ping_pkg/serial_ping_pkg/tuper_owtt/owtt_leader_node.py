@@ -48,9 +48,8 @@ class OwttLeaderNode(WireSafeSerialNode):
         # robot_name is the tf prefix of this vehicle's links. Checked before
         # touching the Teensy so a bad launch fails without leaving it half-configured.
         robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
-        # 'transmitter', or 'wire' for a passive, transparent Teensy.
-        self.mode = self.declare_parameter('teensy.mode', 'transmitter').get_parameter_value().string_value.lower()
-        if not robot_name and self.mode != 'wire':
+        self.mode = self._declare_teensy_mode(ti.TeensyMode.TRANSMITTER)
+        if not robot_name and self.mode is not ti.TeensyMode.WIRE:
             raise ValueError(
                 "owtt_leader_node: robot_name is empty, so there is no "
                 f"'<robot_name>/{Links.MODEM_LINK}' frame. Launch it with robot_name:=<vehicle>.")
@@ -81,7 +80,7 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
 
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
-        if self.mode == 'wire':
+        if self.mode is ti.TeensyMode.WIRE:
             self.send_command(ti.build_config_command(ti.TeensyMode.WIRE, self.own_modem_id))
             self.get_logger().warning("Started in WIRE mode: Teensy is transparent, leader is passive.")
             return

@@ -92,6 +92,33 @@ def test_config_command_zero_pads_ids():
     assert cmd == '$Y007T0074s'
 
 
+@pytest.mark.parametrize('word, expected', [
+    ('transmitter', ti.TeensyMode.TRANSMITTER),
+    ('WIRE', ti.TeensyMode.WIRE),
+    ('receiver', None),
+    ('recv', None),
+])
+def test_teensy_mode_allows_only_the_role_or_wire(word: str, expected: ti.TeensyMode | None):
+    import rclpy
+    from rclpy.node import Node
+    from rclpy.parameter import Parameter
+    from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
+    # Its own context, so the live-node tests' global rclpy state is untouched.
+    context = rclpy.Context()
+    rclpy.init(context=context)
+    node = Node('teensy_mode_test', context=context,
+                parameter_overrides=[Parameter('teensy.mode', value=word)])
+    try:
+        if expected is None:
+            with pytest.raises(ValueError, match="teensy.mode must be 'transmitter' or 'wire'"):
+                WireSafeSerialNode._declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER)
+        else:
+            assert WireSafeSerialNode._declare_teensy_mode(node, ti.TeensyMode.TRANSMITTER) is expected
+    finally:
+        node.destroy_node()
+        rclpy.shutdown(context=context)
+
+
 def test_gps_command():
     """GPS update is ``$G<lat>,<lon>`` at ``ascii_on_air.LATLON_DECIMALS``."""
     assert ti.build_gps_command(59.1, 18.8) == '$G59.1000000,18.8000000'
