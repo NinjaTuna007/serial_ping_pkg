@@ -11,7 +11,7 @@ from rclpy.node import Node
 
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.owtt_beacon.agent_map import build_agent_tables
-from serial_ping_pkg.owtt_beacon.contact_relay import ContactRelay
+from serial_ping_pkg.owtt_beacon.contact_relay import DEFAULT_CLUSTER_WINDOW_S, DEFAULT_STALE_S, ContactRelay
 from serial_ping_pkg.owtt_beacon.mqtt_helper import MqttClient
 from serial_ping_pkg.utils import load_yaml_config
 
@@ -70,8 +70,8 @@ def main(args: list[str] | None = None) -> None:
     node.declare_parameter(
         'mqtt.heartbeat_topic',
         mqtt_cfg.get('heartbeat_topic', '+/unit/+/+/+/heartbeat'))
-    node.declare_parameter('relay.stale_s', 10.0)
-    node.declare_parameter('relay.cluster_window_s', 1.5)
+    node.declare_parameter('relay.stale_s', DEFAULT_STALE_S)
+    node.declare_parameter('relay.cluster_window_s', DEFAULT_CLUSTER_WINDOW_S)
 
     beacon_name = node.get_parameter('beacon.name').get_parameter_value().string_value
     beacon_modem = node.get_parameter('beacon.modem_id').value

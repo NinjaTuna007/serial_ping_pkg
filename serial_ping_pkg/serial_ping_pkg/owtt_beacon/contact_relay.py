@@ -15,6 +15,13 @@ from dataclasses import dataclass
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import vehicle_namespace
 from serial_ping_pkg.owtt_beacon.agent_map import Agent
 
+# A vehicle's own heartbeat older than this (s) means its sensors are not
+# reaching WARA-PS, so the acoustic copy takes over.
+DEFAULT_STALE_S = 10.0
+# Copies of one broadcast from different sticks arrive within this (s) of each
+# other over MQTT; the beacon's next broadcast is seconds later.
+DEFAULT_CLUSTER_WINDOW_S = 1.5
+
 
 def _float_or_none(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
@@ -66,8 +73,12 @@ class _OpenBroadcast:
 class ContactRelay:
     """Stick contacts in, the agent's WARA-PS sensor publishes out; first copy of a broadcast wins."""
 
-    def __init__(self, agents_by_name: dict[str, Agent], stale_s: float = 10.0,
-                 cluster_window_s: float = 1.5) -> None:
+    def __init__(
+        self,
+        agents_by_name: dict[str, Agent],
+        stale_s: float = DEFAULT_STALE_S,
+        cluster_window_s: float = DEFAULT_CLUSTER_WINDOW_S,
+    ) -> None:
         """Hand over to the vehicle while its heartbeat is under ``stale_s`` old."""
         self.agents_by_name = agents_by_name
         self.stale_s = float(stale_s)
