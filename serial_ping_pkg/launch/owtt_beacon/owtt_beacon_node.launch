@@ -21,7 +21,7 @@
     </include>
 
     <!-- Teensy transmitter config -->
-    <arg name="own_modem_id" default="101" description="Beacon's own modem address (for $Y)"/>
+    <arg name="own_modem_id" default="007" description="Beacon's own modem address (for $Y)"/>
     <arg name="listen_for_modem_id" default="000" description="Modem id to wait for; 000 = go first"/>
     <arg name="broadcast_interval_s" default="5" description="On-air cadence in PPS epochs. Firmware accepts 1..3600."/>
     <arg name="mode" default="transmitter" description="transmitter | wire"/>

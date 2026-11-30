@@ -257,6 +257,7 @@ def test_owtt_surface_unit_publishes_range():
     st.start_node(
         exe('owtt_surface_unit_node'),
         ['-p', 'mqtt.enabled:=false',
+         '-p', "beacon.modem_id:='101'",
          '-p', 'owtt.auto_calibrate:=false',
          '-p', 'owtt.offset_us:=771600.0'])
     assert st.fake.wait_for_command('$Y067R', timeout=8), \

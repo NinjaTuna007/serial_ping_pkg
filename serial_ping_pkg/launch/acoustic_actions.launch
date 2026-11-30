@@ -6,7 +6,7 @@
     <arg name="robot_name" default="stick_1"/>
     <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
     <arg name="beacon_name" default="lolo"/>
-    <arg name="beacon_modem_id" default="007" description="LoLo's modem on the sticks, as stick_bringup.sh passes it; the node's own default is the OWTT bench beacon"/>
+    <arg name="beacon_modem_id" default="007"/>
 
     <node pkg="serial_ping_pkg"
           exec="acoustic_action_node"

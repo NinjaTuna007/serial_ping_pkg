@@ -16,11 +16,12 @@ from serial_ping_pkg.common.acoustic_command import (
 )
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
-# The beacon every owtt_beacon node assumes when nothing names it: the
-# beacon's own modem, the surface units' and relay's beacon row, and the fake
-# world's must agree, or a bare run stops hearing the beacon.
+# The beacon every owtt_beacon node assumes when nothing names it: LoLo and
+# its field modem. The beacon's own modem, the surface units' and action
+# node's beacon row, and the fake world's must agree, or a bare run stops
+# hearing the beacon. A bench beacon passes its own id.
 DEFAULT_BEACON_NAME = 'lolo'
-DEFAULT_BEACON_MODEM_ID = '101'
+DEFAULT_BEACON_MODEM_ID = '007'
 
 
 class Agent:

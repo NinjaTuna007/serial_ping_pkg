@@ -225,7 +225,7 @@ The subscribe `+` wildcard means the inference node automatically picks up
 
 ```json
 {
-  "surface_unit": "floatsam_usv_1", "beacon": "lolo", "beacon_modem_id": "101",
+  "surface_unit": "floatsam_usv_1", "beacon": "lolo", "beacon_modem_id": "007",
   "stamp": 1781020261.2, "unit_lat": 58.82, "unit_lon": 17.63,
   "range_m": 62.3, "delta_us": 813649.0, "offset_us": 771600.0,
   "sound_velocity": 1481.6, "sound_velocity_src": "beacon",
@@ -329,7 +329,7 @@ with `--ros-args -p`.
 
 | arg                                              | default                                                | meaning                                                              |
 | ------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------- |
-| `own_modem_id`                                   | `101`                                                  | beacon's own modem address (`$Y`)                                    |
+| `own_modem_id`                                   | `007`                                                  | beacon's own modem address (`$Y`)                                    |
 | `listen_for_modem_id`                            | `000`                                                  | modem id to wait for before TX; `000` = go first                     |
 | `broadcast_interval_s`                           | `5`                                                    | Teensy on-air cadence in PPS epochs (firmware accepts 1..3600)       |
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
@@ -363,7 +363,7 @@ trimmed to) has no launch argument; set it with `--ros-args -p` when needed.
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
-| `beacon_modem_id`                                | `101`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
+| `beacon_modem_id`                                | `007`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
 | `mqtt_host` / `mqtt_port`                        | empty / `0`                                            | broker; empty / 0 = the smarc / WARA-PS broker                                |
 | `mqtt_username` / `mqtt_password`                | `/`                                                    | broker auth (optional)                                                        |

@@ -33,7 +33,7 @@
     <arg name="unit_name" default="surface_unit" description="This surface unit's name in MQTT reports. Own GPS is smarc/latlon under robot_name."/>
     <arg name="commander" default="false" description="Exactly one unit true: only it transmits acoustic START/STOP"/>
     <arg name="beacon_name" default="lolo" description="Beacon being tracked"/>
-    <arg name="beacon_modem_id" default="101" description="Beacon modem id. Required to transmit START_TELEMETRY/STOP_TELEMETRY. Empty = accept any telemetry frame."/>
+    <arg name="beacon_modem_id" default="007" description="Beacon modem id. Required to transmit START_TELEMETRY/STOP_TELEMETRY. Empty = accept any telemetry frame."/>
 
     <!-- MQTT uplink -->
     <arg name="mqtt_enabled" default="true" description="Publish range reports to MQTT"/>
