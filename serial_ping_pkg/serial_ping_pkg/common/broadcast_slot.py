@@ -86,9 +86,16 @@ class BroadcastSlot:
         """Remember the payload length of ``frame`` when it is a leader's broadcast, heard at ``heard_s``.
 
         A leader broadcast is a ``#B`` whose payload starts with the timestamp
-        envelope. A command or an ack carries none, is not on the schedule,
-        and is ignored, as is anything that is not a ``#B``.
+        envelope. The leader's own modem never hears that ``#B``. It answers
+        the Teensy's key with ``$B<nn>``, and that echo is the same length.
+        A command or an ack carries no envelope and is ignored. The caller
+        does not pass the ``$B<nn>`` echo of a command it just sent: that
+        length is the command, not the scheduled pose.
         """
+        echo = frame.strip()
+        if len(echo) == 4 and echo.startswith(b'$B') and echo[2:4].isdigit():
+            self._heard_s[int(echo[2:4])] = heard_s
+            return
         heard = parse(frame)
         if heard is None or heard.kind is not Nm3FrameKind.BROADCAST:
             return

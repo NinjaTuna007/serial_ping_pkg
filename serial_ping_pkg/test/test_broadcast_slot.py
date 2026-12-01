@@ -96,10 +96,18 @@ def test_a_leader_gone_quiet_goes_back_to_the_holdover_pose() -> None:
     assert slot.busy_s(_T0_S + 17.0) == pytest.approx(_HOLDOVER_BUSY_S)
 
 
+def test_the_modems_broadcast_echo_is_the_length_it_keyed() -> None:
+    # A leader never hears its own #B. The $B<nn> echo is that key.
+    slot = BroadcastSlot(interval_s=2, offset_s=0.0)
+    slot.note_leader_frame(b'$B33\r\n', _T0_S + 0.04)
+    assert slot.busy_s(_T0_S + 1.0) == pytest.approx(_HOLDOVER_BUSY_S)
+    slot.note_leader_frame(_LOCKED_FRAME, _T0_S + 2.7)
+    assert slot.busy_s(_T0_S + 3.0) == pytest.approx(_HOLDOVER_BUSY_S)
+
+
 def test_frames_without_the_envelope_are_not_leader_frames() -> None:
     slot = _slot_hearing(_LOCKED_FRAME)
     slot.note_leader_frame(b'#B00309' + b'\x01' * 9, _T0_S + 2.0)   # a command or an ack
-    slot.note_leader_frame(b'$B24', _T0_S + 2.0)                    # a modem echo
     slot.note_leader_frame(b'#OWTT,1234', _T0_S + 2.0)
     slot.note_leader_frame(b'#U33T04|003A|H|0000000B|' + _POSE, _T0_S + 2.0)   # unicast, not a broadcast
     assert slot.busy_s(_T0_S + 2.5) == pytest.approx(_LOCKED_BUSY_S)

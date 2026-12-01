@@ -26,10 +26,11 @@ window is over (``broadcast_slot.quiet_at``) and a second of quiet lies ahead:
 the leader's modem drops a ``$B`` sent while it broadcasts, and cannot hear one.
 The window is as long as the leader frames this node hears, and the longest
 leader pose until one is heard. A leader's modem does not hear its own
-broadcast, so a lone leader keeps that longest pose. The modem answers a
-``$B<nn>`` it takes with ``$B<nn>``; a send waits about a second for that
-echo, and a command the modem did not take is sent again without waiting for
-an ``OK`` that cannot come.
+broadcast; the ``$B<nn>`` echo of the key it just sent is that length, and
+the window follows it. The echo of a command this node itself sent is not
+that key. The modem answers a ``$B<nn>`` it takes with ``$B<nn>``; a send
+waits about a second for that echo, and a command the modem did not take is
+sent again without waiting for an ``OK`` that cannot come.
 
 This node does not configure the Teensy and does not return it to WIRE mode.
 The follower or beacon already owns that, and a second ``$Y`` would kick it
@@ -234,9 +235,11 @@ class AcousticCmdNode(Node):
         with self._lock:
             echo = self._echo_expected
         if echo is not None and data.strip() == echo:
+            # Our own command's echo. Not the Teensy's scheduled key.
             self._echo_event.set()
             return
-        # Only stores the length and the time; the next send reads them.
+        # A leader #B, or the $B<nn> echo of this stick's own scheduled key.
+        # The next send reads the length.
         self._slot.note_leader_frame(data, node_seconds(self))
         parsed = ti.parse_broadcast_payload(data)
         if parsed is None:
