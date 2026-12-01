@@ -8,7 +8,7 @@ broadcasts. For each telemetry frame it:
 
          range = (delta_us - offset_us) * 1e-6 * sound_velocity
 
-     ``offset_us`` can be **auto-calibrated per modem pair**: while the beacon
+     ``offset_us`` is one offset for this unit. While the beacon
      seeds its own GPS in telemetry (``position_seed_count``), the unit knows the
      true range (own GPS vs. beacon GPS) and solves ``offset_us = delta_us -
      true_slant / c * 1e6``, then locks it and uses it after seeding stops.
@@ -77,7 +77,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # dropped before it reaches MQTT / triangulation.
         self.min_range_m = self.declare_parameter('owtt.min_range_m', 0.0).get_parameter_value().double_value
         self.max_range_m = self.declare_parameter('owtt.max_range_m', 0.0).get_parameter_value().double_value
-        # Auto-calibrate offset_us per modem pair from the beacon's seeded GPS:
+        # One offset for this unit, from the beacon's seeded GPS:
         # offset = delta_us - true_slant_range / c * 1e6. Locks after
         # calib_min_samples and is then used in place of owtt.offset_us.
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value

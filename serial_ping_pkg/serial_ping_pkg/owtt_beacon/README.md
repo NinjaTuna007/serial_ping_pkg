@@ -356,7 +356,7 @@ with `--ros-args -p`.
 | `own_modem_id`                                   | `067`                                                  | this unit's own modem address (`$Y`)                                          |
 | `mode`                                           | `receiver`                                             | `receiver`                                                                    |
 | `owtt_offset_us`                                 | `771600.0`                                             | constant offset subtracted from delta (µs); fallback when not auto-calibrated |
-| `auto_calibrate`                                 | `true`                                                 | learn `offset_us` per modem pair from the beacon's seeded GPS                 |
+| `auto_calibrate`                                 | `true`                                                 | learn this unit's one `offset_us` from the beacon's seeded GPS                |
 | `default_sound_velocity`                         | `1500.0`                                               | fallback c if neither the beacon nor `smarc/sound_velocity` gives one         |
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
@@ -379,17 +379,18 @@ locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
 > own `smarc/sound_velocity` → `default_sound_velocity`. Enable `svs` on the beacon to use
 > the in-situ value.
 
-> **Auto-calibrated offset (per modem pair).** Rather than trusting a fixed
-> (and easily wrong) `owtt_offset_us`, each surface unit self-calibrates while
-> the beacon **seeds its GPS** in telemetry (`position_seed_count`). Knowing the
-> true range (own GPS ↔ beacon GPS, slant-corrected with depth) and the measured
-> `delta_us`, it solves `offset_us = delta_us − true_slant / c · 1e6`, folds it
-> into a running median, **locks** after `calib_min_samples`, and uses that value
-> for the rest of the run (when the beacon stops sending position). The chosen
-> offset and its source appear in the report as `offset_us` / `offset_src`
-> (`config` → `auto-provisional` → `auto-locked`). Set `position_seed_count ≥ calib_min_samples` on the beacon so every pair has enough seeds to lock.
-> Auto-calibration only removes a *constant* bias — it cannot fix `delta_us` that
-> drifts because the two modems aren't sharing a PPS-disciplined epoch.
+> **Auto-calibrated offset.** One offset for this surface unit, not one per
+> modem. Rather than trusting a fixed (and easily wrong) `owtt_offset_us`, the
+> unit self-calibrates while the beacon **seeds its GPS** in telemetry
+> (`position_seed_count`). Knowing the true range (own GPS to beacon GPS,
+> slant-corrected with depth) and the measured `delta_us`, it solves
+> `offset_us = delta_us − true_slant / c · 1e6` and folds that into one window.
+> It **locks** after `calib_min_samples` and keeps that value once the beacon
+> stops sending position. The offset and its source are `offset_us` /
+> `offset_src` (`config` → `auto-provisional` → `auto-locked`). Set
+> `position_seed_count` at least to `calib_min_samples` so the window can lock.
+> Auto-calibration only removes a *constant* bias. It cannot fix a `delta_us`
+> that drifts because the two modems are not sharing a PPS-disciplined epoch.
 
 ### `owtt_inference_node.launch` arguments
 

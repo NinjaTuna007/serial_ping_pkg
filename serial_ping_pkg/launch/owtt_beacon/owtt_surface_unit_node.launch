@@ -26,7 +26,7 @@
 
     <!-- OWTT range conversion -->
     <arg name="owtt_offset_us" default="771600.0" description="Constant offset subtracted from delta (microseconds)"/>
-    <arg name="auto_calibrate" default="true" description="Learn offset_us per modem pair from the beacon's seeded GPS"/>
+    <arg name="auto_calibrate" default="true" description="Learn this unit's one offset_us from the beacon's seeded GPS"/>
     <arg name="default_sound_velocity" default="1500.0" description="Sound speed (m/s) until smarc/sound_velocity or the beacon reports one"/>
 
     <!-- This surface unit + tracked beacon -->
