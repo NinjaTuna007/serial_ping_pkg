@@ -155,8 +155,8 @@ class SurfaceUnit:
             except (TypeError, ValueError):
                 pass
 
-        # The offset for this modem pair: auto-calibrated while the beacon
-        # seeds its GPS, else the configured one.
+        # The unit's one offset: from any telemetry that carries position, else
+        # the configured one.
         offset_us, offset_src = self._resolve_offset(pending.modem_id, delta_us, c, pending.telemetry)
         rng = ti.delta_to_range_m(delta_us, offset_us, c)
 
@@ -201,10 +201,10 @@ class SurfaceUnit:
         c: float,
         telemetry: dict,
     ) -> tuple[float, OffsetSource]:
-        """Feed this delta to the calibrator if the beacon seeded its GPS, then return its offset.
+        """Feed this delta to the calibrator when the telemetry carries a position, then return its offset.
 
-        The true range is the slant from our antenna to the beacon's seeded
-        position at its reported depth (0 if it sent none).
+        The true range is the slant from this unit's GPS to that position, at
+        the reported depth (0 if it sent none).
         """
         beacon_pos = telemetry.get('position')
         if (self.auto_calibrate and beacon_pos is not None

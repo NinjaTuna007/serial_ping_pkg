@@ -8,10 +8,10 @@ broadcasts. For each telemetry frame it:
 
          range = (delta_us - offset_us) * 1e-6 * sound_velocity
 
-     ``offset_us`` is one offset for this unit. While the beacon
-     seeds its own GPS in telemetry (``position_seed_count``), the unit knows the
-     true range (own GPS vs. beacon GPS) and solves ``offset_us = delta_us -
-     true_slant / c * 1e6``, then locks it and uses it after seeding stops.
+     ``offset_us`` is one offset for this unit. A telemetry frame that
+     carries ``position`` is a sample: the true range is this unit's GPS to
+     that position, and ``offset_us = delta_us - true_slant / c * 1e6``. It
+     locks after ``calib_min_samples`` of those samples.
 
   3. publishes the range locally on ROS, plus the stick's acoustic contact
      document on ``waraps/sensor/acoustic``, and
@@ -77,7 +77,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # dropped before it reaches MQTT / triangulation.
         self.min_range_m = self.declare_parameter('owtt.min_range_m', 0.0).get_parameter_value().double_value
         self.max_range_m = self.declare_parameter('owtt.max_range_m', 0.0).get_parameter_value().double_value
-        # One offset for this unit, from the beacon's seeded GPS:
+        # One offset for this unit, from any telemetry that carries position:
         # offset = delta_us - true_slant_range / c * 1e6. Locks after
         # calib_min_samples and is then used in place of owtt.offset_us.
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
@@ -103,7 +103,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             offset_calibrator=OffsetCalibrator(
                 configured_offset_us=offset_us,
                 min_samples=calib_min_samples,
-                # No gate: every sample the beacon seeds counts, as before.
+                # No gate: every sample that carries a position counts.
                 max_hacc_m=None,
                 max_offset_mad_us=None,
             ),

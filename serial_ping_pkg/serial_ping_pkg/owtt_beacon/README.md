@@ -72,9 +72,13 @@ owns the Teensy port and must be running. The nodes talk to it over ROS through
 `DriverClient`, using the driver's **relative** topic/service names (from
 `succorfish_msgs/Topics`):
 
-- `succorfish/tx` (`std_msgs/String`) — outbound command, client→driver (the
-  driver appends the terminator)
-- `succorfish/rx` (`succorfish_msgs/SerialLine`) — inbound lines, driver→clients
+- `succorfish/tx` (`std_msgs/String`) — outbound text, client→driver (the
+  driver appends the terminator). `$Y` goes here
+- `succorfish/tx_bytes` (`succorfish_msgs/SerialFrame`) — outbound bytes, no
+  terminator. `$K` and a binary `$B` go here
+- `succorfish/rx` (`succorfish_msgs/SerialLine`) — inbound text lines, driver→clients
+- `succorfish/rx_bytes` (`succorfish_msgs/SerialFrame`) — every inbound frame as
+  bytes. The surface unit reads `#B` here
 - `succorfish/connected` (`std_msgs/Bool`, latched) — link up/down
 - `succorfish/send_command` (`succorfish_msgs/SendCommand` service) — synchronous
   request/response
@@ -100,12 +104,12 @@ Subscribes, relative to the `robot_name` namespace the launch puts it in:
 - `acoustic_telemetry` (`std_msgs/String`) — `START_TELEMETRY` / `STOP_TELEMETRY`
   from `acoustic_cmd_node`
 
-Sends `$Y…T…` (transmitter config) then periodic `$K<payload>` once the modem
-confirms with `#A<own_id>`. Outbound commands go via `DriverClient.write` to
-`succorfish/tx`; inbound lines (the `#A` confirmation, control broadcasts)
-arrive on the `succorfish/rx` callback. On any
-exit it returns the Teensy to WIRE mode by publishing `$Y<own_id>W` on
-`succorfish/tx`, flushed before shutdown (see *Serial link*).
+Sends `$Y…T…` (transmitter config) on `succorfish/tx`, then periodic
+`$K<payload>` on `succorfish/tx_bytes`, once the Teensy confirms with
+`#Y,OK,<own_id>`. `#A` is the address ack, not that confirmation. This node's
+serial callback is those config lines. On any exit it returns the Teensy to
+WIRE mode by publishing `$Y<own_id>W` on `succorfish/tx`, flushed before
+shutdown (see *Serial link*).
 
 `position_seed_count` (default 0): force-include the beacon's own GPS in the
 first N broadcasts even if `position` isn't a permanent field, then drop it —
@@ -113,26 +117,28 @@ just enough to seed the inference node's branch lock before going silent on
 position (handy if the beacon surfaces for a GPS fix and then dives).
 
 **Telemetry command channel.** The beacon does **not** broadcast telemetry
-until commanded (unless `autostart:=true`). It listens — even in transmitter
-mode the Teensy forwards received broadcasts to the host — for a DCCL
-`Command` addressed to its own modem id:
+until commanded (unless `autostart:=true`). It does not hear the command
+itself. `acoustic_cmd_node` hears the DCCL `Command`, publishes
+`START_TELEMETRY` or `STOP_TELEMETRY` on `acoustic_telemetry`, and sends the
+OK. This node only subscribes to that topic.
 
 
-| heard command                         | effect                       | ack                                      |
-| ------------------------------------- | ---------------------------- | ---------------------------------------- |
-| `START_TELEMETRY` with `dest` = this beacon | begin broadcasting telemetry | DCCL `OK` back to the commander (`$B`) |
-| `STOP_TELEMETRY` with `dest` = this beacon  | stop broadcasting telemetry  | DCCL `OK` back to the commander (`$B`) |
+| heard on `acoustic_telemetry` | effect |
+| ----------------------------- | ------ |
+| `START_TELEMETRY` | begin broadcasting telemetry |
+| `STOP_TELEMETRY` | stop broadcasting telemetry |
 
 
-A command whose `dest` is some other modem is ignored, so one start does not
-turn on every beacon in range. The ack is **idempotent**: the beacon replies
-`OK` to every valid command, even when its state doesn't change. The surface
-units / inference service re-send until they hear an `OK`. By default any
-sender is accepted; restrict with `acoustic_cmd.launch`'s
+`acoustic_cmd_node` ignores a command whose `dest` is some other modem, so one
+start does not turn on every beacon in range. It acks a repeated seq too, so
+the surface units and the inference service can re-send until they hear an
+`OK`. By default any sender is accepted; restrict with `acoustic_cmd.launch`'s
 `telemetry_senders:="067,069"`.
-The ack goes out immediately (not on the PPS schedule). After a stop, the
-Teensy's stored telemetry ages out within a few epochs, so a few residual
-broadcasts may still go out before it falls silent.
+The OK is one `$B` from `acoustic_cmd_node`, after the leader's broadcast is
+off the air and with 1 s clear of the next slot. It is not this node's `$K`,
+and it does not go out on the PPS schedule. After a stop the Teensy keeps the
+stored `$K` for one more epoch (`payload_valid_epochs` is 1; this node never
+sends `$ZPAYLOADTTL`), so one residual broadcast can still go out.
 
 ### `owtt_surface_unit_node` (surface unit / receiver)
 
@@ -253,24 +259,23 @@ false. `telemetry_senders` lists the modems allowed to start or stop the
 beacon; empty means anyone.
 
 ```bash
-# Beacon (on the beacon vehicle, e.g. lolo). Position, depth, sound velocity
-# and speed go out on every broadcast.
+# One driver per vehicle, Teensy profile, in that vehicle's namespace.
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=lolo
 ros2 launch serial_ping_pkg acoustic_cmd.launch \
     robot_name:=lolo own_modem_id:=007 handle_telemetry:=true
 ros2 launch serial_ping_pkg owtt_beacon_node.launch \
-    beacon_name:=lolo own_modem_id:=007 \
+    beacon_name:=lolo own_modem_id:=007 robot_name:=lolo \
     telemetry_fields:="['position','depth','svs','speed']" \
     position_seed_count:=0 \
     send_period_s:=0.2 broadcast_interval_s:=5
 
-
-# Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=floatsam_usv_0
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_0 unit_name:=floatsam_usv_0 own_modem_id:=067 \
     beacon_name:=lolo beacon_modem_id:=007 commander:=true \
     mqtt_host:=20.240.40.232 mqtt_port:=1884
 
-# Surface unit 2 — a listener (commander defaults to false)
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=floatsam_usv_1
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_1 unit_name:=floatsam_usv_1 own_modem_id:=069 \
     beacon_name:=lolo beacon_modem_id:=007 \
@@ -336,7 +341,7 @@ with `--ros-args -p`.
 | `broadcast_interval_s`                           | `5`                                                    | Teensy on-air cadence in PPS epochs (firmware accepts 1..3600)       |
 | `mode`                                           | `transmitter`                                          | `transmitter`                                                        |
 | `beacon_name`                                    | `lolo`                                                 | beacon name in logs (sources are under `robot_name`)                     |
-| `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`                    | subset of those four; position stays in every packet                 |
+| `telemetry_fields`                               | `position`, `depth`, `svs`, `speed`                    | subset of those four. `position` is added for the first `position_seed_count` broadcasts only when it is not already in this list |
 | `send_period_s`                                  | `0.2`                                                  | how often the host pushes a fresh `$K` to the Teensy                 |
 | `position_seed_count`                            | `0`                                                    | extra GPS bursts only when `position` is not already in the field list |
 | `autostart`                                      | `false`                                                | begin broadcasting without waiting for `START`                       |
@@ -356,7 +361,7 @@ with `--ros-args -p`.
 | `own_modem_id`                                   | `067`                                                  | this unit's own modem address (`$Y`)                                          |
 | `mode`                                           | `receiver`                                             | `receiver`                                                                    |
 | `owtt_offset_us`                                 | `771600.0`                                             | constant offset subtracted from delta (µs); fallback when not auto-calibrated |
-| `auto_calibrate`                                 | `true`                                                 | learn this unit's one `offset_us` from the beacon's seeded GPS                |
+| `auto_calibrate`                                 | `true`                                                 | learn this unit's one `offset_us` from telemetry that carries position |
 | `default_sound_velocity`                         | `1500.0`                                               | fallback c if neither the beacon nor `smarc/sound_velocity` gives one         |
 | `unit_name`                                      | `surface_unit`                                         | this unit's name in MQTT reports (own GPS is `smarc/latlon` under `robot_name`) |
 | `commander`                                      | `false`                                                | **exactly one** unit `true`: only it transmits acoustic START/STOP            |
@@ -364,33 +369,32 @@ with `--ros-args -p`.
 | `beacon_modem_id`                                | `007`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
 | `mqtt_host` / `mqtt_port`                        | (required)                                             | broker; an empty host or a port of 0 does not start               |
-| `mqtt_username` / `mqtt_password`                | `/`                                                    | broker auth (optional)                                                        |
+| `mqtt_username` / `mqtt_password`                | empty                                                  | broker auth (optional)                                                        |
 | `mqtt_topic_prefix`                              | `tuper/owtt_beacon`                                    | report topic context/subcontext                                               |
 
 
 Parameters without a launch argument (set with `--ros-args -p`):
 `owtt.min_range_m` / `owtt.max_range_m` (`0.0` /
 `0.0`: drop ranges outside this band; negative = bad offset or sync, max 0 = no
-cap), `owtt.calib_min_samples` (`5`, seeded samples whose median becomes the
-locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
+cap), `owtt.calib_min_samples` (`5`: the last five position samples, and their median is the locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
 `mqtt.keepalive` (`30` s).
 
 > Sound velocity priority at the surface unit: **beacon's broadcast `svs`** →
 > own `smarc/sound_velocity` → `default_sound_velocity`. Enable `svs` on the beacon to use
 > the in-situ value.
 
-> **Auto-calibrated offset.** One offset for this surface unit, not one per
-> modem. Rather than trusting a fixed (and easily wrong) `owtt_offset_us`, the
-> unit self-calibrates while the beacon **seeds its GPS** in telemetry
-> (`position_seed_count`). Knowing the true range (own GPS to beacon GPS,
-> slant-corrected with depth) and the measured `delta_us`, it solves
-> `offset_us = delta_us − true_slant / c · 1e6` and folds that into one window.
-> It **locks** after `calib_min_samples` and keeps that value once the beacon
-> stops sending position. The offset and its source are `offset_us` /
-> `offset_src` (`config` → `auto-provisional` → `auto-locked`). Set
-> `position_seed_count` at least to `calib_min_samples` so the window can lock.
-> Auto-calibration only removes a *constant* bias. It cannot fix a `delta_us`
-> that drifts because the two modems are not sharing a PPS-disciplined epoch.
+> **Auto-calibrated offset.** One offset for this surface unit. Any telemetry
+> frame that carries `position` is a sample: the default field list includes
+> position, and `position_seed_count` is 0, so the window locks from ordinary
+> broadcasts. `position_seed_count` has to reach `calib_min_samples` only when
+> position is not in `telemetry_fields`. The true range is own GPS to the
+> beacon GPS, slant-corrected with depth. The unit solves
+> `offset_us = delta_us − true_slant / c · 1e6` and folds that into the one
+> window. It **locks** after `calib_min_samples`. The offset and its source
+> are `offset_us` / `offset_src` (`config` → `auto-provisional` →
+> `auto-locked`). Auto-calibration only removes a *constant* bias. It cannot
+> fix a `delta_us` that drifts because the two modems are not sharing a
+> PPS-disciplined epoch.
 
 ### `owtt_inference_node.launch` arguments
 
@@ -447,16 +451,17 @@ talk over each other. Pick whichever unit has the best link to the beacon.
 hears it relays the ack, so the commander doesn't have to be the one that hears
 back. Reliability scales with the number of units.
 - **Idempotent + retried.** The inference node re-publishes the command every
-`command_repeat_s` until it sees a matching `cmd_ack`; the beacon always re-acks.
-Lost commands/acks simply get re-sent within `command_timeout_s`.
+`command_repeat_s` until it sees a matching `cmd_ack`. `acoustic_cmd_node`
+acks a repeated seq too. Lost commands and acks get re-sent within
+`command_timeout_s`.
 - **De-duped.** Each command carries a `request_id`; units ignore a request they've
 already acked, and the service matches the ack by `request_id`.
 - **Serialized.** A second `/start` while one is in flight returns `success=False`
 ("already in progress") rather than racing.
-- **Fresh start.** A successful `/start` **re-initialises the filter**: the
-two-hypothesis tracker, last published fix, and all buffered range reports are
-cleared, so each run begins estimation from scratch (no stale pre-START data).
-`/stop` leaves the filter state untouched.
+- **Fresh start.** A successful `/start` or `/stop` clears the filter: the
+two-hypothesis tracker, the last published fix, and the buffered range
+reports. `/start` begins estimation from scratch. `/stop` clears it so the
+estimate stops, instead of coasting out the freshness window.
 
 Returns `std_srvs/Trigger`: `success=True` with the acking unit on confirmation,
 or `success=False` with a timeout message after `command_timeout_s`.
@@ -479,7 +484,8 @@ and your map view with no Teensy/modem. It loops until Ctrl+C, and the trajector
 is periodic (each lap starts/ends at the same point).
 
 ```bash
-# Terminal 1 — fake data (defaults: local broker localhost:1883, lolo, 2 buoys, ~1.5 m/s).
+# Terminal 1 — fake data (defaults: local broker localhost:1883, lolo, 2 buoys,
+# circle radius 30 m, period 100 s, about 1.9 m/s).
 # --autostart streams immediately; drop it to drive via the /start /stop services.
 ros2 run serial_ping_pkg owtt_fake_mqtt --autostart
 # Terminal 2 — the real inference node, same broker and beacon
@@ -598,10 +604,8 @@ true position stays put** (or moves smoothly within the ≤2 m/s budget). With
 hypotheses**, propagates each with a constant-velocity model capped at
 `inference.max_speed_mps`, and scores them by accumulated motion-consistency
 (prediction error + an over-speed penalty). The ghost accrues cost and is
-demoted to `estimate_alt`; the survivor becomes `estimate`. This also recovers
-from a wrong initial lock once the geometry changes (validated: recovers within
-~3 epochs after ~24° of baseline rotation), and the CV clamp rejects single bad
-fixes (frozen/outlier ranges). Set `motion_model:=false` for a memoryless fix.
+demoted to `estimate_alt`; the survivor becomes `estimate`. The speed clamp
+rejects a single jump. Set `motion_model:=false` for a memoryless fix.
 
 ### Position seeding (lock the branch instantly)
 
@@ -613,7 +617,7 @@ drop position to save acoustic bytes and let the converged tracker continue.
 
 ### Smooth output (prediction between fixes)
 
-Ranges only arrive about once per second, so a fix published on each measurement
+Ranges arrive on the beacon's broadcast (default 5 s), so a fix published on each measurement
 would visibly *jump*. Instead the node hands the latest fix **and its velocity**
 (from the winning hypothesis, or the range-only EKF) to a fast publish timer that
 re-emits `estimate` every `inference.publish_period_s` (default 0.1 s), dead-

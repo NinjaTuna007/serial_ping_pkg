@@ -28,8 +28,7 @@ broadcast out: $B<nn><lat>,<lon>[,<depth>[,<heading>]]     (nn = payload length)
 receive in:    #B<modem-id(3)><nn><lat>,<lon>[,<depth>[,<heading>]]\r\n
 ```
 
-Depth and heading go out once the vehicle has published them; until then the
-frame carries only lat/lon (or lat/lon/depth).
+Depth goes out once the vehicle has published it. Heading goes out only after a depth has arrived; a heading on its own stays off the frame. Until then the frame carries lat/lon, or lat/lon/depth.
 
 Lat/lon are 7 decimal places (~1 cm), depth is centimetres (`DDD.DD`), heading
 is integer degrees. Defaults live in `serial_ping_pkg.common.ascii_on_air`.
@@ -54,7 +53,7 @@ This path stays **ASCII digits** (not DCCL); see
 
 ```bash
 ros2 launch serial_ping_pkg smarc_pos_broadcast_node.launch \
-  robot_name:=lolo
+  robot_name:=lolo start_driver:=true
 ```
 
 Runs in the `robot_name` namespace and subscribes to `smarc/latlon`,

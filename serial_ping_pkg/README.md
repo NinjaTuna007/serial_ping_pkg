@@ -163,16 +163,14 @@ README for the full command lines, and the
 points:
 
 ```bash
-# 0) The serial bridge (pick the profile for your hardware) -- keep it running
-ros2 launch succorfish_driver succorfish_driver.launch                 # 9600 / ttyUSB (Succorfish)
-ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy # 115200 / ttyACM (OWTT stack)
-
-# Relay one robot's position over the modem (acoustic_relay)
+# One driver per vehicle, in that vehicle's namespace.
+ros2 launch succorfish_driver succorfish_driver.launch namespace:=lolo
 ros2 launch serial_ping_pkg smarc_pos_broadcast_node.launch robot_name:=lolo
-ros2 launch serial_ping_pkg smarc_pos_receiver_node.launch robot_name:=relay_lolo modem_id:=007
 
-# OWTT leader / follower (tuper_owtt, Teensy front-end)
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_1
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1
+
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_3
 ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
 ```
 
@@ -213,7 +211,7 @@ pseudo-terminal and the application node together, and assert the traffic over
 the driver's ROS interface (so the driver must be built/sourced for those):
 
 ```bash
-# Logic + full-stack tests directly
+# From the package directory that contains test/ (serial_ping_pkg/serial_ping_pkg)
 python3 -m pytest test/ -q
 
 # Or via colcon

@@ -20,7 +20,8 @@ These nodes do **not** open a serial port. Start the
 profile first and keep it in the same namespace as the node:
 
 ```bash
-ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy
+# namespace is that node's robot_name
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_1
 ```
 
 Everything the nodes send/receive travels over the driver's relative ROS
@@ -146,6 +147,7 @@ stays protocol-agnostic — it just replays the opaque string the node registere
 | Direction | Topic | Type | Notes |
 |-----------|-------|------|-------|
 | Subscribe | `smarc/latlon` (`smarc_msgs` `POS_LATLON_TOPIC`, in the `robot_name` namespace) | `geographic_msgs/GeoPoint` | GPS liveness only: pushes stop after `leader.max_position_age_s` of silence |
+| Subscribe | `smarc/depth` (`DEPTH_TOPIC`) | `std_msgs/Float32` | depth (+down) packed into the Pose when a sample has arrived |
 | tf | `<robot_name>/modem_link` (`serial_ping_interfaces` `Links.MODEM_LINK`) in `utm_<zone>_<band>` | | modem position |
 | Driver out | `$K<nn><dccl pose>` on `succorfish/tx_bytes` | `succorfish_msgs/SerialFrame` | modem position, packed as DCCL Pose + CRC-8 ([proto/README.md](../../proto/README.md)) |
 
@@ -197,7 +199,7 @@ changes in the field as arguments; any other parameter can still be set with
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `teensy.listen_for_modem_id` | `000` | modem id to wait for before broadcasting (`000` = go first) |
-| `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
+| `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1..3600) |
 | `robot_name` | (empty, required) | tf prefix of this vehicle's links; the modem frame is `<robot_name>/modem_link` |
 | `leader.send_period_s` | `1.0` | how often to push a DCCL Pose (`$K`) between keys. The pose the modem sends is pushed again in the 0.2 s before the key |
 
@@ -281,7 +283,7 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 | `--wire` / `--receiver` / `--transmitter` | — | build a `$Y<id><mode>` command instead of a raw string |
 | `--id` | `101` | own modem id for the builder flags |
 | `--listen` | `000` | transmitter: modem id to wait for (`000` = go first) |
-| `--epochs` | `1` | transmitter: broadcast cadence in epochs (1–4) |
+| `--epochs` | `1` | transmitter: broadcast cadence in epochs (1..3600) |
 
 > The serial device/baud are set on the driver, not here. If the driver isn't
 > running, `teensy_cmd` reports the service is unavailable and exits non-zero.
@@ -296,7 +298,7 @@ ros2 run serial_ping_pkg teensy_cmd '$P002' --ros-args -r __ns:=/teensy
 > line. A parameter you do not set keeps the default in the node's code; set
 > any parameter without a launch argument with `--ros-args -p`.
 
-### Leader (transmitter) — every argument, shown at its default
+### Leader (transmitter) — the arguments you usually set
 
 ```bash
 ros2 launch serial_ping_pkg owtt_leader_node.launch \
@@ -317,13 +319,19 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 |-----|---------|-------|
 | `own_modem_id` | `007` | this leader's modem address → `$Y007T…` |
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
-| `broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
+| `broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1..3600) |
 | `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. |
 | `send_period_s` | `1.0` | how often a Pose is pushed between keys; the one on the air is pushed again in the 0.2 s before the key |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
 | `serial_port` | (empty) | driver port with `start_driver:=true`; empty = the profile's default |
+| `max_position_age_s` | `5.0` | stop `$K` if `smarc/latlon` has been silent this long |
+| `payload_ttl_epochs` | `1` | Teensy `$ZPAYLOADTTL`: expire a stored `$K` after this many PPS epochs (0 = never) |
+| `start_driver` | `false` | also launch `succorfish_driver` in `driver_namespace` |
+| `driver_profile` | `teensy` | `teensy` (115200/ttyACM) or `succorfish` (9600/ttyUSB) |
+| `driver_namespace` | `robot_name` | namespace of that driver |
+| `use_sim_time` | `false` | run on `/clock` |
 
-### Follower (receiver) — every argument, shown at its default
+### Follower (receiver) — the arguments you usually set
 
 ```bash
 ros2 launch serial_ping_pkg owtt_follower_node.launch \
@@ -355,15 +363,24 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 | `own_modem_id` | `101` | this receiver's modem address → `$Y101R` |
 | `mode` | `receiver` | `receiver` or `wire` (passive passthrough) |
 | `serial_port` | (empty) | driver port with `start_driver:=true`; empty = the profile's default |
+| `broadcast_interval_s` | `4` | seconds between leader broadcasts; `$Y` retries keep out of each one |
+| `broadcast_offset_s` | `0.0` | seconds after a UTC second divisible by `broadcast_interval_s` that a leader broadcast starts |
+| `ignore_pps_after_s` | `0` | holdover: seconds after which the Teensy ignores PPS (0 = never) |
+| `sound_velocity_robot` | (empty) | whose `smarc/sound_velocity` to read; empty = this robot |
+| `start_driver` | `false` | also launch `succorfish_driver` in `driver_namespace` |
+| `driver_profile` | `teensy` | `teensy` (115200/ttyACM) or `succorfish` (9600/ttyUSB) |
+| `driver_namespace` | `robot_name` | namespace of that driver |
+| `driver_backend` | `serial` | `serial` (real port) or `test` |
+| `use_sim_time` | `false` | run on `/clock` |
 
 ### Common recipes
 
 ```bash
-# 0) Always start the driver first (Teensy profile owns the port)
-ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy
-
-# Defaults (driver on its teensy profile)
+# One driver per vehicle, in that vehicle's namespace.
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_3
 ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
+
+ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=leader1
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=leader1
 
 # Real bring-up over a non-default port (the config file owns port/baud now;
@@ -389,5 +406,4 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3 mode:=
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1 mode:=wire
 ```
 
-> To stop either node, press **Ctrl-C** — this always resets the Teensy back to
-> wire mode (`$YW`) before exiting.
+> To stop either node, press **Ctrl-C**. The node publishes `$Y<id>W` before it exits.
