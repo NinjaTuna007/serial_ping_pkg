@@ -27,10 +27,8 @@ def _make_client(client_id: str) -> mqtt.Client:
         return mqtt.Client(client_id=client_id)
 
 
-# The smarc / WARA-PS broker, used when a node is given no broker. Nodes pass
-# an empty host or port 0 through to MqttClient to mean "this default".
-DEFAULT_BROKER_HOST = '20.240.40.232'
-DEFAULT_BROKER_PORT = 1884
+# A node is given a broker by the launch that starts it. An empty host or a
+# port of 0 is not a broker, so MqttClient refuses to start.
 
 
 class MqttClient:
@@ -40,10 +38,12 @@ class MqttClient:
                  password: str | None = None, client_id: str = "", *, logger: NodeLogger) -> None:
         """Set up the paho client for ``host:port``; nothing connects until ``start``. Logs go to ``logger``.
 
-        An empty ``host`` or a ``port`` of 0 is the default broker (``DEFAULT_BROKER_HOST``/``_PORT``).
+        An empty ``host`` or a ``port`` of 0 raises. The launch that starts the node passes both.
         """
-        self.host = host or DEFAULT_BROKER_HOST
-        self.port = int(port) or DEFAULT_BROKER_PORT
+        if not host or int(port) <= 0:
+            raise ValueError('pass mqtt.host and mqtt.port')
+        self.host = host
+        self.port = int(port)
         self.keepalive = int(keepalive)
         self.logger = logger
         self.connected = False

@@ -113,11 +113,9 @@ class SurfaceUnitNode(WireSafeSerialNode):
         )
 
         self.mode = self.declare_teensy_mode(ti.TeensyMode.RECEIVER)
-        # MQTT is set up last, but its params are declared here, before the
-        # wire-mode return and whether or not MQTT is enabled, so they always
-        # show in `ros2 param list` and a launch value is never dropped silently.
+        # Declared before the driver connects. A missing broker fails here, before the $Y.
         mqtt_enabled = self.declare_parameter('mqtt.enabled', True).get_parameter_value().bool_value
-        # An empty host or port 0 is MqttClient's default broker.
+        # MqttClient refuses an empty host or a port of 0.
         mqtt_host = self.declare_parameter('mqtt.host', '').get_parameter_value().string_value
         mqtt_port = self.declare_parameter('mqtt.port', 0).get_parameter_value().integer_value
         mqtt_keepalive = self.declare_parameter('mqtt.keepalive', 30).get_parameter_value().integer_value
@@ -131,8 +129,18 @@ class SurfaceUnitNode(WireSafeSerialNode):
         # Lines are ignored until the node is fully initialised (guards against an
         # inbound line racing the publisher/MQTT setup below).
         self._ready = False
-        # The MQTT uplink, or None in WIRE mode and with MQTT off.
+        # Built before the driver connects, so a missing broker fails here and the
+        # $Y has not gone out. start() waits until the publishers exist.
         self.mqtt: MqttClient | None = None
+        self.cmd_topic = cmd_topic(self.mqtt_topic_prefix, self.beacon_name)
+        self.cmd_ack_topic = cmd_ack_topic(self.mqtt_topic_prefix, self.beacon_name)
+        if mqtt_enabled and self.mode is not ti.TeensyMode.WIRE:
+            self.mqtt = MqttClient(
+                mqtt_host, mqtt_port, keepalive=mqtt_keepalive,
+                username=(mqtt_username or None), password=(mqtt_password or None),
+                client_id=f"owtt_surface_{self.unit_name}", logger=self.get_logger())
+            self.mqtt.set_message_handler(self._on_mqtt)
+            self.mqtt.add_subscription(self.cmd_topic, qos=1)
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         # Everything comes on the one frames topic, text lines included, so an
@@ -168,15 +176,7 @@ class SurfaceUnitNode(WireSafeSerialNode):
             f"{self.default_sound_velocity} m/s until a sample arrives.")
 
         # --- MQTT uplink + command channel ---
-        self.cmd_topic = cmd_topic(self.mqtt_topic_prefix, self.beacon_name)
-        self.cmd_ack_topic = cmd_ack_topic(self.mqtt_topic_prefix, self.beacon_name)
-        if mqtt_enabled:
-            self.mqtt = MqttClient(
-                mqtt_host, mqtt_port, keepalive=mqtt_keepalive,
-                username=(mqtt_username or None), password=(mqtt_password or None),
-                client_id=f"owtt_surface_{self.unit_name}", logger=self.get_logger())
-            self.mqtt.set_message_handler(self._on_mqtt)
-            self.mqtt.add_subscription(self.cmd_topic, qos=1)
+        if self.mqtt is not None:
             self.mqtt.start()
             report_topic = range_topic(self.mqtt_topic_prefix, self.beacon_name, self.unit_name)
             self.get_logger().info(

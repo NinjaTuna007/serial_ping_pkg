@@ -1,14 +1,13 @@
 <?xml version="1.0"?>
 <launch>
-    <!-- Names are relative to robot_name. On the laptop that is control_center,
-         which the Foxglove layout (tuper_dashboard.json) reads. -->
+    <!-- Names are relative to robot_name. -->
     <arg name="robot_name" description="Namespace for the node, e.g. control_center"/>
     <arg name="use_sim_time" default="false" description="Run on the /clock topic (sim time) instead of wall time"/>
     <arg name="beacon_name" default="lolo" description="Beacon being triangulated; empty = any"/>
 
     <!-- MQTT downlink (subscribe to surface-unit range reports) -->
-    <arg name="mqtt_host" default="" description="MQTT broker host; empty = the default broker (mqtt_helper.DEFAULT_BROKER_HOST)"/>
-    <arg name="mqtt_port" default="0" description="MQTT broker port; 0 = the default broker's port"/>
+    <arg name="mqtt_host" description="MQTT broker host"/>
+    <arg name="mqtt_port" description="MQTT broker port"/>
     <arg name="mqtt_username" default="" description="MQTT username (optional)"/>
     <arg name="mqtt_password" default="" description="MQTT password (optional)"/>
     <arg name="mqtt_topic_prefix" default="tuper/owtt_beacon" description="MQTT topic prefix (context/subcontext)"/>

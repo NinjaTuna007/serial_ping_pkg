@@ -37,8 +37,8 @@
 
     <!-- MQTT uplink -->
     <arg name="mqtt_enabled" default="true" description="Publish range reports to MQTT"/>
-    <arg name="mqtt_host" default="" description="MQTT broker host; empty = the default broker (mqtt_helper.DEFAULT_BROKER_HOST)"/>
-    <arg name="mqtt_port" default="0" description="MQTT broker port; 0 = the default broker's port"/>
+    <arg name="mqtt_host" description="MQTT broker host"/>
+    <arg name="mqtt_port" description="MQTT broker port"/>
     <arg name="mqtt_username" default="" description="MQTT username (optional)"/>
     <arg name="mqtt_password" default="" description="MQTT password (optional)"/>
     <arg name="mqtt_topic_prefix" default="tuper/owtt_beacon" description="MQTT topic prefix (context/subcontext)"/>

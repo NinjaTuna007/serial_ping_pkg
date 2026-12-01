@@ -1,5 +1,6 @@
 """The loggers the package hands around all fit ``NodeLogger``, and MqttClient logs through one."""
 
+import pytest
 import rclpy.logging
 
 from serial_ping_pkg.common.node_logger import NodeLogger
@@ -15,6 +16,14 @@ def test_rclpy_logger_and_recording_logger_are_node_loggers() -> None:
     assert isinstance(rclpy.logging.get_logger('node_logger_test'), NodeLogger)
     assert isinstance(RecordingLogger(), NodeLogger)
     assert isinstance(_StdoutLogger(), NodeLogger)
+
+
+def test_mqtt_client_refuses_an_empty_broker() -> None:
+    """An empty host or a port of 0 is not a broker."""
+    with pytest.raises(ValueError, match='mqtt.host'):
+        MqttClient('', 1883, logger=RecordingLogger())
+    with pytest.raises(ValueError, match='mqtt.host'):
+        MqttClient('localhost', 0, logger=RecordingLogger())
 
 
 def test_mqtt_disconnect_warns_through_the_logger() -> None:

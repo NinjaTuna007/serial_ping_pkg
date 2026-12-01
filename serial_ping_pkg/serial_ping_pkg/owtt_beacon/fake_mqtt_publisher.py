@@ -55,8 +55,7 @@ Examples:
     # 3 receivers, GPS-seed first 5 reports, beacon at 12 m
     ros2 run serial_ping_pkg owtt_fake_mqtt --num-units 3 --seed-count 5 --depth 12
 
-    # the shared broker, on purpose (everyone's map sees it): pass its host and
-    # port, mqtt_helper.DEFAULT_BROKER_HOST / DEFAULT_BROKER_PORT
+    # Point it at a broker on purpose with --mqtt-host/--mqtt-port.
     ros2 run serial_ping_pkg owtt_fake_mqtt --mqtt-host <host> --mqtt-port <port>
 """
 

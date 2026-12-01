@@ -159,8 +159,7 @@ transmits the acoustic `START`/`STOP` keyword. Whichever unit hears the beacon's
 
 Subscribes MQTT `<topic_prefix>/<beacon>/range/+` (range reports) and
 `<topic_prefix>/<beacon>/cmd_ack` (command acks). Publishes, relative to its
-namespace (`robot_name`, empty by default so the names sit at the root where
-the Foxglove layout reads them):
+namespace (`robot_name`):
 
 - `owtt_beacon/<beacon>/estimate` (`sensor_msgs/NavSatFix`) — triangulated fix (or single-receiver EKF fix)
 - `owtt_beacon/<beacon>/estimate_alt` (`NavSatFix`) — mirror fix (2-receiver case, if `publish_both`)
@@ -186,9 +185,8 @@ The ROS names in this package are constants in
 ## MQTT
 
 Reports are JSON strings, mirroring the smarc2 `str_json_mqtt_bridge`
-convention. Without `mqtt_host`/`mqtt_port` the nodes use the smarc / WARA-PS
-broker, `mqtt_helper.DEFAULT_BROKER_HOST` / `DEFAULT_BROKER_PORT`
-(`20.240.40.232:1884`); pass them to use another one. The fake-publisher
+convention. Pass `mqtt_host` and `mqtt_port`; an empty host or a port of 0
+does not start. The fake-publisher
 walkthrough below runs everything on a local mosquitto, `localhost:1883`.
 Topics live under the **`tuper`** context in an **`owtt_beacon`** subcontext:
 
@@ -269,16 +267,19 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
 # Surface unit 1 — the designated COMMANDER (only one unit gets commander:=true)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_0 unit_name:=floatsam_usv_0 own_modem_id:=067 \
-    beacon_name:=lolo beacon_modem_id:=007 commander:=true
+    beacon_name:=lolo beacon_modem_id:=007 commander:=true \
+    mqtt_host:=20.240.40.232 mqtt_port:=1884
 
 # Surface unit 2 — a listener (commander defaults to false)
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_usv_1 unit_name:=floatsam_usv_1 own_modem_id:=069 \
-    beacon_name:=lolo beacon_modem_id:=007
+    beacon_name:=lolo beacon_modem_id:=007 \
+    mqtt_host:=20.240.40.232 mqtt_port:=1884
 
 # Inference (laptop) — hosts the /start /stop services
 ros2 launch serial_ping_pkg owtt_inference_node.launch \
-    robot_name:=control_center beacon_name:=lolo command_repeat_s:=4.0
+    robot_name:=control_center beacon_name:=lolo command_repeat_s:=4.0 \
+    mqtt_host:=20.240.40.232 mqtt_port:=1884
 
 # From Foxglove (service-call panels) or the laptop. Each waits for the
 # beacon's acoustic OK, relayed by a surface unit.
@@ -308,7 +309,8 @@ ros2 launch serial_ping_pkg owtt_beacon_node.launch \
 ros2 launch serial_ping_pkg owtt_surface_unit_node.launch \
     robot_name:=floatsam_1 start_driver:=false use_sim_time:=true \
     own_modem_id:=002 beacon_name:=lolo beacon_modem_id:=007 \
-    owtt_offset_us:=0.0 auto_calibrate:=false unit_name:=floatsam_1
+    owtt_offset_us:=0.0 auto_calibrate:=false unit_name:=floatsam_1 \
+    mqtt_host:=localhost mqtt_port:=1883
 ```
 
 Notes:
@@ -361,7 +363,7 @@ with `--ros-args -p`.
 | `beacon_name`                                    | `lolo`                                                 | beacon being tracked                                                          |
 | `beacon_modem_id`                                | `007`                                                  | beacon address for telemetry commands and frames; empty accepts any telemetry |
 | `mqtt_enabled`                                   | `true`                                                 | publish range reports to MQTT                                                 |
-| `mqtt_host` / `mqtt_port`                        | empty / `0`                                            | broker; empty / 0 = the smarc / WARA-PS broker                                |
+| `mqtt_host` / `mqtt_port`                        | (required)                                             | broker; an empty host or a port of 0 does not start               |
 | `mqtt_username` / `mqtt_password`                | `/`                                                    | broker auth (optional)                                                        |
 | `mqtt_topic_prefix`                              | `tuper/owtt_beacon`                                    | report topic context/subcontext                                               |
 
@@ -396,7 +398,7 @@ locked offset), `mqtt.qos` (`0`; the command channel always uses QoS 1) and
 | ----------------------------------- | ------------------- | --------------------------------------------------------------- |
 | `robot_name`                        | (required)          | node namespace, `control_center` on the laptop                  |
 | `beacon_name`                       | `lolo`              | beacon being triangulated; empty = any                          |
-| `mqtt_host` / `mqtt_port`           | empty / `0`         | broker; empty / 0 = the smarc / WARA-PS broker                  |
+| `mqtt_host` / `mqtt_port`           | (required)          | broker; an empty host or a port of 0 does not start     |
 | `mqtt_username` / `mqtt_password`   | empty               | broker auth (optional)                                          |
 | `mqtt_topic_prefix`                 | `tuper/owtt_beacon` | report and command topic prefix                                 |
 | `first_fix_prefer`                  | `north`             | which of two mirror fixes the first fix takes                   |
@@ -516,9 +518,8 @@ Other useful flags: `--num-units 1` (test the **single-receiver range-only EKF**
 `--num-units 3` (test multilateration / unique fix), `--depth 12` (reports slant
 range + telemetry depth → exercises the slant→horizontal path), `--seed-count 5`
 (beacon broadcasts its true GPS for the first 5 reports → exercises branch-locking
-/ EKF bootstrap), `--mqtt-host`/`--mqtt-port` (another broker; the shared one,
-`mqtt_helper.DEFAULT_BROKER_HOST`/`_PORT`, only on purpose: everyone's map sees
-it, and the inference node then needs the same `mqtt_host`/`mqtt_port`),
+/ EKF bootstrap), `--mqtt-host`/`--mqtt-port` (the broker; the inference node
+needs the same pair),
 `--loop-period`/`--traj-radius` (circle period/size → beacon speed),
 `--traj-offset-east`/`--traj-offset-north` (move the circle centre),
 `--buoy-baseline`/`--buoy-patrol`/`--buoy-north-gap` (buoy separation / patrol size / distance north of lolo).

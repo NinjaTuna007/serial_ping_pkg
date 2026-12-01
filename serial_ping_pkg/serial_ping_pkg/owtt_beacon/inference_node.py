@@ -127,7 +127,7 @@ class InferenceNode(Node):
         self._acked = threading.Event()
 
         self.sub_topic = range_subscription(self.mqtt_topic_prefix, beacon_sel)
-        # An empty host or port 0 is MqttClient's default broker.
+        # MqttClient refuses an empty host or a port of 0.
         mqtt_host = self.declare_parameter('mqtt.host', '').get_parameter_value().string_value
         mqtt_port = self.declare_parameter('mqtt.port', 0).get_parameter_value().integer_value
         mqtt_keepalive = self.declare_parameter('mqtt.keepalive', 30).get_parameter_value().integer_value
