@@ -12,12 +12,17 @@ into a range using::
 
     range = (delta_us - offset_us) * 1e-6 * sound_velocity
 
-``offset_us`` can be **auto-calibrated per leader modem** (same idea as the
-beacon surface unit): while this stick has a GPS fix and the leader's broadcast
-carries a position, each sample solves
-``offset = delta_us - true_range / c * 1e6``, folds it into a running median,
-and locks once its last ``calib_min_samples`` offsets agree within
-``calib_max_offset_mad_us`` (100 us, 1.4826 * MAD). A sample counts only
+``offset_us`` can be **auto-calibrated per leader modem**, against one of two
+truths (``owtt.calib_truth``). ``ping`` (the default) needs no GPS, tf or
+odometry: in its own broadcast slot (one in five, ``own_modem_id % 5``) the
+follower pings the leader it just heard (``$P<id>``) and takes that leader's
+delta at the ping's time less the one-way flight the NM3 measured
+(``tuper_owtt.ping_calibration``); once locked it pings one slot in 35 and
+logs the drift. ``gps`` is the surface unit's idea: while this stick has a GPS
+fix and the leader's broadcast carries a position, each sample solves
+``offset = delta_us - true_range / c * 1e6``. Either truth's samples fold into
+a running median, which locks once its last ``calib_min_samples`` offsets
+agree within ``calib_max_offset_mad_us`` (100 us, 1.4826 * MAD). A GPS sample counts only
 while this vehicle's own horizontal accuracy, from the pose covariance on
 ``smarc/odom``, is under ``calib_max_hacc_m`` (0.5 m); with no usable
 accuracy (none, all zero, or an odometry older than
@@ -47,8 +52,9 @@ The ``m`` keeps the token from starting with a digit, which ROS rejects.
 A modem that has not been heard yet has no topics.
 
 The module is past 300 lines because the node's parameters, the Teensy
-setup, the per-modem publishers and the auto-cal tf lookups are all wiring;
-the timing, pairing and offset logic is already pure, in ``owtt_follower``.
+setup, the per-modem publishers, the auto-cal tf lookups and the ping writes
+are all wiring; the timing, pairing, ping and offset logic is already pure, in
+``owtt_follower`` and ``ping_calibration``.
 """
 
 
@@ -56,24 +62,31 @@ from dataclasses import dataclass
 
 from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
+from rclpy.timer import Timer
 from geographic_msgs.msg import GeoPoint
 from nav_msgs.msg import Odometry
 from smarc_georef_cpp import GeorefUtils
 from rclpy.publisher import Publisher
 from std_msgs.msg import Float32, Float64
+from succorfish_driver import nm3_frame
 
 from smarc_msgs.msg import Topics
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
 from serial_ping_pkg.common.broadcast_slot import BroadcastSlot, declare_broadcast_slot
 from serial_ping_pkg.common.geo import altitude_from_depth
-from serial_ping_pkg.common.node_clock import node_seconds
+from serial_ping_pkg.common.node_clock import node_seconds, stamp_seconds
 from serial_ping_pkg.common.spin import run_node
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, horizontal_accuracy_m
+from serial_ping_pkg.common.offset_calibration import (
+    CalibrationTruth,
+    OffsetCalibrator,
+    horizontal_accuracy_m,
+)
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 from serial_ping_pkg.tuper_owtt.modem_position import modem_latlon
 from serial_ping_pkg.tuper_owtt.owtt_base import WireSafeSerialNode
 from serial_ping_pkg.tuper_owtt.owtt_follower import IgnorePpsPhase, OwttFollower
+from serial_ping_pkg.tuper_owtt.ping_calibration import PingOffsetSampler
 
 
 # Seconds between re-sends of a $ZIGNOREPPSAFTER command whose ack is missing.
@@ -127,6 +140,36 @@ class OwttFollowerNode(WireSafeSerialNode):
         # so a driver restart restarts the countdown from *now*.
         ignore_pps_after_s = self.declare_parameter('teensy.ignore_pps_after_s', 0).get_parameter_value().integer_value
         self._ignore_pps_retry_timer = None
+        # What auto-cal measures the offset against: the NM3 ping (no GPS, tf or
+        # odometry) or the two GPS positions, kept for one campaign to compare them.
+        truth_word = self.declare_parameter(
+            'owtt.calib_truth', CalibrationTruth.PING.value).get_parameter_value().string_value
+        try:
+            self.calib_truth = CalibrationTruth(truth_word)
+        except ValueError:
+            raise ValueError(
+                f"owtt.calib_truth must be one of {[truth.value for truth in CalibrationTruth]}, "
+                f"got '{truth_word}'.") from None
+
+        # robot_name is the tf prefix of this vehicle's links. Only GPS auto-cal
+        # reads the own modem position, so only it needs it. Checked before
+        # touching the Teensy so a bad launch fails without leaving it half-configured.
+        robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
+        self.mode = self.declare_teensy_mode(ti.TeensyMode.RECEIVER)
+        listens = self.mode is not ti.TeensyMode.WIRE
+        uses_tf = self.auto_calibrate and self.calib_truth is CalibrationTruth.GPS and listens
+        if uses_tf and not robot_name:
+            raise ValueError(
+                "owtt_follower_node: robot_name is empty, so there is no "
+                f"'<robot_name>/{Links.MODEM_LINK}' frame. Launch it with "
+                "robot_name:=<vehicle>, calib_truth:=ping or auto_calibrate:=false.")
+
+        # The leaders' broadcast schedule, and the frame lengths heard on it;
+        # None in WIRE mode, where this node sends nothing of its own.
+        self._slot: BroadcastSlot | None = declare_broadcast_slot(self) if listens else None
+        pings = self.auto_calibrate and self.calib_truth is CalibrationTruth.PING and listens
+        # The $P waiting for its quiet time; one at a time, as the modem tracks one ping.
+        self._ping_timer: Timer | None = None
 
         self.follower = OwttFollower(
             own_modem_id=self.own_modem_id,
@@ -135,35 +178,21 @@ class OwttFollowerNode(WireSafeSerialNode):
             offset_calibrator=OffsetCalibrator(
                 configured_offset_us=offset_us,
                 min_samples=calib_min_samples,
-                max_hacc_m=calib_max_hacc_m,
+                # No position goes into a ping sample, so it has no hAcc gate.
+                max_hacc_m=calib_max_hacc_m if self.calib_truth is CalibrationTruth.GPS else None,
                 max_offset_mad_us=calib_max_offset_mad_us,
             ),
             sound_velocity=self.default_sound_velocity,
             ignore_pps_after_s=ignore_pps_after_s,
             logger=self.get_logger(),
+            ping_sampler=PingOffsetSampler(self._slot, self.own_modem_id, self.get_logger()) if pings else None,
         )
-
-        # robot_name is the tf prefix of this vehicle's links. Only auto-cal reads
-        # the own modem position, so only auto-cal needs it. Checked before
-        # touching the Teensy so a bad launch fails without leaving it half-configured.
-        robot_name = self.declare_parameter('robot_name', '').get_parameter_value().string_value
-        self.mode = self.declare_teensy_mode(ti.TeensyMode.RECEIVER)
-        uses_tf = self.auto_calibrate and self.mode is not ti.TeensyMode.WIRE
-        if uses_tf and not robot_name:
-            raise ValueError(
-                "owtt_follower_node: robot_name is empty, so there is no "
-                f"'<robot_name>/{Links.MODEM_LINK}' frame. Launch it with "
-                "robot_name:=<vehicle>, or auto_calibrate:=false.")
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         self.georef: GeorefUtils | None = GeorefUtils(node=self) if uses_tf else None
 
         # Lines other than config ACKs are ignored until fully initialised
         # (guards against an inbound broadcast racing robots/state setup).
         self._ready = False
-
-        # The leaders' broadcast schedule, and the frame lengths heard on it;
-        # None in WIRE mode, where this node sends no $Y of its own.
-        self._slot: BroadcastSlot | None = None
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         # Everything comes on the one frames topic, text lines included, so an
@@ -178,7 +207,6 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         # Put the Teensy into receiver mode; retry until #Y,OK confirms apply,
         # out of the leaders' broadcasts (bringup passes the combined interval).
-        self._slot = declare_broadcast_slot(self)
         self.arm_config_retry(
             ti.build_config_command(ti.TeensyMode.RECEIVER, self.own_modem_id), self._slot)
 
@@ -216,11 +244,13 @@ class OwttFollowerNode(WireSafeSerialNode):
                 f"from {odom_sub.topic_name} (hAcc under {calib_max_hacc_m} m).")
 
         self._ready = True
-        cal_msg = (
-            f"auto-cal ON (samples while own hAcc <= {calib_max_hacc_m} m; lock once the last "
-            f"{calib_min_samples} offsets/leader agree within {calib_max_offset_mad_us:.0f} us)"
-            if self.auto_calibrate else "auto-cal OFF (fixed offset_us)"
-        )
+        if not self.auto_calibrate:
+            cal_msg = "auto-cal OFF (fixed offset_us)"
+        else:
+            samples = ("ping samples in this follower's own slots" if pings
+                       else f"GPS samples while own hAcc <= {calib_max_hacc_m} m")
+            cal_msg = (f"auto-cal ON ({samples}; lock once the last {calib_min_samples} "
+                       f"offsets/leader agree within {calib_max_offset_mad_us:.0f} us)")
         self.get_logger().info(
             f"OWTT follower initialised (receiver mode); leaders are opened "
             f"as owtt/m<modem_id>/ when heard; {cal_msg}, "
@@ -236,7 +266,7 @@ class OwttFollowerNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
-    def _on_serial_frame(self, data: bytes, _stamp: Time) -> None:
+    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
         """Every serial record in wire order: ``#B``/``#U`` as bytes, the rest as text.
 
         An ``#I`` pairs with the last broadcast heard, so both must come on the
@@ -250,10 +280,11 @@ class OwttFollowerNode(WireSafeSerialNode):
             if self._ready:
                 self.publish_leader_position(data)
             return
-        # The driver's own decoding of a text line.
-        self._on_serial_line(data.decode('utf-8', 'replace'))
+        # The driver's own decoding of a text line. Its stamp is when the driver
+        # read it, on the ROS clock: the ping truth times #I and #R from it.
+        self._on_serial_line(data.decode('utf-8', 'replace'), stamp_seconds(stamp))
 
-    def _on_serial_line(self, line: str) -> None:
+    def _on_serial_line(self, line: str, stamp_s: float) -> None:
         line = line.strip()
         if not line:
             return
@@ -269,7 +300,16 @@ class OwttFollowerNode(WireSafeSerialNode):
             return
         if not self._ready:
             return
-        self.range_from_owtt_delta(line)
+        sampler = self.follower.ping_sampler
+        if sampler is not None:
+            if line == nm3_frame.PING_TIMEOUT_LINE:
+                sampler.on_ping_timeout()
+                return
+            reply = nm3_frame.parse(line)
+            if reply is not None and reply.kind is nm3_frame.Nm3FrameKind.RANGE:
+                sampler.on_range_reply(reply, stamp_s)
+                return
+        self.range_from_owtt_delta(line, stamp_s)
 
     def _arm_ignore_pps_experiment(self) -> None:
         """Send the first $ZIGNOREPPSAFTER command and re-send it until acked."""
@@ -304,8 +344,12 @@ class OwttFollowerNode(WireSafeSerialNode):
         msg.altitude = altitude_from_depth(leader.depth)
         self._publishers_for(modem_id).position.publish(msg)
 
-    def range_from_owtt_delta(self, line: str) -> None:
-        """An ``#I`` line: publish the range to the leader heard last; log anything else."""
+    def range_from_owtt_delta(self, line: str, stamp_s: float) -> None:
+        """An ``#I`` line read at ``stamp_s``: publish the range to the leader heard last.
+
+        Ping that leader too when this slot is ours, even when its range was
+        held back. Anything else is logged.
+        """
         # Leader position broadcasts come as frames (publish_leader_position).
         delta_us = ti.parse_owtt_delta(line)
         if delta_us is not None:
@@ -313,15 +357,44 @@ class OwttFollowerNode(WireSafeSerialNode):
             own_hacc_m = None
             if odom is not None:
                 # Age on the node clock, from the stamp: when the fix was taken, not when it arrived.
-                odom_age_s = node_seconds(self) - (odom.header.stamp.sec + odom.header.stamp.nanosec * 1e-9)
+                odom_age_s = node_seconds(self) - stamp_seconds(odom.header.stamp)
                 own_hacc_m = horizontal_accuracy_m(odom.pose.covariance, odom_age_s)
-            ranged = self.follower.on_delta(delta_us, self._own_modem_latlon, self._own_depth_m, own_hacc_m)
+            ranged = self.follower.on_delta(
+                delta_us, stamp_s, self._own_modem_latlon, self._own_depth_m, own_hacc_m)
             if ranged is not None:
                 modem_id, range_m = ranged
                 self._publishers_for(modem_id).range.publish(Float32(data=range_m))
+            self._ping_in_our_turn()
             return
         # Anything else (e.g. classic Succorfish responses) is just logged.
         self.get_logger().debug(f"<- Teensy (unhandled): {line}")
+
+    def _ping_in_our_turn(self) -> None:
+        """Ping the leader just heard if this slot is ours, at the time the sampler says.
+
+        Not before ``#Y,OK``: the Teensy answers ``#E,Y,BUSY`` to a line sent
+        while a ``$Y`` is pending. ``DriverClient.write``, not ``SendCommand``:
+        a service call would hold the driver's TX for the whole wait.
+        """
+        if not self.config_confirmed:
+            return
+        now_s = node_seconds(self)
+        ping = self.follower.ping_command(now_s)
+        if ping is None:
+            return
+        command, send_s = ping
+        if send_s <= now_s:
+            self.send_command(command)
+            return
+        self._ping_timer = self.create_timer(send_s - now_s, lambda: self._send_ping(command))
+
+    def _send_ping(self, command: str) -> None:
+        """The ping's quiet time has come: send it once."""
+        if self._ping_timer is not None:
+            self._ping_timer.cancel()
+            self.destroy_timer(self._ping_timer)
+            self._ping_timer = None
+        self.send_command(command)
 
     def _own_modem_latlon(self) -> tuple[float, float] | None:
         """This vehicle's modem (lat, lon) from tf, or None (warned) until tf has it."""

@@ -8,6 +8,10 @@ byte for byte is frozen, and both its position and range are held back),
 turns a delta into a range through the per-pair offset, and runs the
 holdover experiment's ``$ZIGNOREPPSAFTER`` exchange.
 
+The offset auto-calibrates against one of two truths. With a
+``PingOffsetSampler`` it is the NM3 ping (no GPS, tf or odometry); without one,
+the leader's broadcast position against this modem's own from tf.
+
 Messages go to a ``NodeLogger``.
 """
 
@@ -27,6 +31,7 @@ from serial_ping_pkg.common.offset_calibration import (
     calibrated_offset_us,
 )
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
+from serial_ping_pkg.tuper_owtt.ping_calibration import PingOffsetSampler
 
 # A leader whose decoded GPS repeats byte-for-byte this many times in a row is
 # treated as frozen (e.g. its bringup died and the Teensy keeps re-broadcasting
@@ -75,14 +80,19 @@ class OwttFollower:
         sound_velocity: float,
         ignore_pps_after_s: int,
         logger: NodeLogger,
+        ping_sampler: PingOffsetSampler | None = None,
     ) -> None:
-        """Configure from the node's parameters; ``ignore_pps_after_s`` 0 turns the experiment off."""
+        """Configure from the node's parameters; ``ignore_pps_after_s`` 0 turns the experiment off.
+
+        ``ping_sampler`` makes the ping the auto-cal truth; None leaves it GPS.
+        """
         self.own_modem_id = own_modem_id
         self.max_range_m = max_range_m
         self.auto_calibrate = auto_calibrate
         self.offset_calibrator = offset_calibrator
         self.ignore_pps_after_s = ignore_pps_after_s
         self.logger = logger
+        self.ping_sampler = ping_sampler
         # Set by the node's subscription.
         self.sound_velocity = sound_velocity
         self.holdover_phase = IgnorePpsPhase.IDLE
@@ -142,12 +152,15 @@ class OwttFollower:
     def on_delta(
         self,
         delta_us: float,
+        stamp_s: float,
         own_modem: Callable[[], tuple[float, float] | None],
         own_depth_m: float | None,
         own_hacc_m: float | None,
     ) -> tuple[str, float] | None:
         """A ``#I`` delta: (modem_id, range_m) for the latest broadcast's leader, or None (logged).
 
+        ``stamp_s`` is when the ``#I`` was read (the driver's stamp, ROS
+        clock s); the ping truth places the delta in time from it.
         ``own_modem`` gives this vehicle's modem (lat, lon) from tf, or None;
         it is only called when the delta can be an auto-cal sample.
         ``own_depth_m`` is this vehicle's depth (+down), None for one with no
@@ -160,6 +173,9 @@ class OwttFollower:
             return None
         modem_id = ti.normalize_modem_id(self._pending_modem_id)
         track = self._track(self._pending_modem_id)
+        # The ping truth needs no position, so a frozen leader position still calibrates.
+        if self.auto_calibrate and self.ping_sampler is not None:
+            self._fold_ping_sample(modem_id, delta_us, stamp_s)
         if track.stale:
             self.logger.debug(f"[{modem_id}] range suppressed: leader position is frozen/stale.")
             return None
@@ -176,6 +192,29 @@ class OwttFollower:
             f"[{modem_id}] delta={delta_us} us, offset={offset_us:.0f} us "
             f"({offset_src.value}), c={self.sound_velocity} m/s -> range={rng:.3f} m")
         return modem_id, float(rng)
+
+    def ping_command(self, now_s: float) -> tuple[str, float] | None:
+        """The ``$P`` for the leader of the last paired delta, and when to send it; None when not now.
+
+        Asked after every paired ``#I``, also one whose range was held back:
+        a configured offset far enough off gives unphysical ranges, and the
+        ping is what corrects it. None with GPS truth or auto-cal off.
+        """
+        if not self.auto_calibrate or self.ping_sampler is None or self._pending_modem_id is None:
+            return None
+        modem_id = ti.normalize_modem_id(self._pending_modem_id)
+        locked = self.offset_calibrator.offset_for(modem_id)[1] is OffsetSource.AUTO_LOCKED
+        return self.ping_sampler.ping_command(modem_id, now_s, locked)
+
+    def _fold_ping_sample(self, modem_id: str, delta_us: float, stamp_s: float) -> None:
+        """Hand the delta to the ping sampler; fold the offset sample it gives back, if any."""
+        offset_now_us, _ = self.offset_calibrator.offset_for(modem_id)
+        offset_sample_us = self.ping_sampler.on_delta(
+            modem_id, delta_us, stamp_s, offset_now_us, self.sound_velocity)
+        if offset_sample_us is not None:
+            calibrated_offset_us(
+                self.offset_calibrator, self.logger, f'leader {modem_id}', self.own_modem_id,
+                modem_id, offset_sample_us, CalibrationTruth.PING, own_hacc_m=None)
 
     def _track(self, modem_id: str) -> _LeaderTrack:
         return self._leaders.setdefault(ti.normalize_modem_id(modem_id), _LeaderTrack())
@@ -200,8 +239,8 @@ class OwttFollower:
         c = self.sound_velocity
         _, source = self.offset_calibrator.offset_for(modem_id)
         # Ask tf only when the sample can be used: a locked pair takes no more.
-        wants_sample = (self.auto_calibrate and leader_pos is not None and c > 0.0
-                        and source is not OffsetSource.AUTO_LOCKED)
+        wants_sample = (self.auto_calibrate and self.ping_sampler is None and leader_pos is not None
+                        and c > 0.0 and source is not OffsetSource.AUTO_LOCKED)
         own = own_modem() if wants_sample else None
         if own is not None:
             depth_difference_m = (leader.last_depth_m or 0.0) - (own_depth_m or 0.0)

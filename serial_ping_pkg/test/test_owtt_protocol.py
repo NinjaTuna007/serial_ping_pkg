@@ -647,6 +647,7 @@ def _follower_ranges_300_m_north(own_hacc_m: float) -> tuple[list[float], str]:
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
                    '-p', 'owtt.offset_us:=0.0',
+                   '-p', 'owtt.calib_truth:=gps',
                    '-p', 'owtt.calib_min_samples:=1'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
@@ -678,3 +679,46 @@ def test_follower_does_not_auto_calibrate_without_own_accuracy():
     assert ranges and all(abs(r - 417.0) < 5.0 for r in ranges), f"expected the configured offset's 417 m; got {ranges}"
     assert 'Locked.' not in node_out
     assert 'No usable own position accuracy' in node_out
+
+
+@_skip_owtt
+def test_follower_locks_from_pings_with_no_gps_or_odometry():
+    """The follower pings the leader in its own slots and locks on the true offset with no tf and no smarc/odom.
+
+    Leader 001 keys every 2 s, 150 m away: true offset 78 ms, so its #I says 178000 us,
+    and the fake Teensy's modem answers each $P001 at 150 m. Its #B and #I come 0.7 s
+    into each slot on the wall clock, as on the HIL bench. The configured 79.5 ms would
+    give 147.75 m; locked, the range is 150 m.
+    """
+    from std_msgs.msg import Float32
+    from succorfish_driver.backends import teensy_replies
+
+    interval_s = 2
+    st = Stack(responder=lambda command: teensy_replies(command, 150.0, 1500.0),
+               profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st.start_probe()
+    ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='001'), depth=100)
+    st.start_node(exe('owtt_follower_node'),
+                  ['-p', "teensy.own_modem_id:='003'",
+                   '-p', 'owtt.calib_min_samples:=3',
+                   '-p', f'acoustic.broadcast_interval_s:={interval_s}'])
+    assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=10.0)
+
+    def pings() -> int:
+        return sum(command == '$P001' for command in st.fake.commands())
+
+    # Three answered pings, each closed by the next broadcast, lock the pair.
+    deadline = time.time() + 75.0
+    heard = 0
+    while time.time() < deadline and pings() < 4:
+        now = time.time()
+        time.sleep((interval_s - now % interval_s) + 0.7)
+        for frame in _leader_frames('001', 59.1 + heard * LAT_STEP, 18.8, '#I178000'):
+            st.fake.inject(frame)
+        heard += 1
+    time.sleep(0.5)
+    node_out, _ = st.stop()
+
+    assert pings() >= 3, f"follower sent {pings()} pings; out:\n{node_out}"
+    assert 'from the last 3 ping samples' in node_out and 'Locked.' in node_out, node_out
+    assert ranges and ranges[-1].data == pytest.approx(150.0, abs=0.01), [r.data for r in ranges]

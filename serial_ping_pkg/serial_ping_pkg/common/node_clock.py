@@ -8,6 +8,7 @@ time and does not belong here.
 
 import threading
 
+from builtin_interfaces.msg import Time
 from rclpy.node import Node
 
 # Event.wait only knows the wall clock, so a node-clock wait polls it in
@@ -18,6 +19,11 @@ POLL_S = 0.05
 def node_seconds(node: Node) -> float:
     """Node-clock time in seconds."""
     return node.get_clock().now().nanoseconds * 1e-9
+
+
+def stamp_seconds(stamp: Time) -> float:
+    """A message stamp in seconds, on whatever clock stamped it."""
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 def wait_on_node_clock(node: Node, event: threading.Event, seconds: float) -> bool:
