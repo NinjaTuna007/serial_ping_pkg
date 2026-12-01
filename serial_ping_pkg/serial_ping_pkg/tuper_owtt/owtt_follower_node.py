@@ -14,21 +14,22 @@ into a range using::
 
 ``offset_us`` can be **auto-calibrated per leader modem**, against one of two
 truths (``owtt.calib_truth``). ``ping`` (the default) needs no GPS, tf or
-odometry: in its own broadcast slot (one in five, ``own_modem_id % 5``) the
-follower pings the leader it just heard (``$P<id>``) and takes that leader's
-delta at the ping's time less the one-way flight the NM3 measured
-(``tuper_owtt.ping_calibration``); once locked it pings one slot in 35 and
-logs the drift. ``gps`` is the surface unit's idea: while this stick has a GPS
-fix and the leader's broadcast carries a position, each sample solves
-``offset = delta_us - true_range / c * 1e6``. Either truth's samples fold into
-a running median, which locks once its last ``calib_min_samples`` offsets
-agree within ``calib_max_offset_mad_us`` (100 us, 1.4826 * MAD). A GPS sample counts only
-while this vehicle's own horizontal accuracy, from the pose covariance on
-``smarc/odom``, is under ``calib_max_hacc_m`` (0.5 m); with no usable
-accuracy (none, all zero, or an odometry older than
-``offset_calibration.ODOM_MAX_AGE_S``) there is no auto-cal. The leader's own
-accuracy is not in its broadcast yet, so only this end is checked. Until a
-pair locks (or if auto-cal is off) the configured ``owtt.offset_us`` is used.
+odometry: in its own turn of the leaders' slots (one in five,
+``own_modem_id % 5``) the follower pings the leader it just heard
+(``$P<id>``) and takes that leader's delta at the ping's time less the one-way
+flight the NM3 measured (``tuper_owtt.ping_calibration``); once locked it
+pings one slot in 35 and logs the drift. ``gps`` is the surface unit's idea:
+while this stick has a GPS fix and the leader's broadcast carries a position,
+each sample solves ``offset = delta_us - true_range / c * 1e6``. Either
+truth's samples fold into a running median, which locks once its last
+``calib_min_samples`` offsets agree within ``calib_max_offset_mad_us``
+(100 us, 1.4826 * MAD). A GPS sample counts only while this vehicle's own
+horizontal accuracy, from the pose covariance on ``smarc/odom``, is under
+``calib_max_hacc_m`` (0.5 m); with no usable accuracy (none, all zero, or an
+odometry older than ``offset_calibration.ODOM_MAX_AGE_S``) there is no GPS
+sample. The leader's own accuracy is not in its broadcast yet, so only this
+end is checked. Until a pair locks (or if auto-cal is off) the configured
+``owtt.offset_us`` is used.
 
 True range is **modem-to-modem**, the slant through both depths: the leader
 broadcast carries the leader modem's lat/lon (``owtt_leader_node`` reads it from
@@ -117,12 +118,12 @@ class OwttFollowerNode(WireSafeSerialNode):
         # an RxS/decode mispair on the Teensy -- drop it. Default matches the
         # firmware's 3 s TOF ceiling at nominal 1500 m/s sound speed.
         max_range_m = self.declare_parameter('owtt.max_range_m', 4500.0).get_parameter_value().double_value
-        # Auto-calibrate offset_us per leader modem from modem-modem GPS truth:
-        # offset = delta_us - range / c * 1e6.
+        # Auto-calibrate offset_us per leader modem, against owtt.calib_truth (below).
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
         # Per-leader offset (us) until auto-cal locks; the stick fleet's measured value.
         offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
-        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
+        # Seven: the median of seven ping samples (89 us 1σ each) is about 42 us, 6 cm.
+        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 7).get_parameter_value().integer_value
         # Take an auto-cal sample only while this vehicle's own hAcc (m) is under
         # this: a float fix metres off but steady must not lock (HIL 2026-11-30: +8.3 m).
         calib_max_hacc_m = self.declare_parameter(
@@ -220,24 +221,23 @@ class OwttFollowerNode(WireSafeSerialNode):
         # node's namespace.
         self._leader_pubs: dict[str, _LeaderPublishers] = {}
 
-        # A submerged follower (LoLo) ranges through the water to the leader:
-        # auto-cal needs its depth. None until the depth topic publishes (a stick
-        # never does, and is at the surface).
-        self._own_depth_m: float | None = None
-        depth_sub = self.create_subscription(
-            Float32, Topics.DEPTH_TOPIC, self.depth_callback, 10)
-        self.get_logger().info(f"Own depth for auto-cal from {depth_sub.topic_name} when it publishes")
         sound_velocity_sub = self.create_subscription(
             Float64, PackageTopics.SOUND_VELOCITY_TOPIC, self.sound_velocity_callback, 10)
         self.get_logger().info(
             f"Subscribed to sound velocity on {sound_velocity_sub.topic_name}.")
-        # The auto-cal hAcc gate reads the pose covariance of this vehicle's
-        # odometry as the accuracy of the tf position it ranges from. On a stick
-        # smarc/odom is the u-blox fix, so this is the receiver's own accuracy. On
-        # LoLo it is the INS, whose covariance is all zero for now, so LoLo stays
-        # on the configured offset.
+        # GPS auto-cal only. A submerged follower (LoLo) ranges through the water
+        # to the leader, so the slant range needs its depth: None until the depth
+        # topic publishes (a stick never does, and is at the surface). The hAcc
+        # gate reads the pose covariance of this vehicle's odometry as the
+        # accuracy of the tf position it ranges from: on a stick the u-blox fix;
+        # on LoLo the INS, whose covariance is all zero for now, so with
+        # calib_truth:=gps LoLo stays on the configured offset.
+        self._own_depth_m: float | None = None
         self._own_odom: Odometry | None = None
         if self.georef is not None:
+            depth_sub = self.create_subscription(
+                Float32, Topics.DEPTH_TOPIC, self.depth_callback, 10)
+            self.get_logger().info(f"Own depth for auto-cal from {depth_sub.topic_name} when it publishes")
             odom_sub = self.create_subscription(Odometry, Topics.ODOM_TOPIC, self.store_odom, 10)
             self.get_logger().info(
                 f"Auto-cal: own modem position from tf frame {self.modem_frame}, its accuracy "
