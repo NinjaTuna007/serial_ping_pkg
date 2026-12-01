@@ -65,7 +65,7 @@ from std_msgs.msg import Float32, Float64
 from smarc_msgs.msg import Topics
 from serial_ping_interfaces.msg import Links
 from serial_ping_interfaces.msg import Topics as PackageTopics
-from serial_ping_pkg.common.broadcast_slot import declare_broadcast_slot
+from serial_ping_pkg.common.broadcast_slot import BroadcastSlot, declare_broadcast_slot
 from serial_ping_pkg.common.geo import altitude_from_depth
 from serial_ping_pkg.common.node_clock import node_seconds
 from serial_ping_pkg.common.spin import run_node
@@ -161,6 +161,10 @@ class OwttFollowerNode(WireSafeSerialNode):
         # (guards against an inbound broadcast racing robots/state setup).
         self._ready = False
 
+        # The leaders' broadcast schedule, and the frame lengths heard on it;
+        # None in WIRE mode, where this node sends no $Y of its own.
+        self._slot: BroadcastSlot | None = None
+
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
         # Everything comes on the one frames topic, text lines included, so an
         # #I arrives after the #B it follows on the wire (see _on_serial_frame).
@@ -174,9 +178,9 @@ class OwttFollowerNode(WireSafeSerialNode):
 
         # Put the Teensy into receiver mode; retry until #Y,OK confirms apply,
         # out of the leaders' broadcasts (bringup passes the combined interval).
-        slot = declare_broadcast_slot(self)
+        self._slot = declare_broadcast_slot(self)
         self.arm_config_retry(
-            ti.build_config_command(ti.TeensyMode.RECEIVER, self.own_modem_id), slot)
+            ti.build_config_command(ti.TeensyMode.RECEIVER, self.own_modem_id), self._slot)
 
         # Holdover experiment (stick 4): clear any prior deadline, then arm N s
         # from *now*. Requires firmware that treats N as time-since-command
@@ -240,6 +244,9 @@ class OwttFollowerNode(WireSafeSerialNode):
         the ``#B`` sent just before it, since two topics keep no order.
         """
         if data.startswith(b'#B') or data.startswith(b'#U'):
+            # Only stores the length and the time; the next $Y retry reads them.
+            if self._slot is not None:
+                self._slot.note_leader_frame(data, node_seconds(self))
             if self._ready:
                 self.publish_leader_position(data)
             return

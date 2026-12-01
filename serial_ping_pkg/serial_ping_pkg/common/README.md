@@ -63,7 +63,10 @@ for the details.
 
 Every frame it sends waits until the leader's broadcast is over, with a second
 of quiet ahead
-(`acoustic.broadcast_interval_s` 4, `acoustic.broadcast_offset_s` 0.0,
-`acoustic.broadcast_busy_s` 0.745; bringup passes the combined interval, 2 with
-two leaders), then waits about a second for the modem's `$B<nn>` echo. The
-service reply says how many sends the modem took.
+(`acoustic.broadcast_interval_s` 4, `acoustic.broadcast_offset_s` 0.0;
+bringup passes the combined interval, 2 with two leaders), then waits about a
+second for the modem's `$B<nn>` echo. How long a broadcast keeps the modems
+busy follows the longest leader frame heard in the last four periods: 0.745 s
+for a locked 24-byte pose, 0.858 s for a 33-byte holdover one. Until a leader
+frame is heard, and on a leader, which does not hear its own, it is the
+holdover length. The service reply says how many sends the modem took.

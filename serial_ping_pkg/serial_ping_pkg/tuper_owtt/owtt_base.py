@@ -153,9 +153,11 @@ class WireSafeSerialNode(Node):
         ``slot`` is the leader schedule this node's modem hears. Its modem
         answers the Teensy's address query late while it hears a leader, so
         the first ``$Y`` and each retry are kept out of that window, with
-        ``_CONFIG_QUIET_AHEAD_S`` clear before the next broadcast. A retry is
-        also jittered. A node that hears no leader passes None and sends at
-        once, then retries every ``CONFIG_RETRY_PERIOD_S``.
+        ``_CONFIG_QUIET_AHEAD_S`` clear before the next broadcast. The caller
+        hands the leader frames it hears to ``slot.note_leader_frame``, so the
+        window follows them. A retry is also jittered. A node that hears no
+        leader passes None and sends at once, then retries every
+        ``CONFIG_RETRY_PERIOD_S``.
         """
         own = str(self.own_modem_id).zfill(3)
         self._config_cmd = config_cmd
@@ -185,8 +187,19 @@ class WireSafeSerialNode(Node):
             self._config_retry_timer = None
         now_s = node_seconds(self)
         send_s = earliest_s
-        if self._config_slot is not None:
-            send_s = quiet_at(self._config_slot, earliest_s, _CONFIG_QUIET_AHEAD_S)
+        # Once confirmed the round sends nothing, so there is nothing to slot.
+        if self._config_slot is not None and not self.config_confirmed:
+            try:
+                send_s = quiet_at(self._config_slot, earliest_s, _CONFIG_QUIET_AHEAD_S)
+            except ValueError as exc:
+                # Before the first $Y this is the schedule itself: refuse to start.
+                if not self._config_sent:
+                    raise
+                # Later it is a long leader frame heard since, which leaves no
+                # clear second: go when its window ends, as acoustic_cmd does.
+                send_s = quiet_at(self._config_slot, earliest_s)
+                self.get_logger().error(
+                    f"{exc}; sending the $Y retry when the broadcast ends, without the clear second.")
         delay_s = send_s - now_s
         if delay_s <= 0.0:
             self._send_config_if_needed()

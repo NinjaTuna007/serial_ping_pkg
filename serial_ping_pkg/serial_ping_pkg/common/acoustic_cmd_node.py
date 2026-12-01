@@ -23,7 +23,10 @@ modem took at least one.
 
 Every frame (a command, a shout, an ack) waits until the leader's broadcast
 window is over (``broadcast_slot.quiet_at``) and a second of quiet lies ahead:
-the leader's modem drops a ``$B`` sent while it broadcasts, and cannot hear one. The modem answers a
+the leader's modem drops a ``$B`` sent while it broadcasts, and cannot hear one.
+The window is as long as the leader frames this node hears, and the longest
+leader pose until one is heard. A leader's modem does not hear its own
+broadcast, so a lone leader keeps that longest pose. The modem answers a
 ``$B<nn>`` it takes with ``$B<nn>``; a send waits about a second for that
 echo, and a command the modem did not take is sent again without waiting for
 an ``OK`` that cannot come.
@@ -175,8 +178,9 @@ class AcousticCmdNode(Node):
                 f'Targeted abort waits {self._ack_timeout_s:.1f}s, '
                 f'{self._max_attempts} attempts. '
                 f'Panic shouts {self._panic_shouts} times, {self._panic_gap_s:.1f}s apart, no ack. '
-                f'Sends keep out of the {self._slot.busy_s:.3f}s after each leader broadcast '
-                f'(every {self._slot.interval_s}s, offset {self._slot.offset_s:.1f}s). '
+                f'Sends keep out of each leader broadcast (every {self._slot.interval_s}s, '
+                f'offset {self._slot.offset_s:.1f}s) for the air time of the longest leader frame '
+                f'heard lately, {self._slot.busy_s(node_seconds(self)):.3f}s until one is heard. '
                 f'Telemetry commands {"on" if self._handle_telemetry else "off"}.')
 
     @staticmethod
@@ -199,7 +203,17 @@ class AcousticCmdNode(Node):
         command = ti.build_broadcast_command(blob)
         with self._send_lock:
             now_s = node_seconds(self)
-            wait_s = quiet_at(self._slot, now_s, _ECHO_WAIT_S) - now_s
+            try:
+                send_s = quiet_at(self._slot, now_s, _ECHO_WAIT_S)
+            except ValueError as exc:
+                # Startup refused a schedule with no room, so this is a long
+                # leader frame heard since. A frame that may be dropped beats
+                # one never sent: go when its window ends, without the clear
+                # second, and the echo still says whether the modem took it.
+                send_s = quiet_at(self._slot, now_s)
+                self.get_logger().error(
+                    f'{exc}; sending when the broadcast ends, without the clear second.')
+            wait_s = send_s - now_s
             if wait_s > 0.0:
                 self.get_clock().sleep_for(Duration(seconds=wait_s))
             with self._lock:
@@ -222,6 +236,8 @@ class AcousticCmdNode(Node):
         if echo is not None and data.strip() == echo:
             self._echo_event.set()
             return
+        # Only stores the length and the time; the next send reads them.
+        self._slot.note_leader_frame(data, node_seconds(self))
         parsed = ti.parse_broadcast_payload(data)
         if parsed is None:
             return

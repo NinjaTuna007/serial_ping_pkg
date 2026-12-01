@@ -197,7 +197,8 @@ changes in the field as arguments; any other parameter can still be set with
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
 | `acoustic.broadcast_interval_s` | `4` | seconds between leader broadcasts on the air (bringup passes 2 with two leaders); the first `$Y` and each retry keep out of each, with 1 s clear before the next |
 | `acoustic.broadcast_offset_s` | `0.0` | seconds after a UTC second divisible by the interval that a leader broadcast starts |
-| `acoustic.broadcast_busy_s` | `0.745` | how long the modems stay busy after a broadcast starts: the vendor air time of the 24-byte locked pose, plus the key delay and a short margin |
+
+How long each broadcast keeps the modems busy is not a parameter. It is the vendor air time of the longest leader frame heard in the last four periods, plus the key delay and a short margin: 0.745 s for a locked 24-byte pose, 0.858 s for a 33-byte holdover one, and the holdover length until a leader frame is heard.
 
 The follower does not take a leader list. The first broadcast from a modem opens `owtt/m<modem_id>/latlon` and `owtt/m<modem_id>/range` (for example `/lolo/owtt/m067/range`). A later modem does the same. The id is the three-digit address on the `#B` frame. The `m` is there because a ROS topic name cannot start with a digit.
 
