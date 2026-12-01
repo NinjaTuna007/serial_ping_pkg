@@ -269,6 +269,55 @@ def test_pairing_that_needs_a_jump_is_refused() -> None:
     assert all(geodesic_m(*g, *w) < 0.05 for g, w in zip(got, want)), 'branches swapped candidates'
 
 
+def test_lost_branch_does_not_pull_the_leader_onto_the_far_candidate() -> None:
+    """Both pairings jump, and the swapped total is the smaller one; the leader stays.
+
+    Budget over 2 s is 4 m. The leader at the origin is 7 m from one candidate
+    and 50 m from the other, so it can reach neither. The other branch sits
+    where the swapped distances add up to less, which used to walk the leader
+    onto the far candidate.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.WEST)
+    leader, lost = _at(0.0, 0.0), _at(28.0, -150.0)
+    tracker.track([leader, lost], now=0.0, reported=None, receiver_count=2)
+    near, far = _at(7.0, 0.0), _at(0.0, 50.0)
+    primary, _ = tracker.track([near, far], now=2.0, reported=None, receiver_count=2)
+    # A budget step toward the near candidate, not toward the far one.
+    assert geodesic_m(*primary, *near) < 4.0
+    assert geodesic_m(*primary, *far) > 40.0
+
+
+def test_a_small_cost_edge_does_not_swap_the_primary() -> None:
+    """Both branches track; one epoch the mirror fits a few metres better and stays the mirror.
+
+    Nothing has anchored the side, so the costs are level. A 3 m miss on the
+    primary is ordinary range noise, not a reason to swap to the other side.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
+    for k in range(15):
+        tracker.track([_at(float(k), -30.0), _at(float(k), 30.0)], now=float(k),
+                      reported=None, receiver_count=2)
+    primary, mirror = tracker.track(
+        [_at(15.0, -30.0), _at(15.0, 33.0)], now=15.0, reported=None, receiver_count=2)
+    assert geodesic_m(*primary, *_at(15.0, 33.0)) < 5.0
+    assert mirror is not None and geodesic_m(*mirror, *_at(15.0, -30.0)) < 5.0
+
+
+def test_a_settled_miss_hands_primary_to_the_branch_that_took_it() -> None:
+    """A single three-receiver fix 4 m from the primary takes over, though 4 m squared is under the hold.
+
+    The branches sit 4 m apart, so the miss costs 16. That charge is what makes
+    the branch on the fix the primary; the hold does not put the one that missed back.
+    """
+    tracker = MirrorTracker(max_speed_mps=2.0, first_fix_side=FirstFixSide.NORTH)
+    primary, _ = tracker.track([_at(0.0, -2.0), _at(0.0, 2.0)], now=0.0, reported=None, receiver_count=2)
+    assert geodesic_m(*primary, *_at(0.0, 2.0)) < 1e-6
+    cand = _at(0.0, -2.0)
+    primary, mirror = tracker.track([cand], now=1.0, reported=None, receiver_count=3)
+    assert mirror is None
+    assert geodesic_m(*primary, *cand) < 0.1
+
+
 @pytest.mark.parametrize('side, expected_north', [('north', 50.0), ('south', -50.0)])
 def test_first_two_candidate_fix_after_reset_takes_the_configured_side(side: str, expected_north: float) -> None:
     """With no history, the configured side leads, whatever order the candidates come in."""

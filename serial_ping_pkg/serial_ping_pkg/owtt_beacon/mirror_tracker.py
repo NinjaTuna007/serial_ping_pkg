@@ -36,6 +36,11 @@ _JUMP_FACTOR = 1.0
 # Cost the non-preferred side starts with on a first two-candidate fix: enough
 # to order the branches, small enough that the first real evidence overrules it.
 _FIRST_FIX_SIDE_COST = 1.0
+# The other branch takes the primary only when it is this much cheaper.
+# One epoch of ordinary range noise is a few metres, and that squared stays
+# under this, so two branches that both still fit do not trade places. A
+# mirror jump or a missed candidate adds hundreds and takes over at once.
+_PRIMARY_HOLD = 25.0
 # Branches closer than this are one (converged): keep the cheaper.
 _MERGE_DISTANCE_M = 3.0
 # Three circles meet in one point: a single candidate from this many receivers
@@ -100,6 +105,8 @@ class MirrorTracker:
         # Settled: no mirror this epoch. A reported GPS names the beacon; a
         # single candidate from three or more receivers has no mirror.
         settled = reported is not None or (len(sols) == 1 and receiver_count >= _SETTLING_RECEIVERS)
+        # Last epoch's primary, so a slightly cheaper challenger does not take it.
+        incumbent = self._hyps[0] if self._hyps else None
         if not self._hyps:
             # A first two-candidate fix has no history to choose by: the
             # configured side leads until evidence says otherwise.
@@ -145,7 +152,7 @@ class MirrorTracker:
         for h in self._hyps:
             h.unambiguous = settled
 
-        self._hyps.sort(key=lambda h: h.cost)
+        self._keep_primary(incumbent)
         primary = (self._hyps[0].lat, self._hyps[0].lon)
         mirror = None
         if len(self._hyps) > 1 and len(sols) == 2:
@@ -162,24 +169,46 @@ class MirrorTracker:
     def _new_hyp(latlon: tuple[float, float], now: float, cost: float) -> _Hypothesis:
         return _Hypothesis(lat=latlon[0], lon=latlon[1], v_east_mps=0.0, v_north_mps=0.0, t=now, cost=cost)
 
+    def _keep_primary(self, incumbent: _Hypothesis | None) -> None:
+        """Order branches by cost, but leave the incumbent first when it still fits.
+
+        ``incumbent`` is last epoch's primary. A challenger only a little
+        cheaper is one noisy epoch, not a new beacon. A branch that missed a
+        settled candidate does not get that protection: the miss is the evidence.
+        """
+        self._hyps.sort(key=lambda h: h.cost)
+        # Identity, not equality: two branches can sit on the same numbers.
+        if (incumbent is None or not any(h is incumbent for h in self._hyps)
+                or len(self._hyps) < 2 or self._hyps[0] is incumbent
+                or incumbent.unmatched):
+            return
+        if incumbent.cost - self._hyps[0].cost < _PRIMARY_HOLD:
+            self._hyps = [incumbent] + [h for h in self._hyps if h is not incumbent]
+
     def _associate_and_update(self, sols: list[tuple[float, float]], now: float, settled: bool) -> None:
-        # Pair branches with candidates by the cheapest total distance from
-        # where each branch predicts itself to be.
+        # Pair branches with candidates from where each branch predicts itself to be.
         preds = [self._predict(h, now) for h in self._hyps]
         if len(self._hyps) == 2 and len(sols) == 2:
-            ident = geodesic_m(*preds[0], *sols[0]) + geodesic_m(*preds[1], *sols[1])
-            swap = geodesic_m(*preds[0], *sols[1]) + geodesic_m(*preds[1], *sols[0])
-            # The pairing that needs fewer jumps (a branch handed a candidate
-            # it cannot reach in time) wins, whatever the distances add up to:
-            # one far-off branch can make the swap's total the smaller while
-            # it moves the near branch onto the mirror. Equal jumps: distance.
-            ident_jumps = (not self._reachable(0, sols[0], now)) + (not self._reachable(1, sols[1], now))
-            swap_jumps = (not self._reachable(0, sols[1], now)) + (not self._reachable(1, sols[0], now))
+            ident = [(0, 0), (1, 1)]
+            swap = [(0, 1), (1, 0)]
+            ident_jumps = self._jumps(ident, sols, now)
+            swap_jumps = self._jumps(swap, sols, now)
+            # Fewer jumps wins, whatever the distances add up to: one far-off
+            # branch can make the swap's total the smaller while it moves the
+            # near branch onto the mirror.
             if ident_jumps != swap_jumps:
-                use_ident = ident_jumps < swap_jumps
+                pairs = ident if ident_jumps < swap_jumps else swap
+            elif ident_jumps == 2:
+                # Neither branch can reach either candidate, so both pairings
+                # jump and the lost branch's distance decides the total. The
+                # leader (index 0) keeps the candidate it is closer to.
+                lead_ident = geodesic_m(*preds[0], *sols[0])
+                lead_swap = geodesic_m(*preds[0], *sols[1])
+                pairs = ident if lead_ident <= lead_swap else swap
             else:
-                use_ident = ident <= swap
-            pairs = [(0, 0), (1, 1)] if use_ident else [(0, 1), (1, 0)]
+                ident_total = geodesic_m(*preds[0], *sols[0]) + geodesic_m(*preds[1], *sols[1])
+                swap_total = geodesic_m(*preds[0], *sols[1]) + geodesic_m(*preds[1], *sols[0])
+                pairs = ident if ident_total <= swap_total else swap
         elif len(self._hyps) == 2 and len(sols) == 1:
             # One candidate (three receivers, or two circles that just miss)
             # belongs to one branch. Pulling the other onto it too would drag
@@ -200,6 +229,10 @@ class MirrorTracker:
                      for i in range(len(self._hyps))]
         for hi, sj in pairs:
             self._update_hyp(self._hyps[hi], preds[hi], sols[sj], now)
+
+    def _jumps(self, pairs: list[tuple[int, int]], sols: list[tuple[float, float]], now: float) -> int:
+        """How many of ``pairs`` hand a branch a candidate it cannot reach in time."""
+        return sum(not self._reachable(hi, sols[sj], now) for hi, sj in pairs)
 
     def _reachable(self, index: int, cand: tuple[float, float], now: float) -> bool:
         """True when branch ``index`` can get to ``cand`` by ``now`` without a jump."""
