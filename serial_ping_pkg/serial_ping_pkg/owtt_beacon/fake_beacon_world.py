@@ -239,7 +239,7 @@ class FakeBeaconWorld:
                 delta_us=round(rng / svs * 1e6 + config.offset_us, 1),
                 offset_us=config.offset_us,
                 # Fake ranges come straight from geometry, i.e. as if the unit
-                # had already auto-calibrated its per-pair offset.
+                # had already auto-calibrated its one offset.
                 offset_src=OffsetSource.AUTO_LOCKED,
                 sound_velocity=round(svs, 1),
                 sound_velocity_src=SoundVelocitySource.BEACON,

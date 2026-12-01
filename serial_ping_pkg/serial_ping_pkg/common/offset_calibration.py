@@ -1,14 +1,14 @@
-"""Per-modem-pair OWTT offset auto-calibration.
+"""One OWTT offset for this end, filled from every far modem.
 
-An OWTT range is ``(delta_us - offset_us) * 1e-6 * c``. ``offset_us`` is the
-fixed latency of the modem pair (TX/RX processing on both ends). One offset
+An OWTT range is ``(delta_us - offset_us) * 1e-6 * c``. ``offset_us`` is this
+clock against the leaders' shared PPS: the same number for every leader. One
 sample comes from one of two truths (``CalibrationTruth``): when both ends
 know their GPS position, ``delta_us - true_range_m / c * 1e6``; or, with no
 GPS, the delta less the one-way flight the NM3 ping measured
-(``tuper_owtt.ping_calibration``). The calibrator keeps the last
-``min_samples`` samples per modem pair, uses their median, and locks that once
-they agree (or as soon as it has them, with no agreement limit). Until a pair
-has a sample, the configured offset is used.
+(``tuper_owtt.ping_calibration``). Samples from every far modem go in one
+window. The calibrator keeps the last ``min_samples`` of them, uses their
+median, and locks once they agree (or as soon as it has them, with no
+agreement limit). Until the first sample, the configured offset is used.
 
 The follower gates its samples on two things (the surface unit takes every
 sample, as its beacon moves while it seeds):
@@ -19,8 +19,8 @@ sample, as its beacon moves while it seeds):
   A sample with no usable accuracy (unknown, or too old) is rejected too.
   Moving is fine: the leader's position comes with its broadcast and the own
   fix is at most a GPS epoch old, so each sample stands on its own.
-* ``max_offset_mad_us``: the pair locks only once its last ``min_samples``
-  offsets agree, 1.4826 * MAD within the limit. The median absorbs wave noise.
+* ``max_offset_mad_us``: the offset locks only once its last ``min_samples``
+  samples agree, 1.4826 * MAD within the limit. The median absorbs wave noise.
 
 Only this end's accuracy is checked: the leader's is not in its broadcast yet.
 The ping truth has no hAcc gate: no position goes into it.
@@ -92,14 +92,14 @@ def _offset_mad_us(offsets_us: Sequence[float]) -> float:
 
 
 @dataclass
-class _PairCalibration:
+class _OffsetWindow:
     # Offsets (us), only the last min_samples: the lock asks whether those agree.
     offsets_us: deque[float]
     locked: bool = False
 
 
 class OffsetCalibrator:
-    """Running-median offset per modem pair, keyed by the other end's modem id."""
+    """One running-median offset for this end. Every far modem's samples go in it."""
 
     def __init__(
         self,
@@ -108,7 +108,7 @@ class OffsetCalibrator:
         max_hacc_m: float | None,
         max_offset_mad_us: float | None,
     ) -> None:
-        """Fall back to ``configured_offset_us``; lock each pair after ``min_samples`` samples.
+        """Fall back to ``configured_offset_us``; lock once, after ``min_samples`` samples.
 
         ``max_hacc_m`` (m) is the hAcc gate ``calibrated_offset_us`` applies:
         a sample counts only while this end's horizontal accuracy is known and
@@ -127,40 +127,39 @@ class OffsetCalibrator:
         self.min_samples = min_samples
         self.max_hacc_m = max_hacc_m
         self.max_offset_mad_us = max_offset_mad_us
-        self._pairs: dict[str, _PairCalibration] = {}
+        self._window = _OffsetWindow(deque(maxlen=self.min_samples))
 
-    def add_sample(self, modem_id: str, offset_us: float) -> float | None:
-        """Fold one offset sample (us) into ``modem_id``'s median.
+    def add_sample(self, offset_us: float) -> float | None:
+        """Fold one offset sample (us) into the one window, whoever it was measured against.
 
-        Returns the window's 1.4826 * MAD (us) only for the sample that locks
-        the pair, so the caller logs the lock once; None otherwise. A locked
-        pair ignores further samples: the offset is a hardware constant, and
-        noise after lock would only make the ranges wander.
+        Returns the window's 1.4826 * MAD (us) only for the sample that locks,
+        so the caller logs the lock once; None otherwise. Once locked, further
+        samples are ignored: the offset is this clock against the shared PPS,
+        and noise after lock would only make the ranges wander.
         """
-        pair = self._pairs.setdefault(modem_id, _PairCalibration(deque(maxlen=self.min_samples)))
-        if pair.locked:
+        window = self._window
+        if window.locked:
             return None
-        pair.offsets_us.append(float(offset_us))
-        if len(pair.offsets_us) < self.min_samples:
+        window.offsets_us.append(float(offset_us))
+        if len(window.offsets_us) < self.min_samples:
             return None
-        mad_us = _offset_mad_us(pair.offsets_us)
+        mad_us = _offset_mad_us(window.offsets_us)
         if self.max_offset_mad_us is not None and mad_us > self.max_offset_mad_us:
             return None
-        pair.locked = True
+        window.locked = True
         return mad_us
 
-    def offset_for(self, modem_id: str) -> tuple[float, OffsetSource]:
-        """Return the offset (us) to use for ``modem_id`` now, and where it came from."""
-        pair = self._pairs.get(modem_id)
-        if pair is None or not pair.offsets_us:
+    def offset_for(self) -> tuple[float, OffsetSource]:
+        """The offset (us) to use for every far modem now, and where it came from."""
+        window = self._window
+        if not window.offsets_us:
             return self.configured_offset_us, OffsetSource.CONFIG
-        source = OffsetSource.AUTO_LOCKED if pair.locked else OffsetSource.AUTO_PROVISIONAL
-        return statistics.median(pair.offsets_us), source
+        source = OffsetSource.AUTO_LOCKED if window.locked else OffsetSource.AUTO_PROVISIONAL
+        return statistics.median(window.offsets_us), source
 
-    def sample_count(self, modem_id: str) -> int:
-        """Return how many samples ``modem_id`` holds (0 if none yet)."""
-        pair = self._pairs.get(modem_id)
-        return len(pair.offsets_us) if pair is not None else 0
+    def sample_count(self) -> int:
+        """How many samples the window holds."""
+        return len(self._window.offsets_us)
 
 
 def calibrated_offset_us(
@@ -168,25 +167,24 @@ def calibrated_offset_us(
     logger: NodeLogger,
     label: str,
     own_modem_id: str,
-    modem_id: str,
     offset_sample_us: float,
     truth: CalibrationTruth,
     own_hacc_m: float | None,
 ) -> tuple[float, OffsetSource]:
-    """Gate and fold one offset sample (us) into ``calibrator`` and return the offset to use now.
+    """Gate and fold one offset sample (us) into the one window and return the offset to use now.
 
-    ``label`` names the far end in the log (e.g. "beacon 101", "leader 007").
-    ``truth`` is what the sample was measured against. ``own_hacc_m`` is this
-    end's horizontal accuracy (m, ``horizontal_accuracy_m``), None if unknown;
-    with ``calibrator.max_hacc_m`` set, a sample is taken only while it is
-    known and under that. Logs the lock once, a sample the gate turns away,
-    the provisional offset while the pair is collecting, and a ping sample
-    after the lock against the locked offset (drift is logged, never relocked).
+    ``label`` names the far end this sample came from (e.g. "beacon 101",
+    "leader 007"). ``truth`` is what the sample was measured against.
+    ``own_hacc_m`` is this end's horizontal accuracy (m, ``horizontal_accuracy_m``),
+    None if unknown; with ``calibrator.max_hacc_m`` set, a sample is taken only
+    while it is known and under that. Logs the lock once, a sample the gate
+    turns away, the provisional offset while samples are collecting, and a ping
+    sample after the lock against the locked offset (drift is logged, never relocked).
     """
     # The hAcc gate is on the GPS truth only: no position goes into a ping sample.
     if (truth is CalibrationTruth.GPS and calibrator.max_hacc_m is not None
             and (own_hacc_m is None or own_hacc_m > calibrator.max_hacc_m)):
-        offset_us, source = calibrator.offset_for(modem_id)
+        offset_us, source = calibrator.offset_for()
         # One throttle for every leader, and the cause is this end's fix, so no label.
         why = ("No usable own position accuracy" if own_hacc_m is None
                else f"Own hAcc {own_hacc_m:.2f} m is over {calibrator.max_hacc_m} m")
@@ -194,13 +192,13 @@ def calibrated_offset_us(
             f"{why}: auto-cal paused; this range uses {offset_us:.0f} us ({source.value}).",
             throttle_duration_sec=_REJECTED_LOG_PERIOD_S)
         return offset_us, source
-    lock_mad_us = calibrator.add_sample(modem_id, offset_sample_us)
-    offset_us, source = calibrator.offset_for(modem_id)
-    count = calibrator.sample_count(modem_id)
+    lock_mad_us = calibrator.add_sample(offset_sample_us)
+    offset_us, source = calibrator.offset_for()
+    count = calibrator.sample_count()
     if lock_mad_us is not None:
         hacc_note = f", own hAcc {own_hacc_m:.2f} m" if own_hacc_m is not None else ""
         logger.info(
-            f"Auto-calibrated offset for pair (self {own_modem_id} <-> {label}): "
+            f"Auto-calibrated offset (self {own_modem_id}): "
             f"{offset_us:.0f} us from the last {count} {truth.value} samples "
             f"(1.4826*MAD {lock_mad_us:.0f} us{hacc_note}; configured was "
             f"{calibrator.configured_offset_us:.0f} us). Locked.")
@@ -213,13 +211,13 @@ def calibrated_offset_us(
                 f"{offset_sample_us - offset_us:+.0f} us from the locked {offset_us:.0f} us (not relocking).")
     elif count < calibrator.min_samples:
         logger.info(
-            f"Calibrating offset for {label}: {count}/{calibrator.min_samples} samples, "
-            f"provisional {offset_us:.0f} us (this sample {offset_sample_us:.0f} us).",
+            f"Calibrating offset: {count}/{calibrator.min_samples} samples, "
+            f"provisional {offset_us:.0f} us ({label} gave {offset_sample_us:.0f} us).",
             throttle_duration_sec=2.0)
     else:
         # A full window whose offsets still disagree: keep sliding it.
         logger.info(
-            f"Calibrating offset for {label}: provisional {offset_us:.0f} us, not locking until the "
+            f"Calibrating offset: provisional {offset_us:.0f} us, not locking until the "
             f"last {calibrator.min_samples} offsets agree within {calibrator.max_offset_mad_us:.0f} us "
             f"(1.4826*MAD).",
             throttle_duration_sec=2.0)

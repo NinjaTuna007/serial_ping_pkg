@@ -12,23 +12,24 @@ into a range using::
 
     range = (delta_us - offset_us) * 1e-6 * sound_velocity
 
-``offset_us`` can be **auto-calibrated per leader modem**, against one of two
-truths (``owtt.calib_truth``). ``ping`` (the default) needs no GPS, tf or
-odometry: in its own turn of the leaders' slots (one in five,
-``own_modem_id % 5``) the follower pings the leader it just heard
-(``$P<id>``) and takes that leader's delta at the ping's time less the one-way
-flight the NM3 measured (``tuper_owtt.ping_calibration``); once locked it
-pings one slot in 35 and logs the drift. ``gps`` is the surface unit's idea:
-while this stick has a GPS fix and the leader's broadcast carries a position,
-each sample solves ``offset = delta_us - true_range / c * 1e6``. Either
-truth's samples fold into a running median, which locks once its last
+``offset_us`` is **one offset for this clock**, the same for every leader,
+auto-calibrated against one of two truths (``owtt.calib_truth``). ``ping``
+(the default) needs no GPS, tf or odometry: in its own turn of the leaders'
+slots (one in five, ``own_modem_id % 5``) the follower pings the next known
+leader whose exchange fits before the next broadcast (``$P<id>``), and takes
+that leader's delta at the ping's time less the one-way flight the NM3
+measured (``tuper_owtt.ping_calibration``). Once the offset locks it pings
+one slot in 35 and logs the drift. ``gps`` is the surface unit's idea: while
+this stick has a GPS fix and a leader's broadcast carries a position, each
+sample solves ``offset = delta_us - true_range / c * 1e6``. Every far modem's
+samples fold into one running median, which locks once its last
 ``calib_min_samples`` offsets agree within ``calib_max_offset_mad_us``
 (100 us, 1.4826 * MAD). A GPS sample counts only while this vehicle's own
 horizontal accuracy, from the pose covariance on ``smarc/odom``, is under
 ``calib_max_hacc_m`` (0.5 m); with no usable accuracy (none, all zero, or an
 odometry older than ``offset_calibration.ODOM_MAX_AGE_S``) there is no GPS
 sample. The leader's own accuracy is not in its broadcast yet, so only this
-end is checked. Until a pair locks (or if auto-cal is off) the configured
+end is checked. Until that offset locks (or if auto-cal is off) the configured
 ``owtt.offset_us`` is used.
 
 True range is **modem-to-modem**, the slant through both depths: the leader
@@ -118,9 +119,9 @@ class OwttFollowerNode(WireSafeSerialNode):
         # an RxS/decode mispair on the Teensy -- drop it. Default matches the
         # firmware's 3 s TOF ceiling at nominal 1500 m/s sound speed.
         max_range_m = self.declare_parameter('owtt.max_range_m', 4500.0).get_parameter_value().double_value
-        # Auto-calibrate offset_us per leader modem, against owtt.calib_truth (below).
+        # Auto-calibrate the one offset_us, against owtt.calib_truth (below).
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
-        # Per-leader offset (us) until auto-cal locks; the stick fleet's measured value.
+        # The offset (us) until auto-cal locks; the stick fleet's measured value.
         offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
         # Seven: the median of seven ping samples (89 us 1σ each) is about 42 us, 6 cm.
         calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 7).get_parameter_value().integer_value
@@ -302,6 +303,10 @@ class OwttFollowerNode(WireSafeSerialNode):
             return
         sampler = self.follower.ping_sampler
         if sampler is not None:
+            # The exchange runs from the modem's $P echo. The write can be a
+            # second earlier when the line waits in the sim's ROS link.
+            if line.startswith('$P'):
+                sampler.note_sent(stamp_s, echo=line)
             if line == nm3_frame.PING_TIMEOUT_LINE:
                 sampler.on_ping_timeout()
                 return
@@ -347,8 +352,8 @@ class OwttFollowerNode(WireSafeSerialNode):
     def range_from_owtt_delta(self, line: str, stamp_s: float) -> None:
         """An ``#I`` line read at ``stamp_s``: publish the range to the leader heard last.
 
-        Ping that leader too when this slot is ours, even when its range was
-        held back. Anything else is logged.
+        On our slot, ping the next known leader whose exchange fits, even when
+        this range was held back. Anything else is logged.
         """
         # Leader position broadcasts come as frames (publish_leader_position).
         delta_us = ti.parse_owtt_delta(line)
@@ -370,7 +375,7 @@ class OwttFollowerNode(WireSafeSerialNode):
         self.get_logger().debug(f"<- Teensy (unhandled): {line}")
 
     def _ping_in_our_turn(self) -> None:
-        """Ping the leader just heard if this slot is ours, at the time the sampler says.
+        """On our slot, ping the next known leader whose exchange fits.
 
         Not before ``#Y,OK``: the Teensy answers ``#E,Y,BUSY`` to a line sent
         while a ``$Y`` is pending. ``DriverClient.write``, not ``SendCommand``:
@@ -384,6 +389,7 @@ class OwttFollowerNode(WireSafeSerialNode):
             return
         command, send_s = ping
         if send_s <= now_s:
+            self.follower.ping_sampler.note_sent(now_s)
             self.send_command(command)
             return
         self._ping_timer = self.create_timer(send_s - now_s, lambda: self._send_ping(command))
@@ -394,6 +400,9 @@ class OwttFollowerNode(WireSafeSerialNode):
             self._ping_timer.cancel()
             self.destroy_timer(self._ping_timer)
             self._ping_timer = None
+        sampler = self.follower.ping_sampler
+        if sampler is not None:
+            sampler.note_sent(node_seconds(self))
         self.send_command(command)
 
     def _own_modem_latlon(self) -> tuple[float, float] | None:

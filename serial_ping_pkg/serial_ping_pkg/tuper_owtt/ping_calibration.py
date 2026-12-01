@@ -1,9 +1,10 @@
 """Offset samples for the OWTT follower from the NM3 ping, with no GPS. No ROS.
 
-The follower times each leader broadcast: the Teensy's ``#I`` delta is the
-pair's offset plus the one-way flight. The follower then pings that leader
-(``$P<id>``) and its NM3 answers ``#R<id>T<ticks>``, the one-way flight in
-``PING_TICK_S`` counts. So at the ping's time::
+The follower times each leader broadcast: the Teensy's ``#I`` delta is this
+clock's offset plus the one-way flight. In its own slots it pings the leaders
+it knows, one at a time, whichever exchange fits before the next broadcast.
+The modem answers ``#R<id>T<ticks>``, the one-way flight in ``PING_TICK_S``
+counts. So at the ping's time::
 
     offset_us = delta_us - ticks * PING_TICK_S * 1e6
 
@@ -14,8 +15,8 @@ Sound speed only enters the range-rate gate on the bracket.
 
 ``PingOffsetSampler`` decides when to ping (this follower's own broadcast
 slots, and only if the whole exchange fits before the next broadcast), keeps
-the one ping in flight, and closes each bracket. The samples go to the
-follower's ``OffsetCalibrator``, which locks them. Time is passed in, in ROS
+the one ping in flight, and closes each bracket. Every leader's samples go
+to the one ``OffsetCalibrator``. Time is passed in, in ROS
 clock seconds: the driver's frame stamps for ``#I`` and ``#R``, the node clock
 for when to send.
 """
@@ -48,11 +49,11 @@ _CLEAR_BEFORE_NEXT_SLOT_S = 0.1
 _PING_TIMEOUT_S = 4.0
 # A follower pings in one slot of every five, its own: own_modem_id % 5.
 # Stick bringup writes modem 00N on stick N, so five sticks have disjoint
-# turns. Five is odd: with two leaders taking turns, the follower's turns
-# alternate between them. It must be the same on every follower.
+# turns. It must be the same on every follower. Which leader that slot pings
+# is the next known one whose exchange fits, not a property of five.
 _PING_EVERY_SLOTS = 5
-# After a leader has locked, one slot in this many, to log drift (never to
-# relock). An odd multiple of five, for the same two reasons: 70 s at 2 s.
+# After the one offset locks, one slot in this many, still our turn, to log
+# drift (never to relock). 70 s at 2 s.
 _DRIFT_PING_EVERY_SLOTS = 35
 # A bracket whose deltas change faster than this (m/s of range) is dropped:
 # the interpolation error grows with the range rate (design table, 1 m/s is
@@ -141,8 +142,9 @@ class PingOffsetSampler:
         self._own_turn = int(own_modem_id) % _PING_EVERY_SLOTS
         self.logger = logger
         self._leaders: dict[str, _LeaderPings] = {}
-        # The NM3 tracks one ping at a time.
+        # The NM3 tracks one ping at a time. The next one is the next known leader.
         self._in_flight: _PingInFlight | None = None
+        self._ping_next = 0
         self._too_far_warned: set[str] = set()
 
     def on_delta(
@@ -176,26 +178,15 @@ class PingOffsetSampler:
         leader.last_flight_s = flight_s
         return offset_sample_us
 
-    def ping_command(self, modem_id: str, now_s: float, locked: bool) -> tuple[str, float] | None:
-        """The ``$P`` for the leader whose delta just came, and when to send it; None when not now.
+    def _ready_leaders(self) -> list[str]:
+        """Leaders with two deltas already, so a bracket has a period to be checked against."""
+        return sorted(
+            modem_id for modem_id, leader in self._leaders.items()
+            if leader.last_slot_index is not None and not math.isinf(leader.period_s))
 
-        Only in this follower's turn (one slot in five, one in 35 once
-        ``locked``), with no ping in flight, and only if the whole exchange fits
-        before the next broadcast: it never carries into the next slot.
-        """
-        if self._in_flight is not None:
-            if now_s - self._in_flight.sent_s < _PING_TIMEOUT_S:
-                return None
-            # Neither #R nor #TO came back.
-            self._count_miss(self._in_flight.modem_id)
-            self._in_flight = None
-        leader = self._leaders.get(modem_id)
-        # Two deltas first: the period they give is what the bracket's span is checked against.
-        if leader is None or leader.last_slot_index is None or math.isinf(leader.period_s):
-            return None
-        every_slots = _DRIFT_PING_EVERY_SLOTS if locked else _PING_EVERY_SLOTS
-        if leader.last_slot_index % every_slots != self._own_turn:
-            return None
+    def _ping_if_it_fits(self, modem_id: str, now_s: float) -> tuple[str, float] | None:
+        """The ``$P`` for ``modem_id`` if the exchange ends before the next broadcast."""
+        leader = self._leaders[modem_id]
         quiet_for_s = _ping_exchange_s(leader.last_flight_s) + _CLEAR_BEFORE_NEXT_SLOT_S
         try:
             send_s = quiet_at(self.slot, now_s, quiet_for_s)
@@ -206,10 +197,55 @@ class PingOffsetSampler:
                 self.logger.warning(
                     f"Leader {modem_id} is {leader.last_flight_s * 1e3:.0f} ms away: {exc}; not pinging it.")
             return None
-        if send_s >= self.slot.slot_start_s(leader.last_slot_index + 1):
+        if send_s >= self.slot.slot_start_s(self.slot.slot_index(now_s) + 1):
             return None
+        # sent_s is the slot time until note_sent. The exchange is measured from
+        # the modem's $P echo, which is this time until that echo arrives.
         self._in_flight = _PingInFlight(modem_id, send_s)
         return build_ping(modem_id), send_s
+
+    def ping_command(self, now_s: float, locked: bool) -> tuple[str, float] | None:
+        """The next ``$P``, and when to send it; None when not now.
+
+        Only in this follower's turn (one slot in five, one in 35 once
+        ``locked``), with no ping in flight. The leaders we already know are
+        tried in turn, and the first whose exchange fits before the next
+        broadcast is the one pinged. One ping at a time: the modem tracks one.
+        """
+        if self._in_flight is not None:
+            if now_s - self._in_flight.sent_s < _PING_TIMEOUT_S:
+                return None
+            # Neither #R nor #TO came back.
+            self._count_miss(self._in_flight.modem_id)
+            self._in_flight = None
+        every_slots = _DRIFT_PING_EVERY_SLOTS if locked else _PING_EVERY_SLOTS
+        if self.slot.slot_index(now_s) % every_slots != self._own_turn:
+            return None
+        leaders = self._ready_leaders()
+        if not leaders:
+            return None
+        for step in range(len(leaders)):
+            modem_id = leaders[(self._ping_next + step) % len(leaders)]
+            command = self._ping_if_it_fits(modem_id, now_s)
+            if command is not None:
+                self._ping_next = (self._ping_next + step + 1) % len(leaders)
+                return command
+        return None
+
+    def note_sent(self, now_s: float, echo: str | None = None) -> None:
+        """The modem has this ping at ``now_s``.
+
+        The node calls this when it writes, and again with the ``$P`` echo's
+        stamp. HIL times the exchange from that echo to the ``#R``. A timer
+        that fires late, or a write that sits in a transport queue, must not
+        make the echo look like a stranger's reply. ``echo`` set skips a line
+        that is not this ping.
+        """
+        if self._in_flight is None:
+            return
+        if echo is not None and echo != build_ping(self._in_flight.modem_id):
+            return
+        self._in_flight = _PingInFlight(self._in_flight.modem_id, now_s)
 
     def on_range_reply(self, frame: Nm3Frame, stamp_s: float) -> None:
         """An ``#R`` stamped ``stamp_s``: keep it for its leader's next delta, if it answers our ping."""

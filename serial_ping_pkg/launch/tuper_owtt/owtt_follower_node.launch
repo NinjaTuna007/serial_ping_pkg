@@ -29,9 +29,9 @@
     </include>
 
     <!-- OWTT range conversion -->
-    <arg name="owtt_offset_us" default="79500.0" description="Fallback offset subtracted from delta (us); overridden per leader once auto-cal locks"/>
-    <arg name="auto_calibrate" default="true" description="Learn offset_us per leader"/>
-    <arg name="calib_truth" default="ping" description="What auto-cal measures against: ping (the NM3 ping to the leader just heard; no GPS, tf or odometry) or gps (own modem position from tf vs the leader's broadcast)"/>
+    <arg name="owtt_offset_us" default="79500.0" description="Fallback offset subtracted from every delta (us), until the one auto-cal locks"/>
+    <arg name="auto_calibrate" default="true" description="Learn the one offset_us from every leader"/>
+    <arg name="calib_truth" default="ping" description="What auto-cal measures against: ping (the NM3 ping to the next known leader whose exchange fits; no GPS, tf or odometry) or gps (own modem position from tf vs the leader's broadcast)"/>
     <arg name="calib_max_hacc_m" default="0.5" description="GPS auto-cal takes a sample only while this vehicle's horizontal accuracy (m, from smarc/odom's pose covariance) is under this"/>
     <arg name="calib_max_offset_mad_us" default="100.0" description="Auto-cal locks only once the last samples' offsets agree within this (us, 1.4826 * MAD)"/>
     <arg name="default_sound_velocity" default="1500.0" description="Sound speed (m/s) until smarc/sound_velocity publishes one"/>

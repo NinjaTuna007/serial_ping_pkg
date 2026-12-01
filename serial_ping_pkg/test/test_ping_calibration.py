@@ -73,7 +73,7 @@ def _ping_round(sampler: PingOffsetSampler, leader: _Leader, key_s: float) -> fl
     _heard_before(sampler, leader, key_s)
     delta_us, stamp_s = leader.delta(key_s)
     assert sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS) is None
-    command, send_s = sampler.ping_command('001', stamp_s, locked=False)
+    command, send_s = sampler.ping_command(stamp_s, locked=False)
     assert command == '$P001'
     frame, reply_s = leader.reply(send_s)
     sampler.on_range_reply(parse(frame), reply_s)
@@ -112,7 +112,7 @@ def test_who_moves_is_off_by_at_most_half_the_flight(ranged_at: float) -> None:
     sampler.on_delta('001', *leader.delta(key_s - INTERVAL_S, ranged_at), CONFIGURED_US, C_MPS)
     delta_us, stamp_s = leader.delta(key_s, ranged_at)
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    _, send_s = sampler.ping_command('001', stamp_s, locked=False)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
     frame, reply_s = leader.reply(send_s)
     sampler.on_range_reply(parse(frame), reply_s)
     delta_us, stamp_s = leader.delta(key_s + INTERVAL_S, ranged_at)
@@ -136,7 +136,7 @@ def test_a_missed_delta_drops_the_bracket() -> None:
     for k in (-1, 0):
         sampler.on_delta('001', *leader.delta(key_s + k * INTERVAL_S), CONFIGURED_US, C_MPS)
     _, stamp_s = leader.delta(key_s)
-    _, send_s = sampler.ping_command('001', stamp_s, locked=False)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
     frame, reply_s = leader.reply(send_s)
     sampler.on_range_reply(parse(frame), reply_s)
     assert sampler.on_delta('001', *leader.delta(key_s + 2 * INTERVAL_S), CONFIGURED_US, C_MPS) is None
@@ -148,7 +148,7 @@ def test_a_leader_heard_once_is_not_pinged_yet() -> None:
     sampler = _sampler(RecordingLogger())
     delta_us, stamp_s = _Leader(100.0, 0.0).delta(_turn_key_s())
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    assert sampler.ping_command('001', stamp_s, locked=False) is None
+    assert sampler.ping_command(stamp_s, locked=False) is None
 
 
 def test_a_follower_pings_only_in_its_own_turn() -> None:
@@ -160,7 +160,7 @@ def test_a_follower_pings_only_in_its_own_turn() -> None:
         for index in range(int(T0_S // INTERVAL_S), int(T0_S // INTERVAL_S) + 10):
             delta_us, stamp_s = leader.delta(float(index * INTERVAL_S))
             sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-            if sampler.ping_command('001', stamp_s, locked=False) is not None:
+            if sampler.ping_command(stamp_s, locked=False) is not None:
                 pinged[own].append(index % 5)
                 sampler.on_ping_timeout()
     assert pinged == {'003': [3, 3], '004': [4, 4]}
@@ -174,7 +174,7 @@ def test_after_lock_it_pings_one_turn_in_seven() -> None:
     for index in range(first, first + 70):
         delta_us, stamp_s = leader.delta(float(index * INTERVAL_S))
         sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-        if sampler.ping_command('001', stamp_s, locked=True) is not None:
+        if sampler.ping_command(stamp_s, locked=True) is not None:
             pinged.append(index)
             sampler.on_ping_timeout()
     assert len(pinged) == 2 and all(index % 35 == 3 for index in pinged)
@@ -186,14 +186,14 @@ def test_the_ping_waits_out_the_broadcast_and_ends_before_the_next() -> None:
     key_s = _turn_key_s()
     _heard_before(sampler, _Leader(100.0, 0.0), key_s)
     sampler.on_delta('001', TRUE_OFFSET_US + 66667.0, key_s + 0.2, CONFIGURED_US, C_MPS)
-    _, send_s = sampler.ping_command('001', key_s + 0.2, locked=False)
+    _, send_s = sampler.ping_command(key_s + 0.2, locked=False)
     # Nothing heard yet: the busy window is the 33-byte holdover pose's, 0.858 s.
     assert send_s == pytest.approx(key_s + 0.858, abs=1e-3)
     # The same #I handled late in the slot: too late for a whole exchange, no ping.
     late = _sampler(RecordingLogger())
     _heard_before(late, _Leader(100.0, 0.0), key_s)
     late.on_delta('001', TRUE_OFFSET_US + 66667.0, key_s + 0.2, CONFIGURED_US, C_MPS)
-    assert late.ping_command('001', key_s + 3.6, locked=False) is None
+    assert late.ping_command(key_s + 3.6, locked=False) is None
 
 
 def test_a_leader_too_far_for_the_slot_is_not_pinged_and_said_once() -> None:
@@ -203,7 +203,7 @@ def test_a_leader_too_far_for_the_slot_is_not_pinged_and_said_once() -> None:
     for index in (900000002, 900000003, 900000008):
         key_s = index * 2.0
         sampler.on_delta('001', CONFIGURED_US + 600000.0, key_s + 1.3, CONFIGURED_US, C_MPS)
-        assert sampler.ping_command('001', key_s + 1.3, locked=False) is None
+        assert sampler.ping_command(key_s + 1.3, locked=False) is None
     assert len([m for m in log.messages('warning') if 'not pinging it' in m]) == 1
 
 
@@ -216,7 +216,7 @@ def test_a_timeout_gives_no_sample_and_five_say_the_leader_does_not_answer() -> 
     for n in range(5):
         delta_us, stamp_s = leader.delta(key_s + n * 5 * INTERVAL_S)
         assert sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS) is None
-        assert sampler.ping_command('001', stamp_s, locked=False) is not None
+        assert sampler.ping_command(stamp_s, locked=False) is not None
         sampler.on_ping_timeout()
     assert log.said('warning', 'Leader 001 does not answer pings (5 in a row)')
 
@@ -229,12 +229,66 @@ def test_a_reply_from_another_address_is_ignored_and_the_ping_stays_in_flight() 
     _heard_before(sampler, leader, key_s)
     delta_us, stamp_s = leader.delta(key_s)
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    _, send_s = sampler.ping_command('001', stamp_s, locked=False)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
     sampler.on_range_reply(parse(b'#R002T02133'), send_s + 0.38)
     assert log.said('debug', '#R from 002 answers no ping of ours')
     # The right one still counts.
     frame, reply_s = leader.reply(send_s)
     sampler.on_range_reply(parse(frame), reply_s)
+    assert sampler.on_delta('001', *leader.delta(key_s + INTERVAL_S), CONFIGURED_US, C_MPS) == pytest.approx(
+        TRUE_OFFSET_US, abs=PING_TICK_S * 1e6)
+
+
+def test_a_timer_that_fires_late_does_not_make_a_prompt_reply_look_late() -> None:
+    log = RecordingLogger()
+    sampler = _sampler(log)
+    leader = _Leader(100.0, 0.0)
+    key_s = _turn_key_s()
+    _heard_before(sampler, leader, key_s)
+    delta_us, stamp_s = leader.delta(key_s)
+    sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
+    # The slot allowed the send here. The timer wrote the bytes 0.6 s later.
+    went_out_s = send_s + 0.6
+    sampler.note_sent(went_out_s)
+    frame, reply_s = leader.reply(went_out_s)
+    sampler.on_range_reply(parse(frame), reply_s)
+    assert not log.said('info', 'later than the exchange takes')
+    assert sampler.on_delta('001', *leader.delta(key_s + INTERVAL_S), CONFIGURED_US, C_MPS) == pytest.approx(
+        TRUE_OFFSET_US, abs=PING_TICK_S * 1e6)
+
+
+def test_another_modems_echo_does_not_move_our_ping() -> None:
+    log = RecordingLogger()
+    sampler = _sampler(log)
+    leader = _Leader(100.0, 0.0)
+    key_s = _turn_key_s()
+    _heard_before(sampler, leader, key_s)
+    delta_us, stamp_s = leader.delta(key_s)
+    sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
+    sampler.note_sent(send_s)
+    sampler.note_sent(send_s + 1.2, echo='$P099')
+    frame, reply_s = leader.reply(send_s + 1.2)
+    sampler.on_range_reply(parse(frame), reply_s)
+    assert log.said('info', 'later than the exchange takes')
+
+
+def test_the_echo_stamp_keeps_a_prompt_reply_after_a_queued_write() -> None:
+    log = RecordingLogger()
+    sampler = _sampler(log)
+    leader = _Leader(100.0, 0.0)
+    key_s = _turn_key_s()
+    _heard_before(sampler, leader, key_s)
+    delta_us, stamp_s = leader.delta(key_s)
+    sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
+    sampler.note_sent(send_s)
+    echo_s = send_s + 1.2
+    sampler.note_sent(echo_s, echo='$P001')
+    frame, reply_s = leader.reply(echo_s)
+    sampler.on_range_reply(parse(frame), reply_s)
+    assert not log.said('info', 'later than the exchange takes')
     assert sampler.on_delta('001', *leader.delta(key_s + INTERVAL_S), CONFIGURED_US, C_MPS) == pytest.approx(
         TRUE_OFFSET_US, abs=PING_TICK_S * 1e6)
 
@@ -247,7 +301,7 @@ def test_a_late_reply_is_dropped() -> None:
     _heard_before(sampler, leader, key_s)
     delta_us, stamp_s = leader.delta(key_s)
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    _, send_s = sampler.ping_command('001', stamp_s, locked=False)
+    _, send_s = sampler.ping_command(stamp_s, locked=False)
     frame, reply_s = leader.reply(send_s)
     sampler.on_range_reply(parse(frame), reply_s + 0.5)
     assert log.said('info', 'later than the exchange takes; dropped')
@@ -263,9 +317,27 @@ def test_after_a_modem_error_the_next_turn_counts_the_miss_and_pings_again() -> 
     _heard_before(sampler, leader, key_s)
     delta_us, stamp_s = leader.delta(key_s)
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    assert sampler.ping_command('001', stamp_s, locked=False) is not None
+    assert sampler.ping_command(stamp_s, locked=False) is not None
     # No sample from the next delta, and the next own turn pings again.
     assert sampler.on_delta('001', *leader.delta(key_s + INTERVAL_S), CONFIGURED_US, C_MPS) is None
     delta_us, stamp_s = leader.delta(key_s + 5 * INTERVAL_S)
     sampler.on_delta('001', delta_us, stamp_s, CONFIGURED_US, C_MPS)
-    assert sampler.ping_command('001', stamp_s, locked=False) is not None
+    assert sampler.ping_command(stamp_s, locked=False) is not None
+
+
+def test_our_turn_pings_the_known_leaders_in_order() -> None:
+    """Two leaders already heard: this gap pings 001, the next gap pings 002."""
+    sampler = _sampler(RecordingLogger())
+    near = _Leader(100.0, 0.0)
+    far = _Leader(80.0, 0.0)
+    key_s = _turn_key_s()
+    for modem_id, leader in (('001', near), ('002', far)):
+        sampler.on_delta(modem_id, *leader.delta(key_s - 2 * INTERVAL_S), CONFIGURED_US, C_MPS)
+        sampler.on_delta(modem_id, *leader.delta(key_s - INTERVAL_S), CONFIGURED_US, C_MPS)
+    _, stamp_s = near.delta(key_s)
+    command, _ = sampler.ping_command(stamp_s, locked=False)
+    assert command == '$P001'
+    sampler.on_ping_timeout()
+    _, stamp_s = near.delta(key_s + 5 * INTERVAL_S)
+    command, _ = sampler.ping_command(stamp_s, locked=False)
+    assert command == '$P002'

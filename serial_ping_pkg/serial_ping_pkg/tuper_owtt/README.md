@@ -70,20 +70,20 @@ Range conversion:
 range_m = (delta_us - offset_us) * 1e-6 * sound_velocity
 ```
 
-`offset_us` is the modem pair's fixed latency. The follower learns it per
-leader (`owtt.auto_calibrate`), by default from the NM3 ping
-(`owtt.calib_truth: ping`): in its own turn of the leaders' slots (one in
-five, `own_modem_id % 5`, so sticks 1–5 never share one) it pings the leader
-it just heard, `$P<id>`, once that ping and its answer fit before the next
-broadcast. The NM3 answers `#R<id>T<ticks>`, the one-way flight in 31.25 µs
-counts, and `offset = delta - flight` with the delta interpolated to the
-ping's time from that leader's broadcasts before and after it. No GPS, tf or
-odometry goes in, and sound speed only gates the range rate, so LoLo can
-calibrate too. A ping sample is dropped when the range changes faster than 1
-m/s or a broadcast in between was missed. Once a pair locks, it pings one slot
-in 35 and only logs the drift. With `owtt.calib_truth: gps` each sample is
-instead the delta less the GPS range between the two modems, while this
-vehicle's hAcc is good.
+`offset_us` is this clock against the leaders' shared PPS, one number for
+every leader. The follower learns it (`owtt.auto_calibrate`), by default from
+the NM3 ping (`owtt.calib_truth: ping`): in its own turn of the leaders' slots
+(one in five, `own_modem_id % 5`, so sticks 1–5 never share one) it pings the
+next known leader whose exchange fits before the next broadcast, `$P<id>`.
+The NM3 answers `#R<id>T<ticks>`, the one-way flight in 31.25 µs counts, and
+`offset = delta - flight` with the delta interpolated to the ping's time from
+that leader's broadcasts before and after it. Samples from every leader go in
+the one window. No GPS, tf or odometry goes in, and sound speed only gates the
+range rate, so LoLo can calibrate too. A ping sample is dropped when the range
+changes faster than 1 m/s or a broadcast in between was missed. Once the offset
+locks, it pings one slot in 35 and only logs the drift. With
+`owtt.calib_truth: gps` each sample is instead the delta less the GPS range
+between the two modems, while this vehicle's hAcc is good.
 
 ---
 
@@ -206,10 +206,10 @@ changes in the field as arguments; any other parameter can still be set with
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `owtt.offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
-| `owtt.auto_calibrate` | `true` | learn `offset_us` per leader |
+| `owtt.offset_us` | `79500.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
+| `owtt.auto_calibrate` | `true` | learn the one `offset_us` from every leader |
 | `owtt.calib_truth` | `ping` | what auto-cal measures against: `ping` (the NM3 ping, no GPS) or `gps` (the GPS range between the modems) |
-| `owtt.calib_min_samples` | `7` | samples per leader in the lock window |
+| `owtt.calib_min_samples` | `7` | samples in the one lock window, from whichever leaders were pinged |
 | `owtt.calib_max_hacc_m` | `0.5` | GPS auto-cal takes a sample only while this vehicle's own horizontal accuracy (m, from `smarc/odom`) is under this, so a float fix that is metres off but steady never calibrates. Leader and follower may move: each sample stands on its own. The leader's accuracy is not in its broadcast yet, so only this end is checked |
 | `owtt.calib_max_offset_mad_us` | `100.0` | auto-cal locks only once the last `owtt.calib_min_samples` offsets agree within this (µs, 1.4826 · MAD, so most of them agreeing is enough); the lock log gives the MAD (and hAcc for GPS) |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
@@ -344,7 +344,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 
 | Arg | Default | Notes |
 |-----|---------|-------|
-| `owtt_offset_us` | `79500.0` | offset subtracted from the delta (µs) until auto-cal locks for that leader |
+| `owtt_offset_us` | `79500.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
 | `auto_calibrate` | `true` | `owtt.auto_calibrate` |
 | `calib_truth` | `ping` | `owtt.calib_truth` |
 | `calib_max_hacc_m` | `0.5` | `owtt.calib_max_hacc_m` |

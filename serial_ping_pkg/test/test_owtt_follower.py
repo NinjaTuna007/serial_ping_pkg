@@ -187,11 +187,11 @@ def test_auto_cal_waits_for_the_own_hacc_and_takes_samples_while_moving() -> Non
             own_depth_m=None,
             own_hacc_m=hacc_m,
         )
-        sources.append(follower.offset_calibrator.offset_for('007')[1])
+        sources.append(follower.offset_calibrator.offset_for()[1])
     # Three float broadcasts: configured; then three good ones lock.
     assert sources[:3] == [OffsetSource.CONFIG] * 3
     assert sources[5] is OffsetSource.AUTO_LOCKED
-    assert follower.offset_calibrator.offset_for('007')[0] == pytest.approx(TRUE_OFFSET_US, abs=20.0)  # DCCL lat/lon: ~1 cm
+    assert follower.offset_calibrator.offset_for()[0] == pytest.approx(TRUE_OFFSET_US, abs=20.0)  # DCCL lat/lon: ~1 cm
     assert log.said('warning', 'Own hAcc 2.00 m is over 0.5 m')
     assert log.said('info', 'own hAcc 0.10 m')
 
@@ -203,7 +203,7 @@ def test_auto_cal_is_off_without_own_odometry() -> None:
         CONFIGURED_US, min_samples=1, max_hacc_m=0.5, max_offset_mad_us=100.0))
     follower.on_broadcast(_frame('007', THERE))
     follower.on_delta(DELTA_US, 0.0, lambda: HERE, own_depth_m=None, own_hacc_m=None)
-    assert follower.offset_calibrator.offset_for('007') == (CONFIGURED_US, OffsetSource.CONFIG)
+    assert follower.offset_calibrator.offset_for() == (CONFIGURED_US, OffsetSource.CONFIG)
     assert log.said('warning', 'No usable own position accuracy')
 
 
@@ -228,7 +228,7 @@ def test_ping_truth_locks_with_no_own_position_and_frozen_leader(configured_us: 
         ping = follower.ping_command(stamp_s)
         if ping is not None:
             sampler.on_range_reply(parse(f'#R001T{round(flight_us / 31.25):05d}'), ping[1] + 0.35)
-    assert follower.offset_calibrator.offset_for('001') == (pytest.approx(TRUE_OFFSET_US, abs=20.0), OffsetSource.AUTO_LOCKED)
+    assert follower.offset_calibrator.offset_for() == (pytest.approx(TRUE_OFFSET_US, abs=20.0), OffsetSource.AUTO_LOCKED)
     assert log.said('info', 'from the last 2 ping samples')
     assert not log.said('warning', 'auto-cal paused')
 

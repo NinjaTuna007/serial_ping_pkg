@@ -3,7 +3,7 @@
 The Teensy hands the unit two things in turn: a beacon broadcast (telemetry,
 or the beacon's OK to a command) and then the ``#I`` delta that timed it.
 ``SurfaceUnit`` pairs them into a ``RangeReport`` (or says why not), keeps the
-per-pair offset calibration and the stick's acoustic contacts, and runs the
+one offset calibration and the stick's acoustic contacts, and runs the
 MQTT command side: which requests to transmit to the beacon, and which ack
 to relay when its OK is heard.
 
@@ -213,10 +213,10 @@ class SurfaceUnit:
             slant = math.hypot(geodesic_m(*self.unit_position, *beacon_pos), depth)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'beacon {modem_id}', self.own_modem_id,
-                modem_id, delta_us - slant / c * 1e6, CalibrationTruth.GPS,
+                delta_us - slant / c * 1e6, CalibrationTruth.GPS,
                 # The surface unit's calibrator has no hAcc gate.
                 own_hacc_m=None)
-        return self.offset_calibrator.offset_for(modem_id)
+        return self.offset_calibrator.offset_for()
 
     # -------------------------------------------------------- command channel
 
