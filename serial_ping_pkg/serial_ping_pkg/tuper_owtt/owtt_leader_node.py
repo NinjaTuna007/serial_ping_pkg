@@ -23,8 +23,11 @@ answering with the last transform it had.
 The Teensy stores the latest ``$K`` payload and emits the actual ``$B``
 broadcast to the Succorfish at the configured interval, optionally waiting to
 hear another modem id first for round-robin scheduling among multiple leaders.
+The pose that goes out is pushed again in the moment before that key, so a
+moving leader is not still carrying the position from the last slow push.
 """
 
+from builtin_interfaces.msg import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from geographic_msgs.msg import GeoPoint
 from smarc_georef_cpp import GeorefUtils
@@ -32,6 +35,14 @@ from smarc_msgs.msg import Topics
 from std_msgs.msg import Float32
 
 from serial_ping_interfaces.msg import Links
+from serial_ping_pkg.common.broadcast_slot import (
+    _POSE_CHECK_S,
+    _POSE_LEAD_S,
+    _due_key_s,
+    _in_pose_lead,
+    _key_after_predecessor,
+)
+from serial_ping_pkg.common.node_clock import node_seconds, stamp_seconds
 from serial_ping_pkg.common.spin import run_node
 from serial_ping_pkg.common.dccl_codec import pack_pose
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
@@ -64,7 +75,8 @@ class OwttLeaderNode(WireSafeSerialNode):
         # Broadcast cadence in PPS epochs (the firmware takes 1..3600).
         self.broadcast_interval_s = self.declare_parameter(
             'teensy.broadcast_interval_s', 4).get_parameter_value().integer_value
-        # How often the node hands the Teensy a fresh Pose.
+        # How often a fresh Pose is handed over between keys. The one the modem
+        # actually sends is pushed again in the lead before the key.
         self.send_period_s = self.declare_parameter('leader.send_period_s', 1.0).get_parameter_value().double_value
         # Teensy $ZPAYLOADTTL: expire a stored $K after this many PPS epochs (0 = never).
         self.payload_ttl_epochs = self.declare_parameter(
@@ -77,7 +89,8 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.georef: GeorefUtils | None = None
 
         # Connect to the modem/Teensy via succorfish_driver (no direct serial).
-        self.connect_driver(on_line=self._on_serial_line, wait_timeout=5.0)
+        self.connect_driver(
+            on_line=self._on_serial_line, on_frame=self._on_serial_frame, wait_timeout=5.0)
 
         # Wire mode: configure the Teensy as a transparent passthrough and stay idle.
         if self.mode is ti.TeensyMode.WIRE:
@@ -109,10 +122,16 @@ class OwttLeaderNode(WireSafeSerialNode):
         depth_sub = self.create_subscription(Float32, Topics.DEPTH_TOPIC, self._depth_callback, 10)
         self.get_logger().info(f"Depth for the Pose from {depth_sub.topic_name} when it publishes")
 
-        self.timer = self.create_timer(self.send_period_s, self.push_pose_to_teensy)
+        # None until a pose has gone out, and until a predecessor has been heard.
+        self._last_push_s: float | None = None
+        self._key_pushed_s: float | None = None
+        self._predecessor_key_s: float | None = None
+        # Often enough to land inside the lead even when send_period_s is longer than it.
+        self.timer = self.create_timer(min(self.send_period_s, _POSE_CHECK_S), self._on_pose_tick)
         self.get_logger().info(
             f"OWTT leader initialised (transmitter mode), pushing every "
-            f"{self.send_period_s}s; max_position_age_s={self.max_position_age_s}, "
+            f"{self.send_period_s}s and again in the {_POSE_LEAD_S}s before each key; "
+            f"max_position_age_s={self.max_position_age_s}, "
             f"payload_ttl_epochs={self.payload_ttl_epochs}.")
 
     # ------------------------------------------------------------------ helpers
@@ -138,6 +157,42 @@ class OwttLeaderNode(WireSafeSerialNode):
 
     # ------------------------------------------------------------------ runtime
 
+    def _on_serial_frame(self, data: bytes, stamp: Time) -> None:
+        """A round-robin leader keys one period after the epoch it hears its predecessor."""
+        if self.mode is not ti.TeensyMode.TRANSMITTER or self.listen_for_modem_id == '000':
+            return
+        parsed = ti.parse_broadcast_payload(data)
+        if parsed is None:
+            return
+        modem_id, _app = parsed
+        if ti.normalize_modem_id(modem_id) != self.listen_for_modem_id:
+            return
+        self._predecessor_key_s = _key_after_predecessor(
+            stamp_seconds(stamp), self.broadcast_interval_s)
+
+    def _on_pose_tick(self) -> None:
+        """Push on the send period, and once more in the lead before this leader's key."""
+        now_s = node_seconds(self)
+        key_s = self._key_due(now_s)
+        if key_s is not None and key_s != self._key_pushed_s:
+            if self.push_pose_to_teensy():
+                self._key_pushed_s = key_s
+                self._last_push_s = now_s
+            return
+        if self._last_push_s is not None and now_s - self._last_push_s < self.send_period_s:
+            return
+        if self.push_pose_to_teensy():
+            self._last_push_s = now_s
+
+    def _key_due(self, now_s: float) -> float | None:
+        """The key this instant should refresh the pose for, or None."""
+        if self.listen_for_modem_id == '000':
+            return _due_key_s(now_s, self.broadcast_interval_s)
+        key_s = self._predecessor_key_s
+        if key_s is None or not _in_pose_lead(now_s, key_s):
+            return None
+        return key_s
+
     def _on_serial_line(self, line: str) -> None:
         """Confirm mode apply on #Y,OK; #A alone is not enough."""
         line = line.strip()
@@ -153,19 +208,19 @@ class OwttLeaderNode(WireSafeSerialNode):
         self.send_command(f'$ZPAYLOADTTL={int(self.payload_ttl_epochs)}')
         self._payload_ttl_sent = True
 
-    def push_pose_to_teensy(self) -> None:
-        """Timer: hand the Teensy a fresh Pose while the position topic is alive."""
+    def push_pose_to_teensy(self) -> bool:
+        """Hand the Teensy a fresh Pose while the position topic is alive. False when nothing was sent."""
         # Inbound #Y,OK config confirmation arrives via _on_serial_line.
         if not self.config_confirmed:
             self.get_logger().info(
                 f"Waiting for Teensy config confirmation ({self._expected_ok_prefix}…) "
                 "before sending pose...", throttle_duration_sec=5.0)
-            return
+            return False
         if not self._payload_ttl_sent:
             self._apply_payload_ttl()
         if self._last_position_stamp is None:
             self.get_logger().debug("No position fix yet; nothing to push.")
-            return
+            return False
         age_s = (self.get_clock().now() - self._last_position_stamp).nanoseconds * 1e-9
         if age_s > self.max_position_age_s:
             if not self._position_stale:
@@ -173,20 +228,22 @@ class OwttLeaderNode(WireSafeSerialNode):
                 self.get_logger().warning(
                     f"Position topic {self.subscription.topic_name!r} silent for {age_s:.1f}s "
                     f"(limit {self.max_position_age_s:.1f}s); stopping $K pose pushes to Teensy.")
-            return
+            return False
         latlon = modem_latlon(self.georef, self.modem_frame, self.get_logger(), 'not pushing $K')
         if latlon is None:
-            return
+            return False
         modem_lat, modem_lon = latlon
         try:
             blob = pack_pose(modem_lat, modem_lon, depth=self._depth_m)
         except Exception as e:
             self.get_logger().error(f"DCCL Pose pack failed: {e}")
-            return
+            return False
         try:
             self.send_command(ti.build_telemetry_command(blob))
         except Exception as e:
             self.get_logger().error(f"Serial communication error: {e}")
+            return False
+        return True
 
 
 def main(args: list[str] | None = None) -> None:

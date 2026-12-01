@@ -58,8 +58,9 @@ interface (from `succorfish_msgs/Topics`):
 - **Leader:** reads its modem's lat/lon from tf (`<robot_name>/modem_link` in
   the `utm_<zone>_<band>` frame, through smarc_georef_cpp's `GeorefUtils`),
   packs DCCL `Pose` (id 125) on the host, and feeds `$K<nn><bytes>`
-  to the Teensy. The Teensy stores those bytes and broadcasts `$B…`
-  (timestamp envelope + application) on the PPS schedule.
+  to the Teensy. It pushes one again in the moment before the key, so the
+  bytes on the air are the position then. The Teensy stores those bytes and
+  broadcasts `$B…` (timestamp envelope + application) on the PPS schedule.
 - **Follower:** reads the relayed `#B` (DCCL Pose after the envelope) and
   the Teensy's one-way time delta `#I<delta_us>`,
   converts the delta to a range, and republishes position + range.
@@ -198,7 +199,7 @@ changes in the field as arguments; any other parameter can still be set with
 | `teensy.listen_for_modem_id` | `000` | modem id to wait for before broadcasting (`000` = go first) |
 | `teensy.broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
 | `robot_name` | (empty, required) | tf prefix of this vehicle's links; the modem frame is `<robot_name>/modem_link` |
-| `leader.send_period_s` | `1.0` | how often to push DCCL Pose (`$K`) to the Teensy |
+| `leader.send_period_s` | `1.0` | how often to push a DCCL Pose (`$K`) between keys. The pose the modem sends is pushed again in the 0.2 s before the key |
 
 > The tf tree needs one `utm_<zone>_<band>` frame above `<robot_name>/modem_link`.
 
@@ -318,7 +319,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 | `listen_for_modem_id` | `000` | `000` = go first; else wait to hear this modem id |
 | `broadcast_interval_s` | `4` | broadcast cadence in PPS/holdover epochs (1–4) |
 | `robot_name` | (required) | node and driver namespace, and the tf prefix of `modem_link`; GPS is `smarc/latlon` in it. |
-| `send_period_s` | `1.0` | how often the node pushes DCCL Pose (`$K`) to the Teensy |
+| `send_period_s` | `1.0` | how often a Pose is pushed between keys; the one on the air is pushed again in the 0.2 s before the key |
 | `mode` | `transmitter` | `transmitter` or `wire` (passive passthrough) |
 | `serial_port` | (empty) | driver port with `start_driver:=true`; empty = the profile's default |
 

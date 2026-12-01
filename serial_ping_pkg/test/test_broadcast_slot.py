@@ -5,6 +5,9 @@ import pytest
 from serial_ping_pkg.common.broadcast_slot import (
     BroadcastSlot,
     _busy_s_for_payload,
+    _due_key_s,
+    _in_pose_lead,
+    _key_after_predecessor,
     quiet_at,
 )
 from succorfish_driver.nm3_frame import data_packet_duration_s
@@ -124,6 +127,25 @@ def test_a_heard_frame_that_leaves_no_quiet_second_is_refused() -> None:
 def test_a_schedule_with_no_period_is_refused() -> None:
     with pytest.raises(ValueError, match='interval_s'):
         BroadcastSlot(interval_s=0, offset_s=0.0)
+
+
+def test_the_first_leader_is_due_only_in_the_lead_before_its_second() -> None:
+    # Period 4 keys at 0, 4, 8. The lead is the 0.2 s before, and not the key itself.
+    assert _due_key_s(3.7, 4) is None
+    assert _due_key_s(3.8, 4) == 4.0
+    assert _due_key_s(3.95, 4) == 4.0
+    assert _due_key_s(4.0, 4) is None
+    assert _due_key_s(4.1, 4) is None
+    assert _due_key_s(7.85, 4) == 8.0
+
+
+def test_a_round_robin_leader_keys_one_period_after_the_epoch_it_heard() -> None:
+    # Heard at 4.3 s, period 2: the board's epoch is 4, so it keys at 6.
+    assert _key_after_predecessor(4.3, 2) == 6.0
+    assert _key_after_predecessor(4.0, 2) == 6.0
+    assert _in_pose_lead(5.85, 6.0)
+    assert not _in_pose_lead(5.7, 6.0)
+    assert not _in_pose_lead(6.0, 6.0)
 
 
 def test_slot_index_and_start_name_the_same_slot() -> None:

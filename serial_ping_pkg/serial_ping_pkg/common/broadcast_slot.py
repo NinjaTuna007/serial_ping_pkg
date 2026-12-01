@@ -38,6 +38,12 @@ if TYPE_CHECKING:
 # 0.745 s. The same key delay and margin go on every heard frame length.
 KEY_LATENCY_S = 0.04
 _CHANNEL_MARGIN_S = 0.10
+# The host pushes the pose this long before the key. It is then one epoch old
+# when the modem keys, which a payload TTL of 1 still sends, and the position
+# on the air has only moved for this long. The check is shorter than that
+# window: a send period of a second would otherwise never land inside it.
+_POSE_LEAD_S = 0.2
+_POSE_CHECK_S = 0.05
 # The longest leader pose the firmware sends: the holdover envelope
 # T<ss>|<seq:4 hex>|H|<age:8 hex>| is 20 bytes (11 when locked), and the DCCL
 # Pose with depth is 13. Its window, 0.858 s, still leaves a 1 s send at
@@ -124,6 +130,33 @@ class BroadcastSlot:
              if heard_s >= heard_since_s),
             default=_LEADER_PAYLOAD_BYTES)
         return _busy_s_for_payload(longest)
+
+
+def _due_key_s(now_s: float, interval_s: int) -> float | None:
+    """The first leader's key this instant is in the lead of, or None.
+
+    That leader keys on the UTC seconds where ``second % interval_s == 0``.
+    The lead is the moment before that second, so the pose is stored in the
+    previous epoch and goes out at the key.
+    """
+    if interval_s < 1:
+        raise ValueError(f'interval_s={interval_s}, need at least 1')
+    key_s = math.ceil(now_s / interval_s) * interval_s
+    if not _in_pose_lead(now_s, key_s):
+        return None
+    return key_s
+
+
+def _key_after_predecessor(heard_s: float, period_s: int) -> float:
+    """When a round-robin leader keys: ``period_s`` epochs after the epoch it heard its predecessor."""
+    if period_s < 1:
+        raise ValueError(f'period_s={period_s}, need at least 1')
+    return math.floor(heard_s) + period_s
+
+
+def _in_pose_lead(now_s: float, key_s: float) -> bool:
+    """True in the lead before ``key_s``, and not once the key itself has arrived."""
+    return key_s - _POSE_LEAD_S <= now_s < key_s
 
 
 def quiet_at(slot: BroadcastSlot, now_s: float, quiet_for_s: float = 0.0) -> float:

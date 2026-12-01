@@ -22,7 +22,7 @@
     <arg name="broadcast_interval_s" default="4" description="On-air cadence in PPS epochs. Firmware accepts 1..3600."/>
 
     <!-- Leader settings -->
-    <arg name="send_period_s" default="1.0" description="How often to push the packed Pose ($K) to the Teensy"/>
+    <arg name="send_period_s" default="1.0" description="How often to push a Pose between keys. The one the modem sends is pushed again in the 0.2 s before the key"/>
     <arg name="max_position_age_s" default="5.0"
          description="Stop $K if the position topic has been silent this many seconds"/>
     <arg name="payload_ttl_epochs" default="1"
