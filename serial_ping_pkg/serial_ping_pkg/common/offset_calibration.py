@@ -1,9 +1,11 @@
-"""Per-modem-pair OWTT offset auto-calibration from GPS truth.
+"""Per-modem-pair OWTT offset auto-calibration.
 
 An OWTT range is ``(delta_us - offset_us) * 1e-6 * c``. ``offset_us`` is the
-fixed latency of the modem pair (TX/RX processing on both ends). When both
-ends know their GPS position, the true range gives one offset sample:
-``delta_us - true_range_m / c * 1e6``. The calibrator keeps the last
+fixed latency of the modem pair (TX/RX processing on both ends). One offset
+sample comes from one of two truths (``CalibrationTruth``): when both ends
+know their GPS position, ``delta_us - true_range_m / c * 1e6``; or, with no
+GPS, the delta less the one-way flight the NM3 ping measured
+(``tuper_owtt.ping_calibration``). The calibrator keeps the last
 ``min_samples`` samples per modem pair, uses their median, and locks that once
 they agree (or as soon as it has them, with no agreement limit). Until a pair
 has a sample, the configured offset is used.
@@ -21,9 +23,10 @@ sample, as its beacon moves while it seeds):
   offsets agree, 1.4826 * MAD within the limit. The median absorbs wave noise.
 
 Only this end's accuracy is checked: the leader's is not in its broadcast yet.
+The ping truth has no hAcc gate: no position goes into it.
 
-Pure: no ROS, no clock. The caller does the geometry (what the true range
-is) and says how accurate its own position is (``horizontal_accuracy_m``);
+Pure: no ROS, no clock. The caller works out the sample (the geometry, or the
+ping) and says how accurate its own position is (``horizontal_accuracy_m``);
 ``calibrated_offset_us`` gates and folds one sample in and says what happened.
 """
 
@@ -45,6 +48,13 @@ _MAD_TO_STD = 1.4826
 # Seconds between repeats of a "sample turned away" line: the cause (no fix
 # yet, a float fix) usually lasts minutes.
 _REJECTED_LOG_PERIOD_S = 30.0
+
+
+class CalibrationTruth(Enum):
+    """What an offset sample is measured against. The value is the ``owtt.calib_truth`` word."""
+
+    GPS = 'gps'     # the range between the two GPS positions
+    PING = 'ping'   # the NM3 ping's one-way flight
 
 
 class OffsetSource(Enum):
@@ -119,26 +129,18 @@ class OffsetCalibrator:
         self.max_offset_mad_us = max_offset_mad_us
         self._pairs: dict[str, _PairCalibration] = {}
 
-    def add_sample(
-        self,
-        modem_id: str,
-        delta_us: float,
-        true_range_m: float,
-        sound_velocity_mps: float,
-    ) -> float | None:
-        """Fold one GPS-truth range into ``modem_id``'s median.
+    def add_sample(self, modem_id: str, offset_us: float) -> float | None:
+        """Fold one offset sample (us) into ``modem_id``'s median.
 
         Returns the window's 1.4826 * MAD (us) only for the sample that locks
         the pair, so the caller logs the lock once; None otherwise. A locked
         pair ignores further samples: the offset is a hardware constant, and
-        GPS noise after lock would only make the ranges wander.
+        noise after lock would only make the ranges wander.
         """
-        if sound_velocity_mps <= 0.0:
-            raise ValueError(f'OffsetCalibrator: sound_velocity_mps={sound_velocity_mps} must be > 0')
         pair = self._pairs.setdefault(modem_id, _PairCalibration(deque(maxlen=self.min_samples)))
         if pair.locked:
             return None
-        pair.offsets_us.append(float(delta_us) - true_range_m / sound_velocity_mps * 1e6)
+        pair.offsets_us.append(float(offset_us))
         if len(pair.offsets_us) < self.min_samples:
             return None
         mad_us = _offset_mad_us(pair.offsets_us)
@@ -167,20 +169,23 @@ def calibrated_offset_us(
     label: str,
     own_modem_id: str,
     modem_id: str,
-    delta_us: float,
-    true_range_m: float,
-    sound_velocity_mps: float,
+    offset_sample_us: float,
+    truth: CalibrationTruth,
     own_hacc_m: float | None,
 ) -> tuple[float, OffsetSource]:
-    """Gate and fold one GPS-truth sample into ``calibrator`` and return the offset to use now.
+    """Gate and fold one offset sample (us) into ``calibrator`` and return the offset to use now.
 
     ``label`` names the far end in the log (e.g. "beacon 101", "leader 007").
-    ``own_hacc_m`` is this end's horizontal accuracy (m, ``horizontal_accuracy_m``),
-    None if unknown; with ``calibrator.max_hacc_m`` set, a sample is taken
-    only while it is known and under that. Logs the lock once, a sample the
-    gate turns away, and the provisional offset while the pair is collecting.
+    ``truth`` is what the sample was measured against. ``own_hacc_m`` is this
+    end's horizontal accuracy (m, ``horizontal_accuracy_m``), None if unknown;
+    with ``calibrator.max_hacc_m`` set, a sample is taken only while it is
+    known and under that. Logs the lock once, a sample the gate turns away,
+    the provisional offset while the pair is collecting, and a ping sample
+    after the lock against the locked offset (drift is logged, never relocked).
     """
-    if calibrator.max_hacc_m is not None and (own_hacc_m is None or own_hacc_m > calibrator.max_hacc_m):
+    # The hAcc gate is on the GPS truth only: no position goes into a ping sample.
+    if (truth is CalibrationTruth.GPS and calibrator.max_hacc_m is not None
+            and (own_hacc_m is None or own_hacc_m > calibrator.max_hacc_m)):
         offset_us, source = calibrator.offset_for(modem_id)
         # One throttle for every leader, and the cause is this end's fix, so no label.
         why = ("No usable own position accuracy" if own_hacc_m is None
@@ -189,23 +194,27 @@ def calibrated_offset_us(
             f"{why}: auto-cal paused; this range uses {offset_us:.0f} us ({source.value}).",
             throttle_duration_sec=_REJECTED_LOG_PERIOD_S)
         return offset_us, source
-    lock_mad_us = calibrator.add_sample(modem_id, delta_us, true_range_m, sound_velocity_mps)
+    lock_mad_us = calibrator.add_sample(modem_id, offset_sample_us)
     offset_us, source = calibrator.offset_for(modem_id)
     count = calibrator.sample_count(modem_id)
     if lock_mad_us is not None:
         hacc_note = f", own hAcc {own_hacc_m:.2f} m" if own_hacc_m is not None else ""
         logger.info(
             f"Auto-calibrated offset for pair (self {own_modem_id} <-> {label}): "
-            f"{offset_us:.0f} us from the last {count} GPS-truth samples "
+            f"{offset_us:.0f} us from the last {count} {truth.value} samples "
             f"(1.4826*MAD {lock_mad_us:.0f} us{hacc_note}; configured was "
             f"{calibrator.configured_offset_us:.0f} us). Locked.")
     elif source is OffsetSource.AUTO_LOCKED:
-        # Locked earlier: the sample was not taken, and the lock was logged then.
-        pass
+        # Locked earlier: the sample was not taken, and the lock was logged
+        # then. A ping after the lock comes only to watch the pair drift.
+        if truth is CalibrationTruth.PING:
+            logger.info(
+                f"Ping sample for {label}: {offset_sample_us:.0f} us, "
+                f"{offset_sample_us - offset_us:+.0f} us from the locked {offset_us:.0f} us (not relocking).")
     elif count < calibrator.min_samples:
         logger.info(
             f"Calibrating offset for {label}: {count}/{calibrator.min_samples} samples, "
-            f"provisional {offset_us:.0f} us (true range {true_range_m:.1f} m).",
+            f"provisional {offset_us:.0f} us (this sample {offset_sample_us:.0f} us).",
             throttle_duration_sec=2.0)
     else:
         # A full window whose offsets still disagree: keep sliding it.

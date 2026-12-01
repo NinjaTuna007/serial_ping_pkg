@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from serial_ping_pkg.common.acoustic_command import CommandCode, CommandFrame, modem_int, next_seq, parse_command
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_logger import NodeLogger
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
+from serial_ping_pkg.common.offset_calibration import (
+    CalibrationTruth,
+    OffsetCalibrator,
+    OffsetSource,
+    calibrated_offset_us,
+)
 from serial_ping_pkg.owtt_beacon import beacon_telemetry as bt_codec
 from serial_ping_pkg.owtt_beacon.acoustic_sensor import RangeReport, SoundVelocitySource, make_contact
 from serial_ping_pkg.owtt_beacon.command_channel import ACK_STATUS_OK, BeaconCommandAck, BeaconCommandRequest
@@ -208,7 +213,7 @@ class SurfaceUnit:
             slant = math.hypot(geodesic_m(*self.unit_position, *beacon_pos), depth)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'beacon {modem_id}', self.own_modem_id,
-                modem_id, delta_us, slant, c,
+                modem_id, delta_us - slant / c * 1e6, CalibrationTruth.GPS,
                 # The surface unit's calibrator has no hAcc gate.
                 own_hacc_m=None)
         return self.offset_calibrator.offset_for(modem_id)

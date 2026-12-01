@@ -116,3 +116,11 @@ def test_a_heard_frame_that_leaves_no_quiet_second_is_refused() -> None:
 def test_a_schedule_with_no_period_is_refused() -> None:
     with pytest.raises(ValueError, match='interval_s'):
         BroadcastSlot(interval_s=0, offset_s=0.0)
+
+
+def test_slot_index_and_start_name_the_same_slot() -> None:
+    """Every time in a slot has its index; the index gives back the slot's start."""
+    slot = BroadcastSlot(interval_s=2, offset_s=0.5)
+    assert slot.slot_index(0.5) == 0 and slot.slot_index(2.49) == 0 and slot.slot_index(2.5) == 1
+    assert slot.slot_index(0.4) == -1
+    assert slot.slot_start_s(slot.slot_index(_T0_S + 1.3)) == pytest.approx(_T0_S + 0.5)

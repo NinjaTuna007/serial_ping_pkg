@@ -20,7 +20,12 @@ from enum import Enum
 import serial_ping_pkg.common.dccl_codec  # noqa: F401
 from serial_ping_pkg.common.geo import geodesic_m
 from serial_ping_pkg.common.node_logger import NodeLogger
-from serial_ping_pkg.common.offset_calibration import OffsetCalibrator, OffsetSource, calibrated_offset_us
+from serial_ping_pkg.common.offset_calibration import (
+    CalibrationTruth,
+    OffsetCalibrator,
+    OffsetSource,
+    calibrated_offset_us,
+)
 from serial_ping_pkg.tuper_owtt import teensy_interface as ti
 
 # A leader whose decoded GPS repeats byte-for-byte this many times in a row is
@@ -203,7 +208,7 @@ class OwttFollower:
             slant = math.hypot(geodesic_m(*own, *leader_pos), depth_difference_m)
             return calibrated_offset_us(
                 self.offset_calibrator, self.logger, f'leader {ti.normalize_modem_id(modem_id)}',
-                self.own_modem_id, modem_id, delta_us, slant, c, own_hacc_m)
+                self.own_modem_id, modem_id, delta_us - slant / c * 1e6, CalibrationTruth.GPS, own_hacc_m)
         return self.offset_calibrator.offset_for(modem_id)
 
     # ------------------------------------------------------ holdover experiment

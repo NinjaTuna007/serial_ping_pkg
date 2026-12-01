@@ -16,20 +16,27 @@ argument, in UTC seconds (the node clock). ``declare_broadcast_slot`` reads the
 schedule from a node's params.
 """
 
+from __future__ import annotations
+
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from rclpy.node import Node
 from succorfish_driver.nm3_frame import Nm3FrameKind, data_packet_duration_s, parse
 
 from serial_ping_pkg.tuper_owtt.teensy_interface import unwrap_timestamp_envelope
+
+if TYPE_CHECKING:
+    # Only declare_broadcast_slot takes a node; the schedule itself stays
+    # importable by pure logic with no rclpy.
+    from rclpy.node import Node
 
 # HIL2 (2026-11-30), the locked 24-byte leader pose: the modem echoed the key
 # about 38 ms after the UTC second, and a host $B started at 0.50–0.62 s was
 # dropped while one at 0.73 s was taken. The vendor air time of those 24 bytes
 # is 0.605 s, so the key plus 0.10 s past that formula ends the window at
 # 0.745 s. The same key delay and margin go on every heard frame length.
-_KEY_LATENCY_S = 0.04
+KEY_LATENCY_S = 0.04
 _CHANNEL_MARGIN_S = 0.10
 # The longest leader pose the firmware sends: the holdover envelope
 # T<ss>|<seq:4 hex>|H|<age:8 hex>| is 20 bytes (11 when locked), and the DCCL
@@ -51,7 +58,7 @@ def _busy_s_for_payload(payload_bytes: int) -> float:
     Key latency, plus the vendor air time of the packet, plus a margin that
     clears the last host send HIL2 saw dropped.
     """
-    return _KEY_LATENCY_S + data_packet_duration_s(payload_bytes) + _CHANNEL_MARGIN_S
+    return KEY_LATENCY_S + data_packet_duration_s(payload_bytes) + _CHANNEL_MARGIN_S
 
 
 @dataclass
@@ -88,6 +95,14 @@ class BroadcastSlot:
         if len(unwrap_timestamp_envelope(heard.payload)) == len(heard.payload):
             return
         self._heard_s[len(heard.payload)] = heard_s
+
+    def slot_index(self, at_s: float) -> int:
+        """The number of the broadcast slot that ``at_s`` falls in, counted from ``offset_s``."""
+        return math.floor((at_s - self.offset_s) / self.interval_s)
+
+    def slot_start_s(self, index: int) -> float:
+        """When slot ``index`` starts: the leader keys ``KEY_LATENCY_S`` after this."""
+        return index * self.interval_s + self.offset_s
 
     def busy_s(self, now_s: float) -> float:
         """How long each broadcast keeps the modems busy, as known at ``now_s``.
