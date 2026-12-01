@@ -34,6 +34,10 @@ _POLL_S = 0.05
 # How long to_wire_mode spins so DDS can hand $YW to the driver before the
 # node goes; the driver's own shutdown command is the real guarantee.
 _WIRE_FLUSH_S = 0.5
+# A $Y started in the last second before a leader broadcast gets
+# #E,Y,ADDR_TIMEOUT: the modem is about to go deaf for the broadcast
+# (HIL 2026-11-30). The first $Y and every retry leave this much clear.
+_CONFIG_QUIET_AHEAD_S = 1.0
 
 
 class WireSafeSerialNode(Node):
@@ -59,6 +63,7 @@ class WireSafeSerialNode(Node):
         self._expected_ok_prefix = ''
         self._config_retry_timer: Timer | None = None
         self._config_slot: BroadcastSlot | None = None
+        self._config_sent = False
 
     def declare_teensy_mode(self, role: ti.TeensyMode) -> ti.TeensyMode:
         """Declare ``teensy.mode`` (default ``role``) and return it as a TeensyMode.
@@ -147,47 +152,82 @@ class WireSafeSerialNode(Node):
 
         ``slot`` is the leader schedule this node's modem hears. Its modem
         answers the Teensy's address query late while it hears a leader, so
-        each retry is jittered and kept out of that window. A node that hears
-        no leader passes None and retries every ``CONFIG_RETRY_PERIOD_S``.
+        the first ``$Y`` and each retry are kept out of that window, with
+        ``_CONFIG_QUIET_AHEAD_S`` clear before the next broadcast. A retry is
+        also jittered. A node that hears no leader passes None and sends at
+        once, then retries every ``CONFIG_RETRY_PERIOD_S``.
         """
         own = str(self.own_modem_id).zfill(3)
         self._config_cmd = config_cmd
         self._expected_ok_prefix = f'#Y,OK,{own}'
         self._config_slot = slot
         self.config_confirmed = False
-        self.send_command(config_cmd)
-        self._schedule_config_retry()
+        self._config_sent = False
+        self._arm_config_timer(node_seconds(self))
         plan = f'every {self.CONFIG_RETRY_PERIOD_S:.1f}s'
         if slot is not None:
-            plan = f"about {plan} (out of the leader's broadcast)"
+            plan = (
+                f"about {plan}, the first one included, with "
+                f"{_CONFIG_QUIET_AHEAD_S:.0f}s clear of the next leader broadcast")
         self.get_logger().info(
             f"Waiting for Teensy mode apply ({self._expected_ok_prefix}…); "
-            f"will retry $Y {plan} until confirmed.")
+            f"will send $Y {plan} until confirmed.")
 
-    def _schedule_config_retry(self) -> None:
-        """Arm a one-shot timer for the next ``$Y`` retry, on the node clock."""
+    def _arm_config_timer(self, earliest_s: float) -> None:
+        """Send the ``$Y`` at ``earliest_s``, or once the leader window allows it.
+
+        A delay of zero sends now and arms the following retry. The timer is
+        one-shot: its callback cancels it. Time is the node clock.
+        """
         if self._config_retry_timer is not None:
             self._config_retry_timer.cancel()
             self.destroy_timer(self._config_retry_timer)
+            self._config_retry_timer = None
         now_s = node_seconds(self)
-        retry_s = now_s + self.CONFIG_RETRY_PERIOD_S
+        send_s = earliest_s
         if self._config_slot is not None:
-            # 6 s is a multiple of interval 2, so at interval 2 every retry
-            # hit the leader's broadcast and got #E,Y,ADDR_TIMEOUT (HIL
-            # 2026-11-30, ~40 in a row). Jitter breaks the phase;
-            # quiet_at after it keeps the jittered time out of the window.
-            jittered_s = retry_s + random.uniform(0.0, self.CONFIG_RETRY_JITTER_S)
-            retry_s = quiet_at(self._config_slot, jittered_s)
-        self._config_retry_timer = self.create_timer(retry_s - now_s, self._retry_config_if_needed)
+            send_s = quiet_at(self._config_slot, earliest_s, _CONFIG_QUIET_AHEAD_S)
+        delay_s = send_s - now_s
+        if delay_s <= 0.0:
+            self._send_config_if_needed()
+            self._schedule_config_retry()
+            return
+        self._config_retry_timer = self.create_timer(delay_s, self._on_config_timer)
 
-    def _retry_config_if_needed(self) -> None:
-        # Keeps running after the confirm: a later #E,Y clears it, and the
-        # next round sends the $Y again.
-        if not self.config_confirmed and self._config_cmd:
-            self.get_logger().warning(
-                f"No {self._expected_ok_prefix} yet; retrying {self._config_cmd!r}")
-            self.send_command(self._config_cmd)
+    def _on_config_timer(self) -> None:
+        """The armed instant has arrived: send, then arm the next retry.
+
+        Keeps running after ``#Y,OK``: a later ``#E,Y`` clears the confirm,
+        and the next round sends the ``$Y`` again.
+        """
+        if self._config_retry_timer is not None:
+            self._config_retry_timer.cancel()
+            self.destroy_timer(self._config_retry_timer)
+            self._config_retry_timer = None
+        self._send_config_if_needed()
         self._schedule_config_retry()
+
+    def _send_config_if_needed(self) -> None:
+        """Send the pending ``$Y`` unless ``#Y,OK`` has already confirmed it."""
+        if self.config_confirmed or not self._config_cmd:
+            return
+        if self._config_sent:
+            self.get_logger().warning(f"Retrying {self._config_cmd!r}")
+        self._config_sent = True
+        self.send_command(self._config_cmd)
+
+    def _schedule_config_retry(self) -> None:
+        """Arm the next ``$Y`` one period from now, jittered when a leader is on the air.
+
+        6 s is a multiple of interval 2, so at interval 2 every retry hit the
+        leader's broadcast and got #E,Y,ADDR_TIMEOUT (HIL 2026-11-30, ~40 in
+        a row). Jitter breaks the phase; quiet_at keeps the result out of the
+        window and clear of the next broadcast.
+        """
+        earliest_s = node_seconds(self) + self.CONFIG_RETRY_PERIOD_S
+        if self._config_slot is not None:
+            earliest_s += random.uniform(0.0, self.CONFIG_RETRY_JITTER_S)
+        self._arm_config_timer(earliest_s)
 
     def handle_config_line(self, line: str) -> bool:
         """Process Teensy config traffic. Returns True if the line was consumed."""

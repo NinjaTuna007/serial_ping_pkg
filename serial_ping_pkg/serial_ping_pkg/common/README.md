@@ -64,6 +64,6 @@ for the details.
 Every frame it sends waits until the leader's broadcast is over, with a second
 of quiet ahead
 (`acoustic.broadcast_interval_s` 4, `acoustic.broadcast_offset_s` 0.0,
-`acoustic.broadcast_busy_s` 0.5; bringup passes the combined interval, 2 with
+`acoustic.broadcast_busy_s` 0.745; bringup passes the combined interval, 2 with
 two leaders), then waits about a second for the modem's `$B<nn>` echo. The
 service reply says how many sends the modem took.

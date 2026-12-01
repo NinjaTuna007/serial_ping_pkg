@@ -195,9 +195,9 @@ changes in the field as arguments; any other parameter can still be set with
 | `owtt.calib_max_hacc_m` | `0.5` | auto-cal takes a sample only while this vehicle's own horizontal accuracy (m, from `smarc/odom`) is under this, so a float fix that is metres off but steady never calibrates. Leader and follower may move: each sample stands on its own. The leader's accuracy is not in its broadcast yet, so only this end is checked |
 | `owtt.calib_max_offset_mad_us` | `100.0` | auto-cal locks only once the last `owtt.calib_min_samples` (5) offsets agree within this (µs, 1.4826 · MAD, so most of them agreeing is enough); the lock log gives the MAD and hAcc |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
-| `acoustic.broadcast_interval_s` | `4` | seconds between leader broadcasts on the air (bringup passes 2 with two leaders); a `$Y` retry keeps out of each |
+| `acoustic.broadcast_interval_s` | `4` | seconds between leader broadcasts on the air (bringup passes 2 with two leaders); the first `$Y` and each retry keep out of each, with 1 s clear before the next |
 | `acoustic.broadcast_offset_s` | `0.0` | seconds after a UTC second divisible by the interval that a leader broadcast starts |
-| `acoustic.broadcast_busy_s` | `0.5` | how long the modems stay busy after a broadcast starts |
+| `acoustic.broadcast_busy_s` | `0.745` | how long the modems stay busy after a broadcast starts: the vendor air time of the 24-byte locked pose, plus the key delay and a short margin |
 
 The follower does not take a leader list. The first broadcast from a modem opens `owtt/m<modem_id>/latlon` and `owtt/m<modem_id>/range` (for example `/lolo/owtt/m067/range`). A later modem does the same. The id is the three-digit address on the `#B` frame. The `m` is there because a ROS topic name cannot start with a digit.
 

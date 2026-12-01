@@ -175,7 +175,7 @@ class AcousticCmdNode(Node):
                 f'Targeted abort waits {self._ack_timeout_s:.1f}s, '
                 f'{self._max_attempts} attempts. '
                 f'Panic shouts {self._panic_shouts} times, {self._panic_gap_s:.1f}s apart, no ack. '
-                f'Sends keep out of the {self._slot.busy_s:.1f}s after each leader broadcast '
+                f'Sends keep out of the {self._slot.busy_s:.3f}s after each leader broadcast '
                 f'(every {self._slot.interval_s}s, offset {self._slot.offset_s:.1f}s). '
                 f'Telemetry commands {"on" if self._handle_telemetry else "off"}.')
 

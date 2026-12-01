@@ -2,7 +2,12 @@
 
 import pytest
 
-from serial_ping_pkg.common.broadcast_slot import BroadcastSlot, quiet_at
+from serial_ping_pkg.common.broadcast_slot import (
+    BroadcastSlot,
+    _default_broadcast_busy_s,
+    quiet_at,
+)
+from succorfish_driver.nm3_frame import data_packet_duration_s
 
 
 def test_quiet_time_is_now() -> None:
@@ -35,8 +40,19 @@ def test_a_send_that_would_run_into_the_next_broadcast_goes_after_it() -> None:
 
 def test_a_send_longer_than_the_quiet_time_is_refused() -> None:
     slot = BroadcastSlot(interval_s=1, offset_s=0.0, busy_s=0.5)
-    with pytest.raises(ValueError, match='needs 1.0s'):
+    with pytest.raises(ValueError, match='needs 1.000s'):
         quiet_at(slot, 1_000_000.7, quiet_for_s=1.0)
+
+
+def test_default_busy_holds_a_send_past_the_time_hil2_saw_dropped() -> None:
+    busy_s = _default_broadcast_busy_s()
+    assert busy_s == pytest.approx(0.04 + data_packet_duration_s(24) + 0.10)
+    assert busy_s > 0.73
+    slot = BroadcastSlot(interval_s=2, offset_s=0.0, busy_s=busy_s)
+    # A send at 0.5 s is where the old 0.5 s window let one out, and the modem dropped it.
+    assert quiet_at(slot, 1_000_000.5) == pytest.approx(1_000_000.0 + busy_s)
+    # A 1 s echo wait still fits in the quiet time at interval 2.
+    quiet_at(slot, 1_000_000.0, quiet_for_s=1.0)
 
 
 def test_a_schedule_with_no_quiet_time_or_period_is_refused() -> None:
