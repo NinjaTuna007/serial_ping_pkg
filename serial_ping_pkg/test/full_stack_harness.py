@@ -16,7 +16,8 @@ everyone else talks to it over ROS. So a faithful integration test wires up the
   driver's own pretend Teensy, so the two cannot drift: it maps an inbound command
   line to the reply line(s) the OWTT front-end would emit (``$Y...`` -> ``#A...``
   then ``#Y,OK,...``, or ``#E,Y,<reason>,...`` for a config the board refuses,
-  and the modem's ``$B<nn>`` echo for a broadcast it takes).
+  the modem's ``$B<nn>`` echo for a broadcast it takes, and its ``#R`` for a
+  ping). ``fake_teensy`` is that as a responder.
 * ``RosProbe`` joins the same ROS graph from the test process so a test can
   subscribe to a node's outputs and publish its inputs.
 
@@ -67,6 +68,15 @@ SOCAT = shutil.which('socat')
 # The fake serial port is a socat-linked pty pair (see ``FakeSerialPort``), so
 # the full-stack tests need both the built driver *and* socat on PATH.
 DRIVER_AVAILABLE = DRIVER_EXE is not None and SOCAT is not None and teensy_replies is not None
+
+# Range the fake modem answers any $P with; these tests do not ping.
+_FAKE_PING_RANGE_M = 100.0
+_FAKE_SOUND_VELOCITY_MPS = 1500.0
+
+
+def fake_teensy(command: str) -> list[str]:
+    """``teensy_replies`` as a ``FakeSerialPort`` responder, answering pings at ``_FAKE_PING_RANGE_M``."""
+    return teensy_replies(command, _FAKE_PING_RANGE_M, _FAKE_SOUND_VELOCITY_MPS)
 
 
 def _baud_for(profile):

@@ -29,7 +29,7 @@ from full_stack_harness import (
     Stack,
     exe,
     inject_until,
-    teensy_replies,
+    fake_teensy,
     wait_until,
 )
 
@@ -325,7 +325,7 @@ def test_owtt_follower_publishes_position_and_range():
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
 
-    st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
@@ -351,7 +351,7 @@ def test_owtt_follower_opens_a_topic_per_modem():
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
 
-    st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     pos_a = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     rng_a = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
@@ -386,7 +386,7 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
 
-    st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     positions = st.probe.collect(GeoPoint, PackageTopics.OWTT_LEADER_LATLON_TOPIC.format(modem_id='007'))
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
@@ -420,7 +420,7 @@ def test_owtt_follower_pairs_each_range_with_the_broadcast_before_it():
     from geographic_msgs.msg import GeoPoint
     from std_msgs.msg import Float32
 
-    st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     ranges = {
         modem_id: st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id=modem_id),
@@ -639,7 +639,7 @@ def _follower_ranges_300_m_north(own_hacc_m: float) -> tuple[list[float], str]:
     from std_msgs.msg import Float32
     from serial_ping_pkg.common.geo import offset_latlon
 
-    st = Stack(responder=teensy_replies, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
     st.start_probe()
     broadcaster = _publish_modem_in_utm(st.probe, FOLLOWER_ROBOT)
     odom_timer = _publish_own_odom(st.probe, own_hacc_m)

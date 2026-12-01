@@ -27,7 +27,7 @@ from full_stack_harness import (
     Stack,
     exe,
     inject_until,
-    teensy_replies,
+    fake_teensy,
 )
 
 
@@ -207,7 +207,7 @@ _skip = pytest.mark.skipif(
 @pytest.mark.skipif(exe('owtt_beacon_node') is None, reason="node not built")
 def test_owtt_beacon_configures_and_acks_start():
     """Beacon: transmitter config on startup, then a START broadcast -> $B OK ack."""
-    st = Stack(responder=teensy_replies, profile='teensy').start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy').start_driver()
     st.start_node(
         exe('owtt_beacon_node'),
         ['-p', 'teensy.mode:=transmitter',
@@ -249,7 +249,7 @@ def test_owtt_surface_unit_publishes_range():
     """Surface unit: receiver config, then DCCL telemetry + #I delta -> a ROS range."""
     from std_msgs.msg import Float32, String
 
-    st = Stack(responder=teensy_replies, profile='teensy').start_driver()
+    st = Stack(responder=fake_teensy, profile='teensy').start_driver()
     st.start_probe()
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_BEACON_RANGE_TOPIC.format(beacon='lolo'))
     telems = st.probe.collect(String, PackageTopics.OWTT_BEACON_TELEMETRY_TOPIC.format(beacon='lolo'))

@@ -39,7 +39,7 @@ from full_stack_harness import (  # noqa: E402
     DRIVER_AVAILABLE,
     Stack,
     exe,
-    teensy_replies,
+    fake_teensy,
     wait_until,
 )
 from recording_logger import RecordingLogger  # noqa: E402
@@ -305,7 +305,7 @@ _SETTLE_MAX_S = 3.0
 _LATER_SEQ_OFFSET = 1000
 
 
-def _start_cmd(responder=teensy_replies, **params):
+def _start_cmd(responder=fake_teensy, **params):
     args = [
         '-p', 'robot_name:=lolo',
         '-p', 'own_modem_id:=007',
@@ -589,7 +589,7 @@ def test_service_says_when_the_modem_takes_nothing():
     from serial_ping_interfaces.srv import AcousticCommand
 
     def busy_modem(line: str) -> list[str]:
-        return [] if line.startswith('$B') else teensy_replies(line)
+        return [] if line.startswith('$B') else fake_teensy(line)
 
     st = _start_cmd(responder=busy_modem)
     client = st.probe.node.create_client(
