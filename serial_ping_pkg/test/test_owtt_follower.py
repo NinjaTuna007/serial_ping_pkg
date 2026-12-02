@@ -212,12 +212,12 @@ def test_ping_truth_locks_with_no_own_position_and_frozen_leader(configured_us: 
     """With a ping sampler the follower locks on the true offset while tf never answers.
 
     Leader 001 keys every 4 s at 100 m, standing still (its position freezes after three
-    broadcasts, so its ranges are held back); follower 003 pings in slots k % 5 == 3, and
+    broadcasts, so its ranges are held back); follower 003 is the only one that pings, so every slot is its turn, and
     the modem answers at once. A configured offset of 400 ms makes every range negative
     and dropped: the ping still runs, since it is what corrects that.
     """
     log = RecordingLogger()
-    sampler = PingOffsetSampler(BroadcastSlot(interval_s=4, offset_s=0.0), '003', log)
+    sampler = PingOffsetSampler(BroadcastSlot(interval_s=4, offset_s=0.0), '003', ('003',), log)
     follower = _follower(log, ping_sampler=sampler, offset_calibrator=OffsetCalibrator(
         configured_us, min_samples=2, max_hacc_m=0.5, max_offset_mad_us=100.0))
     flight_us = 100.0 / C_MPS * 1e6

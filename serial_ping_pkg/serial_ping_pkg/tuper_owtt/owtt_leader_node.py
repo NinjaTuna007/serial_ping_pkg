@@ -178,6 +178,9 @@ class OwttLeaderNode(WireSafeSerialNode):
             if self.push_pose_to_teensy():
                 self._key_pushed_s = key_s
                 self._last_push_s = now_s
+                # The Teensy keys on this UTC second. The line is that second,
+                # so a follower #I can be set against the broadcast that caused it.
+                self.get_logger().info(f"Leader key at {key_s:.0f}.")
             return
         if self._last_push_s is not None and now_s - self._last_push_s < self.send_period_s:
             return

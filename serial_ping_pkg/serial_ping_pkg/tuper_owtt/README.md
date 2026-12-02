@@ -74,16 +74,19 @@ range_m = (delta_us - offset_us) * 1e-6 * sound_velocity
 
 `offset_us` is this clock against the leaders' shared PPS, one number for
 every leader. The follower learns it (`owtt.auto_calibrate`), by default from
-the NM3 ping (`owtt.calib_truth: ping`): in its own turn of the leaders' slots
-(one in five, `own_modem_id % 5`, so sticks 1–5 never share one) it pings the
+the NM3 ping (`owtt.calib_truth: ping`): `owtt.ping_modem_ids` lists every follower
+that sends `$P`, this one included, the same list on each of them. Sorted, this
+modem's index is its turn, so one follower pings every leader slot and several
+followers never share one. In its turn it pings the
 next known leader whose exchange fits before the next broadcast, `$P<id>`.
 The NM3 answers `#R<id>T<ticks>`, the one-way flight in 31.25 µs counts, and
 `offset = delta - flight` with the delta interpolated to the ping's time from
 that leader's broadcasts before and after it. Samples from every leader go in
 the one window. No GPS, tf or odometry goes in, and sound speed only gates the
 range rate, so LoLo can calibrate too. A ping sample is dropped when the range
-changes faster than 1 m/s or a broadcast in between was missed. Once the offset
-locks, it pings one slot in 35 and only logs the drift. With
+changes faster than 1 m/s, or the closer is later than the first key after
+the modem's 4 s ping timeout. A miss does not clear the samples already in. Once the offset
+locks, it pings every seventh of its own turns and only logs the drift. With
 `owtt.calib_truth: gps` each sample is instead the delta less the GPS range
 between the two modems, while this vehicle's hAcc is good.
 
@@ -209,10 +212,11 @@ changes in the field as arguments; any other parameter can still be set with
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `owtt.offset_us` | `79500.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
+| `owtt.offset_us` | `78076.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
 | `owtt.auto_calibrate` | `true` | learn the one `offset_us` from every leader |
 | `owtt.calib_truth` | `ping` | what auto-cal measures against: `ping` (the NM3 ping, no GPS) or `gps` (the GPS range between the modems) |
-| `owtt.calib_min_samples` | `7` | samples in the one lock window, from whichever leaders were pinged |
+| `owtt.ping_modem_ids` | (empty) | followers that send `$P`, this one included, the same list on every follower; required when `owtt.calib_truth` is `ping` |
+| `owtt.calib_min_samples` | `5` | accepted samples in the one lock window; a miss does not clear them |
 | `owtt.calib_max_hacc_m` | `0.5` | GPS auto-cal takes a sample only while this vehicle's own horizontal accuracy (m, from `smarc/odom`) is under this, so a float fix that is metres off but steady never calibrates. Leader and follower may move: each sample stands on its own. The leader's accuracy is not in its broadcast yet, so only this end is checked |
 | `owtt.calib_max_offset_mad_us` | `100.0` | auto-cal locks only once the last `owtt.calib_min_samples` offsets agree within this (µs, 1.4826 · MAD, so most of them agreeing is enough); the lock log gives the MAD (and hAcc for GPS) |
 | `owtt.default_sound_velocity` | `1500.0` | sound speed (m/s) until `smarc/sound_velocity` publishes one |
@@ -335,9 +339,10 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 
 ```bash
 ros2 launch serial_ping_pkg owtt_follower_node.launch \
-    owtt_offset_us:=79500.0 \
+    owtt_offset_us:=78076.0 \
     auto_calibrate:=true \
     calib_truth:=ping \
+    ping_modem_ids:=101 \
     calib_max_hacc_m:=0.5 \
     calib_max_offset_mad_us:=100.0 \
     robot_name:=lolo \
@@ -353,9 +358,10 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 
 | Arg | Default | Notes |
 |-----|---------|-------|
-| `owtt_offset_us` | `79500.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
+| `owtt_offset_us` | `78076.0` | offset subtracted from every delta (µs) until the one auto-cal locks |
 | `auto_calibrate` | `true` | `owtt.auto_calibrate` |
 | `calib_truth` | `ping` | `owtt.calib_truth` |
+| `ping_modem_ids` | (empty) | followers that send `$P`, this modem included; required when `calib_truth` is `ping` |
 | `calib_max_hacc_m` | `0.5` | `owtt.calib_max_hacc_m` |
 | `calib_max_offset_mad_us` | `100.0` | `owtt.calib_max_offset_mad_us` |
 | `robot_name` | (required) | node and driver namespace, where it reads `smarc/sound_velocity`, and the tf prefix of its `modem_link` for GPS auto-cal |
@@ -378,7 +384,7 @@ ros2 launch serial_ping_pkg owtt_follower_node.launch \
 ```bash
 # One driver per vehicle, in that vehicle's namespace.
 ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_3
-ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
+ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3 ping_modem_ids:=101
 
 ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=leader1
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=leader1
@@ -399,7 +405,7 @@ ros2 launch serial_ping_pkg owtt_leader_node.launch \
 
 # Follower. Each heard modem publishes owtt/m<modem_id>/latlon and range.
 ros2 launch serial_ping_pkg owtt_follower_node.launch \
-    robot_name:=stick_3 owtt_offset_us:=12345.0
+    robot_name:=stick_3 owtt_offset_us:=12345.0 ping_modem_ids:=101
 
 # "Switch off" the Teensy and talk to the modem transparently (either node)
 ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3 mode:=wire

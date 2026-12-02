@@ -14,12 +14,14 @@ into a range using::
 
 ``offset_us`` is **one offset for this clock**, the same for every leader,
 auto-calibrated against one of two truths (``owtt.calib_truth``). ``ping``
-(the default) needs no GPS, tf or odometry: in its own turn of the leaders'
-slots (one in five, ``own_modem_id % 5``) the follower pings the next known
-leader whose exchange fits before the next broadcast (``$P<id>``), and takes
-that leader's delta at the ping's time less the one-way flight the NM3
-measured (``tuper_owtt.ping_calibration``). Once the offset locks it pings
-one slot in 35 and logs the drift. ``gps`` is the surface unit's idea: while
+(the default) needs no GPS, tf or odometry. ``owtt.ping_modem_ids`` lists every
+follower that sends ``$P``, this one included, the same list on each of them.
+Sorted, this modem's index is its turn: one id pings every leader slot, and
+several ids take turns so they never share a slot. In its turn it pings the
+next known leader whose exchange fits before the next broadcast (``$P<id>``),
+and takes that leader's delta at the ping's time less the one-way flight the
+NM3 measured (``tuper_owtt.ping_calibration``). Once the offset locks it pings
+every seventh of its own turns and logs the drift. ``gps`` is the surface unit's idea: while
 this stick has a GPS fix and a leader's broadcast carries a position, each
 sample solves ``offset = delta_us - true_range / c * 1e6``. Every far modem's
 samples fold into one running median, which locks once its last
@@ -121,10 +123,12 @@ class OwttFollowerNode(WireSafeSerialNode):
         max_range_m = self.declare_parameter('owtt.max_range_m', 4500.0).get_parameter_value().double_value
         # Auto-calibrate the one offset_us, against owtt.calib_truth (below).
         self.auto_calibrate = self.declare_parameter('owtt.auto_calibrate', True).get_parameter_value().bool_value
-        # The offset (us) until auto-cal locks; the stick fleet's measured value.
-        offset_us = self.declare_parameter('owtt.offset_us', 79500.0).get_parameter_value().double_value
-        # Seven: the median of seven ping samples (89 us 1σ each) is about 42 us, 6 cm.
-        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 7).get_parameter_value().integer_value
+        # Until auto-cal locks. 78076 us is the bench offset: the #I median
+        # minus the broadcast's five 31.25 us ticks. 79500 us sat above the
+        # delta and the range came out negative.
+        offset_us = self.declare_parameter('owtt.offset_us', 78076.0).get_parameter_value().double_value
+        # Five so three have to agree. Three locks when two bad brackets match.
+        calib_min_samples = self.declare_parameter('owtt.calib_min_samples', 5).get_parameter_value().integer_value
         # Take an auto-cal sample only while this vehicle's own hAcc (m) is under
         # this: a float fix metres off but steady must not lock (HIL 2026-11-30: +8.3 m).
         calib_max_hacc_m = self.declare_parameter(
@@ -170,6 +174,15 @@ class OwttFollowerNode(WireSafeSerialNode):
         # None in WIRE mode, where this node sends nothing of its own.
         self._slot: BroadcastSlot | None = declare_broadcast_slot(self) if listens else None
         pings = self.auto_calibrate and self.calib_truth is CalibrationTruth.PING and listens
+        ping_ids: tuple[str, ...] = ()
+        if pings:
+            raw_ids = self.declare_parameter('owtt.ping_modem_ids', '').get_parameter_value().string_value
+            ping_ids = tuple(
+                ti.normalize_modem_id(part) for part in raw_ids.split(',') if part.strip())
+            if not ping_ids:
+                raise ValueError(
+                    'owtt.ping_modem_ids is empty. Pass the modem ids of the followers that '
+                    'send $P, this one included, the same list on every follower.')
         # The $P waiting for its quiet time; one at a time, as the modem tracks one ping.
         self._ping_timer: Timer | None = None
 
@@ -187,7 +200,8 @@ class OwttFollowerNode(WireSafeSerialNode):
             sound_velocity=self.default_sound_velocity,
             ignore_pps_after_s=ignore_pps_after_s,
             logger=self.get_logger(),
-            ping_sampler=PingOffsetSampler(self._slot, self.own_modem_id, self.get_logger()) if pings else None,
+            ping_sampler=PingOffsetSampler(
+                self._slot, self.own_modem_id, ping_ids, self.get_logger()) if pings else None,
         )
         self.modem_frame = f'{robot_name}/{Links.MODEM_LINK}'
         self.georef: GeorefUtils | None = GeorefUtils(node=self) if uses_tf else None
@@ -248,10 +262,10 @@ class OwttFollowerNode(WireSafeSerialNode):
         if not self.auto_calibrate:
             cal_msg = "auto-cal OFF (fixed offset_us)"
         else:
-            samples = ("ping samples in this follower's own slots" if pings
+            samples = ("ping samples on this follower's turns" if pings
                        else f"GPS samples while own hAcc <= {calib_max_hacc_m} m")
             cal_msg = (f"auto-cal ON ({samples}; lock once the last {calib_min_samples} "
-                       f"offsets/leader agree within {calib_max_offset_mad_us:.0f} us)")
+                       f"offsets agree within {calib_max_offset_mad_us:.0f} us)")
         self.get_logger().info(
             f"OWTT follower initialised (receiver mode); leaders are opened "
             f"as owtt/m<modem_id>/ when heard; {cal_msg}, "
@@ -308,12 +322,16 @@ class OwttFollowerNode(WireSafeSerialNode):
             if line.startswith('$P'):
                 sampler.note_sent(stamp_s, echo=line)
             if line == nm3_frame.PING_TIMEOUT_LINE:
+                self.get_logger().info(f"<- Teensy: {line}")
                 sampler.on_ping_timeout()
                 return
             reply = nm3_frame.parse(line)
             if reply is not None and reply.kind is nm3_frame.Nm3FrameKind.RANGE:
+                self.get_logger().info(f"<- Teensy: {line}")
                 sampler.on_range_reply(reply, stamp_s)
                 return
+        if line.startswith('#E,'):
+            self.get_logger().info(f"<- Teensy: {line}")
         self.range_from_owtt_delta(line, stamp_s)
 
     def _arm_ignore_pps_experiment(self) -> None:

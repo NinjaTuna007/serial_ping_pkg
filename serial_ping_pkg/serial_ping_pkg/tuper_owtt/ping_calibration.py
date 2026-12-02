@@ -47,20 +47,13 @@ _CLEAR_BEFORE_NEXT_SLOT_S = 0.1
 # What the NM3 manual gives for #TO, which the sim uses too: a ping still
 # unanswered after this is a miss even if the #TO line was lost.
 _PING_TIMEOUT_S = 4.0
-# A follower pings in one slot of every five, its own: own_modem_id % 5.
-# Stick bringup writes modem 00N on stick N, so five sticks have disjoint
-# turns. It must be the same on every follower. Which leader that slot pings
-# is the next known one whose exchange fits, not a property of five.
-_PING_EVERY_SLOTS = 5
-# After the one offset locks, one slot in this many, still our turn, to log
-# drift (never to relock). 70 s at 2 s.
-_DRIFT_PING_EVERY_SLOTS = 35
+# After the offset locks, one of this follower's own turns in this many still
+# sends a $P, to log drift. It does not move the lock.
+_DRIFT_EVERY_OWN_TURNS = 7
 # A bracket whose deltas change faster than this (m/s of range) is dropped:
 # the interpolation error grows with the range rate (design table, 1 m/s is
 # about 45 us at 100 m).
 _MAX_RANGE_RATE_MPS = 1.0
-# A bracket longer than this many leader periods has a missed #I in it.
-_MAX_BRACKET_PERIODS = 1.5
 # Misses in a row before the follower says a leader does not answer.
 _MISSES_BEFORE_WARNING = 5
 # Seconds between repeats of a "bracket dropped" line.
@@ -122,6 +115,7 @@ class _LeaderPings:
     period_s: float = math.inf
     # The delta before the answered ping, and the ping, until the next delta.
     bracket_start: DeltaSample | None = None
+    ping_sent_s: float = 0.0
     ping_at_s: float = 0.0
     ping_flight_us: float = 0.0
     misses: int = 0
@@ -136,15 +130,44 @@ class _PingInFlight:
 class PingOffsetSampler:
     """When to ping which leader, and the offset sample each answered ping gives."""
 
-    def __init__(self, slot: BroadcastSlot, own_modem_id: str, logger: NodeLogger) -> None:
-        """Ping on ``slot``'s schedule, in the turn of ``own_modem_id`` (``int(id) % 5``)."""
+    def __init__(
+        self,
+        slot: BroadcastSlot,
+        own_modem_id: str,
+        ping_modem_ids: tuple[str, ...],
+        logger: NodeLogger,
+    ) -> None:
+        """Ping on ``slot`` when this id's index in ``ping_modem_ids`` is due.
+
+        ``ping_modem_ids`` is every follower that sends ``$P``, this one
+        included, the same list on each of them. Sorted, the index is the
+        turn: one id pings every slot, and two ids take alternate slots.
+        """
+        ids = tuple(sorted(ping_modem_ids))
+        if not ids:
+            raise ValueError(
+                'PingOffsetSampler: ping_modem_ids is empty. Pass the modem ids of the '
+                'followers that send $P, this one included.')
+        if len(ids) != len(set(ids)):
+            raise ValueError(f'PingOffsetSampler: ping_modem_ids has a duplicate: {ping_modem_ids}.')
+        if own_modem_id not in ids:
+            raise ValueError(
+                f'PingOffsetSampler: own modem {own_modem_id} is not in ping_modem_ids {ids}.')
         self.slot = slot
-        self._own_turn = int(own_modem_id) % _PING_EVERY_SLOTS
+        self._ping_ids = ids
+        self._own_index = ids.index(own_modem_id)
         self.logger = logger
+        self.logger.info(
+            f"Ping turns: {','.join(ids)}. This modem {own_modem_id} is index {self._own_index}.")
         self._leaders: dict[str, _LeaderPings] = {}
         # The NM3 tracks one ping at a time. The next one is the next known leader.
         self._in_flight: _PingInFlight | None = None
         self._ping_next = 0
+        # The #I that closes a bracket is not a new $P. On a 4 s leader the
+        # modem's own #TO is also 4 s, so a ping sent there that goes
+        # unanswered is still in flight at the next key and that broadcast is
+        # missed. The bench answers the first ping and times out the next one.
+        self._hold_ping = False
         self._too_far_warned: set[str] = set()
 
     def on_delta(
@@ -169,8 +192,12 @@ class PingOffsetSampler:
         offset_sample_us = None
         if leader.bracket_start is not None:
             # Before the period learns this gap: a bracket with a missed #I
-            # must be judged against the period without it.
-            offset_sample_us = self._close_bracket(modem_id, leader, sample, sound_velocity_mps)
+            # must be judged against the period without it. This #I closes
+            # that ping; it does not start another.
+            closing_key_s = self.slot.slot_start_s(slot_index) + KEY_LATENCY_S
+            offset_sample_us = self._close_bracket(
+                modem_id, leader, sample, closing_key_s, sound_velocity_mps)
+            self._hold_ping = True
         if leader.last is not None and sample.at_s > leader.last.at_s:
             leader.period_s = min(leader.period_s, sample.at_s - leader.last.at_s)
         leader.last = sample
@@ -207,19 +234,26 @@ class PingOffsetSampler:
     def ping_command(self, now_s: float, locked: bool) -> tuple[str, float] | None:
         """The next ``$P``, and when to send it; None when not now.
 
-        Only in this follower's turn (one slot in five, one in 35 once
-        ``locked``), with no ping in flight. The leaders we already know are
-        tried in turn, and the first whose exchange fits before the next
-        broadcast is the one pinged. One ping at a time: the modem tracks one.
+        Only in this follower's turn, with no ping in flight. Before the lock
+        that is every ``len(ping_modem_ids)`` slots; after it, every seventh of
+        those turns. The leaders we already know are tried in turn, and the
+        first whose exchange fits before the next broadcast is the one pinged.
+        One ping at a time: the modem tracks one.
         """
+        if self._hold_ping:
+            self._hold_ping = False
+            return None
         if self._in_flight is not None:
             if now_s - self._in_flight.sent_s < _PING_TIMEOUT_S:
                 return None
-            # Neither #R nor #TO came back.
+            # Neither #R nor #TO came back. The modem's own #TO is what frees
+            # the receiver; this host timer only covers a lost #TO line.
             self._count_miss(self._in_flight.modem_id)
             self._in_flight = None
-        every_slots = _DRIFT_PING_EVERY_SLOTS if locked else _PING_EVERY_SLOTS
-        if self.slot.slot_index(now_s) % every_slots != self._own_turn:
+        # One modulo. Unlocked, stride 1: this id's index in the list. Locked,
+        # stride 7: every seventh of those turns, to log drift.
+        stride = _DRIFT_EVERY_OWN_TURNS if locked else 1
+        if self.slot.slot_index(now_s) % (stride * len(self._ping_ids)) != self._own_index:
             return None
         leaders = self._ready_leaders()
         if not leaders:
@@ -264,6 +298,10 @@ class PingOffsetSampler:
         leader = self._leaders[in_flight.modem_id]
         leader.misses = 0
         leader.bracket_start = leader.last
+        # Kept until the bracket closes. _in_flight is cleared here, and the
+        # closer is allowed through the first key after this time plus the
+        # modem's #TO.
+        leader.ping_sent_s = in_flight.sent_s
         leader.ping_at_s = _ping_at_s(stamp_s, flight_s)
         leader.ping_flight_us = flight_s * 1e6
 
@@ -273,24 +311,36 @@ class PingOffsetSampler:
             self._count_miss(self._in_flight.modem_id)
             self._in_flight = None
 
+    def _first_key_after(self, at_s: float) -> float:
+        """The first key of ``slot`` strictly after ``at_s``."""
+        index = self.slot.slot_index(at_s)
+        key_s = self.slot.slot_start_s(index) + KEY_LATENCY_S
+        if key_s <= at_s:
+            key_s = self.slot.slot_start_s(index + 1) + KEY_LATENCY_S
+        return key_s
+
     def _close_bracket(
         self,
         modem_id: str,
         leader: _LeaderPings,
         after: DeltaSample,
+        closing_key_s: float,
         sound_velocity_mps: float,
     ) -> float | None:
         """The offset sample from the waiting ping and the delta that closes it, or None (logged) when a gate drops it."""
         before = leader.bracket_start
         leader.bracket_start = None
-        span_s = after.at_s - before.at_s
-        if span_s > _MAX_BRACKET_PERIODS * leader.period_s:
-            # A missed #I: the line between the two deltas is too long to trust.
+        # The modem is deaf until #TO, about 4 s after $P. The closer may be
+        # this leader's next key, or the first of his keys after that. A later
+        # key has a broadcast missing in between.
+        last_key_s = self._first_key_after(leader.ping_sent_s + _PING_TIMEOUT_S)
+        if closing_key_s > last_key_s:
             self.logger.info(
-                f"Ping sample for leader {modem_id} dropped: its deltas are {span_s:.1f} s apart, "
-                f"a missed broadcast (period {leader.period_s:.1f} s).",
+                f"Ping sample for leader {modem_id} dropped: the closer is past the "
+                f"{_PING_TIMEOUT_S:.0f} s the modem stays deaf, a missed broadcast.",
                 throttle_duration_sec=_DROPPED_LOG_PERIOD_S)
             return None
+        span_s = after.at_s - before.at_s
         range_rate_mps = sound_velocity_mps * abs(after.delta_us - before.delta_us) * 1e-6 / span_s
         if range_rate_mps > _MAX_RANGE_RATE_MPS:
             self.logger.info(

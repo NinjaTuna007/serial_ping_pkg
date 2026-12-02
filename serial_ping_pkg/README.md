@@ -171,7 +171,7 @@ ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace
 ros2 launch serial_ping_pkg owtt_leader_node.launch robot_name:=stick_1
 
 ros2 launch succorfish_driver succorfish_driver.launch profile:=teensy namespace:=stick_3
-ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3
+ros2 launch serial_ping_pkg owtt_follower_node.launch robot_name:=stick_3 ping_modem_ids:=101
 ```
 
 ### No hardware? Run against a fake modem or the sim

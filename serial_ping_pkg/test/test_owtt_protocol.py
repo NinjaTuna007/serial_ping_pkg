@@ -285,7 +285,9 @@ def test_wire_mode_reset_on_exit(sig):
     reached the pty), not which path produced it.
     """
     st = Stack(profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
-    st.start_node(exe('owtt_follower_node'), ['-p', f'robot_name:={FOLLOWER_ROBOT}'])
+    st.start_node(exe('owtt_follower_node'),
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', "owtt.ping_modem_ids:='101'"])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0), \
         f"never saw receiver config; got {st.fake.commands()!r}"
     st.node.send_signal(sig)
@@ -306,7 +308,9 @@ def test_wire_mode_reset_when_driver_exits():
     holder of the open port.
     """
     st = Stack(profile='teensy', namespace=FOLLOWER_ROBOT).start_driver()
-    st.start_node(exe('owtt_follower_node'), ['-p', f'robot_name:={FOLLOWER_ROBOT}'])
+    st.start_node(exe('owtt_follower_node'),
+                  ['-p', f'robot_name:={FOLLOWER_ROBOT}',
+                   '-p', "owtt.ping_modem_ids:='101'"])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     st.driver.send_signal(signal.SIGINT)  # kill the driver, not the node
     saw_wire = st.fake.wait_for_command(lambda c: c.endswith('W'), timeout=6.0)
@@ -331,7 +335,8 @@ def test_owtt_follower_publishes_position_and_range():
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
-                   '-p', 'owtt.offset_us:=0.0'])
+                   '-p', 'owtt.offset_us:=0.0',
+                   '-p', "owtt.ping_modem_ids:='101'"])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     ok = inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
@@ -359,7 +364,8 @@ def test_owtt_follower_opens_a_topic_per_modem():
     rng_b = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='067'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
-                   '-p', 'owtt.offset_us:=0.0'])
+                   '-p', 'owtt.offset_us:=0.0',
+                   '-p', "owtt.ping_modem_ids:='101'"])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
 
@@ -392,7 +398,8 @@ def test_owtt_follower_publishes_dccl_pose_and_range():
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='007'))
     st.start_node(exe('owtt_follower_node'),
                   ['-p', f'robot_name:={FOLLOWER_ROBOT}',
-                   '-p', 'owtt.offset_us:=0.0'])
+                   '-p', 'owtt.offset_us:=0.0',
+                   '-p', "owtt.ping_modem_ids:='101'"])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=6.0)
     time.sleep(0.5)
     inject_until(st.fake, lambda n: _leader_frames('007', 59.1 + n * LAT_STEP, 18.8,
@@ -687,8 +694,8 @@ def test_follower_locks_from_pings_with_no_gps_or_odometry():
 
     Leader 001 keys every 2 s, 150 m away: true offset 78 ms, so its #I says 178000 us,
     and the fake Teensy's modem answers each $P001 at 150 m. Its #B and #I come 0.7 s
-    into each slot on the wall clock, as on the HIL bench. The configured 79.5 ms would
-    give 147.75 m; locked, the range is 150 m.
+    into each slot on the wall clock, as on the HIL bench. The configured 78076 us would
+    give 149.9 m; locked, the range is 150 m.
     """
     from std_msgs.msg import Float32
     from succorfish_driver.backends import teensy_replies
@@ -700,6 +707,7 @@ def test_follower_locks_from_pings_with_no_gps_or_odometry():
     ranges = st.probe.collect(Float32, PackageTopics.OWTT_LEADER_RANGE_TOPIC.format(modem_id='001'), depth=100)
     st.start_node(exe('owtt_follower_node'),
                   ['-p', "teensy.own_modem_id:='003'",
+                   '-p', "owtt.ping_modem_ids:='003'",
                    '-p', 'owtt.calib_min_samples:=3',
                    '-p', f'acoustic.broadcast_interval_s:={interval_s}'])
     assert st.fake.wait_for_command(lambda c: c.endswith('R'), timeout=10.0)
